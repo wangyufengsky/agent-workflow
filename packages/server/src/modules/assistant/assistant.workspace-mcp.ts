@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
-import { AppError, DevelopmentRole, ErrorCode, ExternalMcpStatus as Status } from '@aw/shared';
+import { AppError, DevelopmentRole, ErrorCode, type PermissionRule, ExternalMcpStatus as Status } from '@aw/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -15,7 +13,8 @@ import {
   OpencodeEventType,
   type WorkspaceIntegrations,
 } from '../opencode/index.ts';
-import { effectiveGrants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
+import { delegationDescendants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
+import { createWorkspaceGrants, grantsFor, targetSignature } from './assistant.workspace-grants.ts';
 
 type Definition = { raw: string; bytes: number };
 type Listing = { signature: string; definitions: Definition[] | Promise<Definition[]> };
@@ -77,9 +76,20 @@ async function inspect(
 
 // 同上下文回执，超出缓存窗口的会话按未计量处理。
 const MAX_SNAPSHOTS = 64;
-type Snapshot = { directory: string; servers: string[]; bytes?: number };
+type Snapshot = { directory: string; servers: string[]; bytes?: number; connectionsChanged?: boolean };
+type Visibility = Map<string, { signature: string; raw: string }>;
+export type WorkspacePermissions = {
+  rules: PermissionRule[];
+  refresh?: () => Promise<WorkspacePermissions>;
+  assertCurrent?: () => void;
+};
 
-export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scriptEnv: () => NodeJS.ProcessEnv) {
+export function createWorkspaceMcpCatalog(
+  db: Db,
+  opencode: OpencodeClient,
+  scriptEnv: () => NodeJS.ProcessEnv,
+  scope: (id: string) => string,
+) {
   const cache = new Map<string, Listing>();
   const snapshots = new Map<string, Snapshot>();
   const key = (directory: string, name: string) => JSON.stringify([directory, name]);
@@ -93,12 +103,16 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
     cache.delete(key(directory, name));
     // 重新检查也可能改变共享前缀的归属。下轮权限解析前不复用该目录旧估值。
     for (const [id, snapshot] of snapshots)
-      if (snapshot !== current && snapshot.directory === directory) snapshots.delete(id);
+      if (snapshot !== current && snapshot.directory === directory) {
+        snapshot.connectionsChanged = true;
+        snapshots.delete(id);
+      }
   }
   function grantChanged(id: string, name: string) {
-    // 子会话与父级取交集。保守作废同一服务的估值，不影响任何连接或授权。
-    for (const [owner, snapshot] of snapshots)
-      if (owner === id || snapshot.servers.includes(name)) snapshots.delete(owner);
+    snapshots.delete(id);
+    if (!snapshots.size) return;
+    const affected = delegationDescendants(db, id);
+    for (const owner of affected) if (snapshots.get(owner)?.servers.includes(name)) snapshots.delete(owner);
   }
   function externalToolBytes(directory: string, id: string, role: DevelopmentRole | undefined) {
     if (role === undefined) return undefined;
@@ -110,7 +124,7 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
   function listing(directory: string, name: string, config: WorkspaceIntegrations, current?: Snapshot) {
     const item = key(directory, name);
     const server = config.mcp[name];
-    const signature = server && createHash('sha256').update(JSON.stringify(server)).digest('hex');
+    const signature = targetSignature(directory, name, config);
     const found = cache.get(item);
     if (found && found.signature !== signature) invalidate(directory, name, current);
     return { item, server, signature, cached: cache.get(item) };
@@ -211,35 +225,73 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
     return { rules, blocked, bytes };
   }
 
+  const verify = createWorkspaceGrants(db, opencode, scope, async ({ directory, config, servers }, name, tools) => {
+    const result = await resolveTools(directory, new Map([[name, tools]]), config, servers);
+    return result.rules.length === tools.length;
+  });
+
   // 预算只读取本轮已经解析的授权结果，不额外连接外部服务，也不再次调用 tools/list。
-  async function rules(directory: string, id: string, role: DevelopmentRole) {
+  async function rules(
+    directory: string,
+    id: string,
+    role: DevelopmentRole,
+    previous?: Visibility,
+  ): Promise<WorkspacePermissions> {
     snapshots.delete(id);
-    if (role !== DevelopmentRole.Build) return [];
-    const owned = effectiveGrants(db, id);
+    if (role !== DevelopmentRole.Build) return { rules: [] };
+    const saved = grantsFor(db, id);
     // 先登记本次解析。中途撤权或切换目录会移除条目，迟到响应只写它自己的对象。
-    const snapshot: Snapshot = { directory, servers: [...owned.keys()] };
+    const snapshot: Snapshot = { directory, servers: [...saved.keys()] };
     snapshots.set(id, snapshot);
     const oldest = snapshots.keys().next().value;
     if (snapshots.size > MAX_SNAPSHOTS && oldest !== undefined) snapshots.delete(oldest);
-    if (!owned.size) {
+    if (!saved.size) {
       snapshot.bytes = 0;
-      return [];
+      return { rules: [] };
     }
     const [config, servers] = await Promise.all([
       opencode.workspaceIntegrations(directory),
       opencode.mcpStatus(directory),
     ]);
-    // 同服务的其他会话也会使估值失效，只有实际授权变化才中止本轮下发。
-    const changed = () => snapshots.get(id) !== snapshot && !isDeepStrictEqual(owned, effectiveGrants(db, id));
-    if (changed()) return [];
+    const { owned, current } = await verify(id, saved, { directory, config, servers });
+    if (!current()) return { rules: [] };
+    // 权限从创建原生会话到真正提交之间只收窄。原始工具和目标同时匹配，防止同名替换。
+    const sources: Visibility = new Map();
+    for (const [name, tools] of owned) {
+      const signature = saved.get(name)?.signature;
+      const keep = tools.filter((raw) => {
+        if (!signature) return false;
+        const tool = workspaceToolName(name, raw);
+        const prior = previous?.get(tool);
+        if (previous && (prior?.signature !== signature || prior.raw !== raw)) return false;
+        sources.set(tool, { signature, raw });
+        return true;
+      });
+      owned.set(name, keep);
+    }
     const result = await resolveTools(directory, owned, config, servers, snapshot);
-    if (changed()) return [];
+    if (!current()) return { rules: [] };
+    const allowed = new Set(result.rules.map((rule) => rule.permission));
+    for (const tool of sources.keys()) if (!allowed.has(tool)) sources.delete(tool);
+    // 若首次查清单期间发生连接切换，按新连接再核一次。反复变化时不下发不确定的工具。
+    if (snapshot.connectionsChanged) return previous ? { rules: [] } : rules(directory, id, role, sources);
+    if (snapshots.get(id) !== snapshot) return { rules: [] };
     snapshot.bytes = result.bytes;
-    return result.rules;
+    return {
+      rules: result.rules,
+      ...(sources.size > 0 && {
+        refresh: () => rules(directory, id, role, sources),
+        assertCurrent() {
+          // 复核检出仍需异步读取 Git。其间撤权或配置失效，旧规则不能用于发送。
+          if (snapshots.get(id) !== snapshot || !current()) throw workspaceToolUnavailable();
+        },
+      }),
+    };
   }
   return {
     externalToolBytes,
     rules,
+    verify,
     resolveTools,
     invalidate,
     grantChanged,

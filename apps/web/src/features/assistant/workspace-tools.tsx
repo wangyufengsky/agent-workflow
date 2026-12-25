@@ -205,6 +205,20 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
         ) : (
           <span className="hint">{C.noMcp}</span>
         )}
+        {state.data.unavailableGrants?.map((name) => (
+          <section className={s.block} key={name} aria-label={name}>
+            <strong>{name}</strong>
+            <span>{C.unlisted}</span>
+            {change.isError && failedServer === name && <ErrorState error={change.error} />}
+            <Button
+              size="sm"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ id: c.id, name, action: 'disable' })}
+            >
+              {C.disable}
+            </Button>
+          </section>
+        ))}
         {servers.map((server) => {
           const failed = change.isError && change.variables.id === c.id && failedServer === server.name;
           const connected = server.status === ExternalMcpStatus.Connected;
@@ -225,9 +239,10 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
               </div>
               <span>
                 {ASSISTANT_SETTINGS_COPY.externalMcpStatus[server.status]} ·{' '}
-                {server.enabled ? C.active : C.inaccessible}
+                {server.enabled ? C.active : server.hasGrant ? C.grantUnavailable : C.inaccessible}
               </span>
               {server.error && <span role="alert">{server.error}</span>}
+              {server.needsReenable && <span role="alert">{C.needsReenable}</span>}
               {server.blocked?.map(({ tool, other, reason }) => (
                 <span role="alert" key={tool}>
                   {C.pausedTool(tool)}{' '}
@@ -243,10 +258,16 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
               {!(failed && listFailed) && server.tools?.length === 0 && <span>{C.noTools}</span>}
               {(failed && listFailed ? server.allowed : server.tools)?.map((name) => (
                 <span key={name}>
-                  {name} · {server.allowed?.includes(name) ? C.active : C.inaccessible}
+                  {name} ·{' '}
+                  {server.allowed?.includes(name)
+                    ? C.active
+                    : server.hasGrant && !server.enabled
+                      ? C.toolUnavailable
+                      : C.inaccessible}
                 </span>
               ))}
-              {server.enabled ? action('disable') : canEnable && connected && action('enable')}
+              {(server.hasGrant || server.enabled || server.needsReenable) && action('disable')}
+              {!server.enabled && canEnable && connected && action('enable')}
             </section>
           );
         })}

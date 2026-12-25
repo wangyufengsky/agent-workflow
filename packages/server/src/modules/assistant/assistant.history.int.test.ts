@@ -5,6 +5,7 @@ import {
   ASSISTANT_RECOVERY_ENTRIES,
   ATTACHMENT_NAME_HEADER,
   abortAssistantOp,
+  changeWorkspaceMcpOp,
   confirmAssistantCallOp,
   createAssistantContinuationOp,
   createConversationOp,
@@ -25,15 +26,18 @@ import {
   redoAssistantTurnOp,
   ServerEventType,
   sendAssistantMessageOp,
+  TranscriptEntryKind,
   trustDevelopmentProjectOp,
   undoAssistantTurnOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
+import { workspaceService } from '../../../test/fakes/workspace-mcp.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
+import * as git from '../git/index.ts';
 import { listAssistantCommands } from './assistant.commands.ts';
 
 let t: TestApp;
@@ -97,6 +101,64 @@ it('从通用助手的指定回复分支，删除来源与重启后仍只保留�
   expect(text).toContain('first.txt');
   expect(text).not.toMatch(/later.txt|隐藏的问句/);
 });
+
+it.each(['切换分支', '同分支前进', '检查 Git 时撤权'])(
+  '外部 MCP 发送复核期间%s，保留未发消息与附件供重试',
+  async (change) => {
+    const { project, repo } = await addProject(t);
+    const { id } = (
+      await t.call(openDevelopmentConversationOp, {
+        projectId: project.id,
+        agentId: DevelopmentRole.Build,
+        kind: DevelopmentWorkspaceKind.Direct,
+      })
+    ).body;
+    workspaceService(t.fake, 'atlas', 'read');
+    expect((await t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'enable' })).status).toBe(200);
+    const attachment = await upload('draft.txt');
+    const text = '在当前版本核对这份资料';
+    const create = t.fake.createSession.bind(t.fake);
+    const status = t.fake.mcpStatus.bind(t.fake);
+    vi.spyOn(t.fake, 'createSession').mockImplementationOnce(async (input) => {
+      const session = await create(input);
+      vi.spyOn(t.fake, 'mcpStatus').mockImplementationOnce(async (directory) => {
+        if (change === '切换分支') await repo.git('switch', '-c', 'another');
+        else if (change === '同分支前进') await repo.git('commit', '--allow-empty', '-m', 'updated base');
+        else {
+          // 读取真实 Git 状态期间通过正常接口撤销许可，不能让刚从原生端取回的旧许可通过。
+          const read = git.readStatus;
+          const pending = vi.spyOn(git, 'readStatus').mockImplementationOnce(async (...args) => {
+            pending.mockRestore();
+            const [result, disabled] = await Promise.all([
+              read(...args),
+              t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'disable' }),
+            ]);
+            expect(disabled.status).toBe(200);
+            return result;
+          });
+        }
+        return status(directory);
+      });
+      return session;
+    });
+    const response = await t.call(sendAssistantMessageOp, message(id, text, [attachment]));
+    const code =
+      change === '检查 Git 时撤权'
+        ? ErrorCode.AssistantWorkspaceToolUnavailable
+        : ErrorCode.AssistantWorkspaceUnavailable;
+    expect.soft(response.body).toMatchObject({ error: { code } });
+    expect.soft(t.fake.prompts).toHaveLength(0);
+    const entries = () =>
+      t.app.services.assistant.transcript(id, 0).entries.filter((e) => e.kind === TranscriptEntryKind.UserMessage);
+    expect.soft(entries()).toEqual([]);
+    expect.soft((await t.call(listAssistantAttachmentsOp, { id })).body.items).toEqual([]);
+    if (change === '切换分支') await repo.git('switch', 'main');
+    await send(id, text, [attachment]);
+    expect(entries()).toHaveLength(1);
+    expect(t.fake.prompts).toHaveLength(1);
+    expect(t.fake.prompts[0]?.text).toContain('draft.txt');
+  },
+);
 
 function changeTwoFiles(id: string) {
   const paths = ['one.txt', 'two.txt'];

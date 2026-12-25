@@ -8,14 +8,10 @@ import {
   MCP_ASSISTANT_SERVER_NAME,
   MCP_SERVER_NAME,
   PermissionMode,
-  workspaceToolNamesSchema,
 } from '@aw/shared';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
-import {
-  assistantMcpGrantsTable as grants,
-  assistantDelegationsTable as jobs,
-} from './assistant.collaboration.table.ts';
+import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { developmentAgentsTable } from './assistant.development.table.ts';
 import { assistantConversationsTable as chats, assistantTurnsTable as turns } from './assistant.table.ts';
 
@@ -48,6 +44,19 @@ function subtree(roots: SQL) {
     UNION
     SELECT child_id FROM ${jobs} JOIN subtree ON parent_id = subtree.id
   ) SELECT id FROM subtree`;
+}
+
+/** 只让该会话的后代重新核对继承的授权，不影响恰好使用同名服务的其他会话。 */
+export function delegationDescendants(db: DbExecutor, id: string) {
+  const tree = subtree(sql`SELECT child_id FROM ${jobs} WHERE ${eq(jobs.parentId, id)}`);
+  return new Set(
+    db
+      .select({ id: jobs.childId })
+      .from(jobs)
+      .where(sql`${jobs.childId} IN (${tree})`)
+      .all()
+      .map((row) => row.id),
+  );
 }
 
 /** 保护仍在等待答复的工作区本身，也保护经过已结束中间节点的活动委派。 */
@@ -178,25 +187,4 @@ export function isExternal(name: string) {
   return ![MCP_SERVER_NAME, MCP_ASSISTANT_SERVER_NAME].some(
     (internal) => prefix === internal || prefix.startsWith(internal + '_') || internal.startsWith(prefix + '_'),
   );
-}
-export function grantsFor(db: DbExecutor, id: string) {
-  const rows = db.select().from(grants).where(eq(grants.conversationId, id)).all();
-  return new Map(rows.map((row) => [row.name, workspaceToolNamesSchema.parse(row.tools)]));
-}
-export function allowedByParent(db: DbExecutor, id: string) {
-  const job = jobFor(db, id);
-  if (!job) return undefined;
-  return effectiveGrants(db, job.parentId);
-}
-export function effectiveGrants(db: DbExecutor, id: string): Map<string, string[]> {
-  const owned = grantsFor(db, id);
-  if (!owned.size) return owned;
-  const allowed = allowedByParent(db, id);
-  if (allowed)
-    for (const [name, tools] of owned)
-      owned.set(
-        name,
-        tools.filter((t) => allowed.get(name)?.includes(t)),
-      );
-  return owned;
 }

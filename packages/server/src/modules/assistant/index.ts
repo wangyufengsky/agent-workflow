@@ -134,7 +134,10 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
   const memory = createAssistantMemory(deps);
   const memoryCandidates = createMemoryCandidatesService({ ...deps, memory });
   const memoryOperations = assistantMemoryOperations(memory, memoryCandidates);
-  const workspaceTools = createWorkspaceTools(deps);
+  const workspaceTools = createWorkspaceTools(deps, (id): string => {
+    conversations.workspaceOf(id);
+    return conversations.runDirectory(id);
+  });
   const conversations = createAssistantService({
     workspaceRules: workspaceTools.rules,
     preloadGuide: (c, name, bytes): string => registry.preload(c, name, bytes),

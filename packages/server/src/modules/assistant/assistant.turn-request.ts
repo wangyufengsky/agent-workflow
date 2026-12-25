@@ -16,6 +16,7 @@ export type TurnOutcome = Awaited<AssistantPrompt['completed']> | { requestError
 
 export type NativeTurn = {
   contextModel?: string;
+  external?: { refresh(): Promise<void>; assertCurrent(): void };
   nativeFallback?: { reason: string; unsent: boolean };
   compacting?: boolean;
   delegation: AbortController;
@@ -98,6 +99,10 @@ export async function sendTurnRequest(
         return outcome;
       } finally {
         turn.compacting = false;
+      }
+      if (turn.external) {
+        await turn.external.refresh();
+        turn.external.assertCurrent();
       }
       const messageId = createMessageId(clock.now());
       usage.message(conversationId, messageId, turn.messageId);
