@@ -42,6 +42,7 @@ test('分屏先展示当前页，键盘切页独立保留两页草稿，保存�
   await edit.press('Enter');
   await expect(title).toBeInViewport({ ratio: 1 });
   await expect(deck.getByRole('button', { name: '保存本页' })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('short-editing.png'), scale: 'css' });
   await title.fill('封面草稿');
   await edit.press('Enter');
   await expect(title).toHaveCount(0);
