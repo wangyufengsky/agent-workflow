@@ -20,6 +20,23 @@ export type CheckoutFacts = Pick<AssistantWorkspaceDTO, 'id' | 'kind' | 'directo
   head: string | null;
 };
 
+export function isWake(message: Queued) {
+  return message.kind !== 'context' && message.kind !== 'app';
+}
+
+/** 发送和停止使用同一批次。委派答复会自动回传，独立唤醒必须另起一轮。 */
+export function selectTurnMessages(source: TurnOrigin['source'], pending: Queued[], requests?: Queued[]) {
+  const fromParent = !!requests?.length;
+  let messages = pending;
+  if (requests && (fromParent || source === 'user')) {
+    const owned = new Set(requests);
+    messages = pending.filter((m) => !isWake(m) || owned.has(m));
+  }
+  // 停止只撤回触发本轮的消息，保留应用回执、历史和排队期间未选中的独立消息。
+  const wakeIds = messages.filter(isWake).map((m) => m.id);
+  return { messages, fromParent, wakeIds, hasMore: messages.length < pending.length };
+}
+
 /** 只记录本轮的已核实起点。具体业务目标在调用业务服务时确定。 */
 export function turnContext(
   c: Conversation,
