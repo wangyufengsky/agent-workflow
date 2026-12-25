@@ -88,11 +88,7 @@ export function createSubmissionGuides(
       last.delete(event.data.attempt.id);
   });
 
-  function guide(
-    attempt: AttemptDTO,
-    args: Record<string, unknown> = {},
-    rejectedFields: string[] = [],
-  ): SubmissionGuide {
+  function guide(attempt: AttemptDTO, args: Record<string, unknown> = {}, reviewRangeChecked = false): SubmissionGuide {
     const tool = tasks.browserTestSubmit(attempt) ?? ATTEMPT_SUBMIT_TOOL[attempt.kind];
     const saved = last.get(attempt.id);
     if (tool === McpToolName.SubmitDesignSection) {
@@ -226,11 +222,11 @@ export function createSubmissionGuides(
     if (fields.review && !report) {
       const { workspace } = tasks.taskContext(attempt);
       const supplied = reviewRange.safeParse(args.code_review);
-      // 定位错误保留提交的区间。范围错误只能沿用本次尝试已核实的草稿或上次有效范围。
-      const invalidScope =
-        fields.review.requireDiff && rejectedFields.some((path) => path.startsWith('code_review.scope'));
+      // 版本比对只复用 Git 已核实的区间。缺少摘要等输入错误发生在检查提交之前。
       const scope =
-        supplied.success && !invalidScope ? supplied.data.scope : (fields.review.draftScope ?? saved?.scope);
+        supplied.success && (!fields.review.requireDiff || reviewRangeChecked)
+          ? supplied.data.scope
+          : (fields.review.draftScope ?? saved?.scope);
       if (fields.review.requireDiff) {
         contract.required.push('code_review');
         const from =
@@ -281,7 +277,11 @@ export function createSubmissionGuides(
         .array(z.object({ path: z.array(z.union([z.string(), z.number()])) }))
         .safeParse(error.details?.issues);
       const fields = issues.success ? issues.data.map((issue) => issue.path.join('.')) : [];
-      const guidance = guide(attempt, args, fields);
+      // 定位问题前先核对范围，范围本身被拒时不能沿用输入。
+      const reviewRangeChecked =
+        error.code === ErrorCode.GitReviewFindingsInvalid &&
+        !fields.some((path) => path === 'code_review' || path.startsWith('code_review.scope'));
+      const guidance = guide(attempt, args, reviewRangeChecked);
       const remove = Object.keys(args).filter((key) => !guidance.allowed.includes(key));
       const handoff = args.handoff;
       if (
