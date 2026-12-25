@@ -30,7 +30,8 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createDevelopmentAgents } from './assistant.agents.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
-import { hasActiveDelegation } from './assistant.collaboration-scope.ts';
+import { hasActiveDelegation, jobFor } from './assistant.collaboration-scope.ts';
+import { assertDelegatedCheckout } from './assistant.delegation-checkout.ts';
 import { createDevelopmentRepo, type WorkspaceRecord } from './assistant.development.repo.ts';
 import { projectConfigSources } from './assistant.project-config.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -221,6 +222,16 @@ export function createDevelopment(
       head: status.commit,
     };
   };
+
+  // 活动委派在出队后仍可能等模型、等授权或继续派发。再次定位时不能把另一分支当作原授权。
+  async function resolveForConversation(origin: Pick<Conversation, 'id'>, projectId: string, workspaceId?: string) {
+    const current = await resolveCheckout(projectId, workspaceId);
+    if (workspaceId) {
+      const job = jobFor(db, origin.id);
+      if (job) assertDelegatedCheckout(job, active(workspaceId, projectId), current);
+    }
+    return current;
+  }
 
   async function createWorkspace(
     input: Pick<OpenDevelopmentConversation, 'projectId' | 'kind' | 'ref' | 'branch'> | DevelopmentProposal,
@@ -542,6 +553,7 @@ export function createDevelopment(
     info,
     workspaceMeta,
     resolveCheckout,
+    resolveForConversation,
     workspaceDirectory,
     choices,
     acquireWrite,

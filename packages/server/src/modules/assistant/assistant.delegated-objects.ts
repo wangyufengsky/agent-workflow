@@ -125,7 +125,8 @@ export function delegatedOperation(
       if (given.projectId !== undefined) own(given.projectId);
       return checked({ ...given, projectId });
     case 'create': {
-      own(given.projectId);
+      // 仅在契约允许缺省时由 operationTarget 按已复核的子会话补齐，显式项目仍须在委派范围内。
+      if (contract.projectContext !== 'projectId' || given.projectId !== undefined) own(given.projectId);
       if (contract.id === createTaskOp.id) {
         const task = createTaskOp.input.parse(given);
         if (task.comparison) own(task.comparison.oldProjectId);

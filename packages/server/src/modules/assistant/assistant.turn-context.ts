@@ -6,12 +6,13 @@ import {
   DevelopmentRole,
   ErrorCode,
 } from '@aw/shared';
+import type { SelectedCommand } from './assistant.commands.ts';
 import type { Conversation, createAssistantRepo } from './assistant.repo.ts';
 
 type Queued = ReturnType<ReturnType<typeof createAssistantRepo>['pendingMessages']>[number];
 
 export type TurnOrigin =
-  | { source: 'user'; command: string | undefined; delivery: DevelopmentDelivery | undefined }
+  | { source: 'user'; command: SelectedCommand | undefined; delivery: DevelopmentDelivery | undefined }
   | { source: 'app' };
 
 export type CheckoutFacts = Pick<AssistantWorkspaceDTO, 'id' | 'kind' | 'directory' | 'projectId' | 'trusted'> & {

@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   AppError,
   ASSISTANT_RECOVERY_ENTRIES,
-  type AssistantConversationDTO,
   type AssistantHistoryState,
   AssistantTurnStatus,
   type AssistantWorkspaceDTO,
@@ -17,14 +16,11 @@ import {
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
-import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
-import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
-import type { AttachmentsService } from '../attachments/index.ts';
-import type { TranscriptStore } from '../attempts/index.ts';
 import { type RepoLocks, readStatus } from '../git/index.ts';
 import type { OpencodeClient } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
+import { type ContinuationDeps, createContinuations } from './assistant.continuations.ts';
 import {
   combineEdits,
   conflict,
@@ -39,23 +35,16 @@ import {
 } from './assistant.edits.ts';
 import { createHistoryRepo } from './assistant.history.repo.ts';
 import { visibleAssistantMessages } from './assistant.recovery-context.ts';
-import type { AssistantRepo, Conversation } from './assistant.repo.ts';
+import type { Conversation } from './assistant.repo.ts';
 
 type Turn = { id: number };
 type Live = { busy: boolean; sending: boolean; deleting: boolean; stopping: boolean; turn: Turn | null };
 type Event = { sessionId: string; directory: string; phase: 'before' | 'after'; callId: string; paths: string[] };
 type Before = { files: Edit[]; dirty?: Map<string, string> };
-type Deps = {
+type Deps = ContinuationDeps & {
   writes: import('./assistant.writes.ts').WorkspaceWrites;
   db: Db;
-  unit: UnitOfWork;
   opencode: OpencodeClient;
-  clock: Clock;
-  attachments: AttachmentsService;
-  transcripts: TranscriptStore<{ id: string }>;
-  repo: AssistantRepo;
-  get(id: string): Conversation;
-  publish(id: string): AssistantConversationDTO;
   workspaceOf(id: string): AssistantWorkspaceDTO;
   liveOf(id: string): Live;
   sessions: Map<string, string>;
@@ -465,6 +454,7 @@ export function createAssistantHistory(deps: Deps) {
   }
 
   return {
+    continuations: createContinuations(deps, idle, effective),
     state,
     edit,
     start,
