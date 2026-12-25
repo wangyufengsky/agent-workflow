@@ -153,7 +153,7 @@ export function createAssistantToolRegistry(
     recordOf(id: string): Conversation;
     toolScope(c: Conversation, active: boolean): (name: string) => boolean;
     acceptToolInput(c: Conversation): void;
-    rejectAppCall(ref: AppCallRef): void;
+    rejectAppCall(ref: AppCallRef, invalid?: Pick<VerifiedAppCall, 'name' | 'args'>): void;
     executeAppCall(call: VerifiedAppCall, run: () => Promise<unknown>): Promise<unknown>;
   },
 ): McpTools & {
@@ -238,6 +238,7 @@ export function createAssistantToolRegistry(
       let name = entry;
       let ref: AppCallRef | undefined;
       let accepted = false;
+      let invalid: Pick<VerifiedAppCall, 'name' | 'args'> | undefined;
       try {
         const conversation = resolveConversation(sessionId);
         if (entry === MCP_APP_CALL) {
@@ -269,7 +270,10 @@ export function createAssistantToolRegistry(
         const tool = business.get(name);
         if (!tool) throw unavailable();
         const parsed = tool.input.safeParse(given);
-        if (!parsed.success) throw invalidArguments(parsed.error, ref ? definition(tool) : undefined);
+        if (!parsed.success) {
+          if (ref) invalid = { name, args: given };
+          throw invalidArguments(parsed.error, ref ? definition(tool) : undefined);
+        }
         const invoke = async () => {
           signal?.throwIfAborted();
           deps.acceptToolInput(conversation);
@@ -286,7 +290,7 @@ export function createAssistantToolRegistry(
         log.info({ tool: name, conversationId: conversation.id }, 'assistant tool called');
         return toolResult(output);
       } catch (err) {
-        if (ref && !accepted) deps.rejectAppCall(ref);
+        if (ref && !accepted) deps.rejectAppCall(ref, invalid);
         if (signal?.aborted) throw err;
         if (err instanceof AppError) {
           log.info({ tool: name, code: err.code }, 'assistant tool failed');
