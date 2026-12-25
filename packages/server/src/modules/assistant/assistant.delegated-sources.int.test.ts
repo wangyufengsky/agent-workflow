@@ -14,6 +14,9 @@ import {
   getKnowledgeOp,
   listDbConnectionsOp,
   listKnowledgeOp,
+  listProjectsOp,
+  MCP_APP_TOOLS,
+  McpToolName,
   PermissionMode,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
@@ -56,6 +59,59 @@ async function link(id: string, name: string) {
   expect((await t.call(setProjectDbConnectionsOp, { id, connectionIds: [db.body.id] })).status).toBe(200);
   return db.body.id;
 }
+it('P4 委派 Build 仍可看本项目和设计，不再推荐新建项目、初始化其他仓库或给出相应参数', async () => {
+  const projects = (await t.call(listProjectsOp, {})).body;
+  const { calls, cards } = await delegate(
+    script()
+      .callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'git-init' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'projects' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'projects_previewGitInit' })
+      .callDeferredTool('projects_create', {})
+      .callDeferredTool('projects_initGit', { repoPath: t.dataDir })
+      .callAppTool('projects_list', {})
+      .callDeferredTool(McpToolName.SearchDesigns, { query: '退款' }),
+  );
+  const unavailable = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(calls).toMatchObject([
+    { isError: false, result: { items: [] } },
+    { isError: false, result: { tools: [{ name: 'projects_get' }], direct: ['projects_list'] } },
+    unavailable,
+    unavailable,
+    unavailable,
+    { isError: false, result: { items: [{ id: projectId }] } },
+    { isError: false, result: { items: [] } },
+  ]);
+  expect(JSON.stringify(calls.slice(2, 5).map(({ result }) => result))).not.toContain('inputSchema');
+  expect(cards).toEqual([]);
+  expect((await t.call(listProjectsOp, {})).body).toEqual(projects);
+});
+
+it('P4 同一项目的数据库调查只在有关联连接时可发现，解除后不能沿用旧定义', async () => {
+  const discover = () => script().callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'investigate_database' });
+  const ask = async (actions: ReturnType<typeof script>) => {
+    const start = t.fake.toolCalls.length;
+    t.fake.enqueue(actions);
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id: parent,
+          text: '查看调查能力',
+          context: { page: AssistantPage.Home, params: {} },
+        })
+      ).status,
+    ).toBe(200);
+    await t.fake.settled();
+    return t.fake.toolCalls.slice(start);
+  };
+  expect(await ask(discover())).toMatchObject([{ result: { items: [] } }]);
+  await link(projectId, 'my-db');
+  expect(await ask(discover())).toMatchObject([{ result: { items: [{ name: 'investigate_database' }] } }]);
+  expect((await t.call(setProjectDbConnectionsOp, { id: projectId, connectionIds: [] })).status).toBe(200);
+  expect(
+    await ask(discover().callDeferredTool('investigate_database', { connection: 'my-db', question: '总数' })),
+  ).toMatchObject([{ result: { items: [] } }, { isError: true, result: { code: ErrorCode.McpToolNotAllowed } }]);
+});
+
 it('委派资料按现有关联限制数据库，批准前撤销关联不再允许执行', async () => {
   const mine = await link(projectId, 'my-db');
   const theirs = await link(other, 'other-db');
