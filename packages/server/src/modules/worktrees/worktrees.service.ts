@@ -19,6 +19,7 @@ import type { Logger } from '../../core/logger.ts';
 import {
   branchExists,
   checkoutIdentity,
+  gitFailure,
   listWorktrees,
   matchesLinkedCheckout,
   type RepoLocks,
@@ -149,9 +150,47 @@ export function createWorktreesService({
     if (!matchesLinkedCheckout(cwd, worktree.path, { branch: worktree.branch }))
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The task checkout changed', { path: worktree.path });
   }
-  async function removeCheckout(cwd: string, path: string, preserveChanges: boolean): Promise<void> {
-    if (existsSync(path)) await runGit(['worktree', 'remove', ...(preserveChanges ? [] : ['--force']), path], { cwd });
-    else await runGit(['worktree', 'prune'], { cwd });
+  async function removeCheckout(cwd: string, row: Worktree, protectChanges?: () => Promise<void>) {
+    const { path } = row;
+    if (!protectChanges && !existsSync(path)) {
+      await runGit(['worktree', 'prune'], { cwd });
+      return;
+    }
+    if (protectChanges) {
+      await protectChanges();
+      assertRemovalTarget(cwd, row);
+      const args = ['worktree', 'remove', path];
+      const result = await runGit(args, { cwd, okExitCodes: [0, 128] });
+      if (result.exitCode === 0) return;
+      // Git 对已初始化子模块即使干净也拒绝常规移除。只处理此项限制，其他失败不重试。
+      if (result.stderr.trim() !== 'fatal: working trees containing submodules cannot be moved or removed')
+        throw gitFailure(args, result);
+
+      assertRemovalTarget(cwd, row);
+      // 子模块自己的引用库也会被移除。逐个检查未推送的引用（含 stash）和用户文件。
+      // foreach 只执行固定的 Git 命令，目录名和分支名均不参与拼接。
+      const modules = await runGit(
+        [
+          'submodule',
+          'foreach',
+          '--quiet',
+          '--recursive',
+          'git --no-optional-locks status --porcelain -z --untracked-files=all --ignore-submodules=none && git rev-list -1 --all --not --remotes HEAD',
+        ],
+        { cwd: path },
+      );
+      const files = await runGit(
+        ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=none'],
+        { cwd: path },
+      );
+      if (modules.stdout || files.stdout)
+        throw new AppError(ErrorCode.WorktreeDirty, 'The delivered worktree or its submodules have local changes', {
+          path,
+        });
+      await protectChanges();
+      assertRemovalTarget(cwd, row);
+    }
+    await runGit(['worktree', 'remove', '--force', path], { cwd });
   }
 
   async function removeSnapshot(worktree: Worktree, revalidate?: () => Promise<void>): Promise<void> {
@@ -231,11 +270,7 @@ export function createWorktreesService({
         const registered = (await listWorktrees(cwd)).find((entry) => entry.path === removing.path);
         await options.revalidate?.();
         assertRemovalTarget(cwd, worktree, registered?.branch ?? null);
-        if (options.protectChanges) {
-          await options.protectChanges();
-          assertRemovalTarget(cwd, worktree, registered?.branch ?? null);
-        }
-        await removeCheckout(cwd, removing.path, options.protectChanges !== undefined);
+        await removeCheckout(cwd, removing, options.protectChanges);
         if (options.deleteBranch && (await branchExists(cwd, removing.branch))) {
           await runGit(['branch', '-D', removing.branch], { cwd });
         }

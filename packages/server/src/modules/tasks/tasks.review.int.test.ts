@@ -46,10 +46,14 @@ afterEach(async () => {
 });
 
 /** A task delivered as a pull request on a project whose origin is a local bare repository. */
-async function deliveredAsPullRequest(binding: { provider: 'github' | 'gitlab'; repo: string }) {
+async function deliveredAsPullRequest(binding: { provider: 'github' | 'gitlab'; repo: string }, submodule?: string) {
   const origin = await mkdtemp(join(tmpdir(), 'aw-origin-'));
   await runGit(['init', '-q', '--bare', origin], { cwd: origin });
   const repo = await createTestRepo({ origin, files: { 'greet.ts': 'export const greet = "hi";\n' } });
+  if (submodule) {
+    await repo.git('-c', 'protocol.file.allow=always', 'submodule', 'add', submodule, 'lib');
+    await repo.git('commit', '-m', 'Include a dependency');
+  }
   await repo.git('push', '-q', '-u', 'origin', 'main');
   const { body: project } = await t.call(createProjectOp, { repoPath: repo.path });
   await t.call(setProjectHostingOp, {
@@ -59,6 +63,12 @@ async function deliveredAsPullRequest(binding: { provider: 'github' | 'gitlab'; 
     token: TOKEN,
   });
   const task = await taskInReview(t, project.id, { 'greet.ts': 'export const greet = "hello";\n' });
+  if (submodule) {
+    const path = task.git.worktreePath;
+    if (!path) throw new Error('Missing task checkout');
+    await repo.git('-C', path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init');
+    expect(await readFile(join(path, 'lib', 'README.md'), 'utf8')).toBe('# test\n');
+  }
   const { body: delivered } = await t.call(deliverTaskOp, { id: task.id, strategy: 'pull_request' });
   const branch = task.git.branch ?? '';
   return { origin, repo, task: delivered, branch, worktree: task.git.worktreePath ?? '' };
@@ -168,8 +178,15 @@ describe('PR 审查意见回流（21）', () => {
     expect(diff.body).toMatchObject({ base, files: [{ path: 'greet.ts' }] });
   });
 
-  it('取回意见 → 勾选 → AI 在重建的工作区按意见修改（含审查者提交的建议）→ 推送到同一个 PR', async () => {
-    const { origin, task, branch, worktree } = await deliveredAsPullRequest({ provider: 'github', repo: 'acme/shop' });
+  it('带子模块交付后取回意见 → 勾选 → AI 在重建的工作区按意见修改（含审查者提交的建议）→ 推送到同一个 PR', async () => {
+    const dependency = await createTestRepo();
+    const { origin, task, branch, worktree, repo } = await deliveredAsPullRequest(
+      { provider: 'github', repo: 'acme/shop' },
+      dependency.path,
+    );
+    expect(existsSync(worktree)).toBe(false);
+    expect(await repo.git('rev-parse', branch)).toBe(await repo.git('--git-dir', origin, 'rev-parse', branch));
+    expect(await readFile(join(repo.path, 'lib', 'README.md'), 'utf8')).toBe('# test\n');
     expect(task).toMatchObject({ status: 'completed', git: { worktreeStatus: 'removed' } });
     expect(task.pullRequest?.url).toBe('https://github.example/acme/shop/pull/1');
     hosting.addReviewThread(branch, {

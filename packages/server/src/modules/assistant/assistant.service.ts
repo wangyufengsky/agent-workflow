@@ -12,6 +12,7 @@ import {
   type AssistantFileDTO,
   type AssistantPageRef,
   type AssistantPermissionRequestDTO,
+  AssistantToolName,
   AssistantTurnEvent,
   AssistantTurnStatus,
   type AssistantUsageDTO,
@@ -831,7 +832,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           : await modelSupportsImage(opencode, turn.directory, model, turn.delegation.signal)
         : false;
       turn.delegation.signal.throwIfAborted();
-      section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, { directImages });
+      section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, {
+        directImages,
+        canRunExcelScript: mayCall(AssistantToolName.RunExcelScript, workspace?.kind, turn.agent),
+      });
       images = directImages ? await attachments.readPromptImages(selected, turn.delegation.signal) : [];
       turn.delegation.signal.throwIfAborted();
 

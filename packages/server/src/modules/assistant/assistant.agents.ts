@@ -11,17 +11,19 @@ import { builtinGuideNames } from './assistant.tool-guides.ts';
 const descriptions = {
   [DevelopmentRole.Plan]: [
     'Plan',
-    'Inspect the project and prepare an implementation plan, including files and verification commands. Do not edit files.',
+    'For implementation requests, inspect relevant code and propose a plan with paths, steps and verification commands.',
   ],
   [DevelopmentRole.Build]: [
     'Build',
-    'Implement the requested change in the development workspace. Verify the result and report remaining risks.',
+    'When changing code, inspect relevant files first, then implement and verify in this workspace. Report remaining risks.',
   ],
-  [DevelopmentRole.Readonly]: [
-    'Read-only',
-    'Answer questions about the current code with file references. Do not edit files or execute commands.',
-  ],
+  [DevelopmentRole.Readonly]: ['Read-only', 'When asked about this code, read the relevant files and cite them.'],
 } as const;
+export function developmentInstructions(agent: DevelopmentAgentDTO) {
+  const instructions = descriptions[agent.role][1];
+  return agent.builtin ? instructions : `${instructions} ${agent.description}`;
+}
+
 function capabilities(role: DevelopmentRole) {
   const tools = developmentPermissionRules(role)
     .filter((rule) => rule.action !== 'deny')
