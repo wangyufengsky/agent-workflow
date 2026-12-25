@@ -177,6 +177,12 @@ function replaceWindow(messages: Messages, projected: Messages) {
   messages.length = projected.length;
 }
 
+/** 已交接前缀和刚提交的用户消息都不能作为新历史。 */
+function hasNewHistory({ sent, anchor }: ProjectionReceipt, current: string) {
+  const start = anchor ? sent.indexOf(anchor) + 1 : 0;
+  return sent.some((id, index) => index >= start && id !== current);
+}
+
 async function transform(
   messages: Messages,
   { scope, post, windowFor, automatic, estimates }: ContextBridge,
@@ -247,7 +253,8 @@ async function transform(
     projectWindow(messages, enabled ? usable : Infinity, tool, boundary, sent, fixedInput);
   let view = project(compaction);
   // 恢复后的首个请求仍做裁剪和计量，避免因估算偏大在发出前反复交接。
-  if (enabled && view.overflow && !state.resuming) {
+  // 对话首问须先发给模型，实际拒绝时再恢复。执行尝试保留原有的首条指令预压缩。
+  if (enabled && view.overflow && !state.resuming && (kind !== 'assistant' || hasNewHistory(view.receipt, user.id))) {
     const next = await post<Compaction>('compact', { sessionId, ownerId, model });
     view = project(next);
   }

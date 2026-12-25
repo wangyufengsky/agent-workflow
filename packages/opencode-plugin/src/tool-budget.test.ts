@@ -193,3 +193,17 @@ it('重启后同一角色新增大量可见工具，旧账单不能掩盖当前�
     bridge.close();
   }
 });
+
+it('小窗口首问即便预计超窗，也不把尚未发送的新问题当作历史摘要', async () => {
+  const bridge = budgetBridge({ context: 11000, output: 1024 }, () => currentTools);
+  try {
+    const send = await bridge.start();
+    const first = await send(entry('original', 0, '归档证据'.repeat(2250) + ' LAST_BYTE'));
+    expect(first.after).toBeGreaterThan(8326);
+    expect(first.toolTokens).toBe(6405);
+    expect(first.receipt.sent).toEqual(['original']);
+    expect(bridge.compactions).toEqual([]);
+  } finally {
+    bridge.close();
+  }
+});
