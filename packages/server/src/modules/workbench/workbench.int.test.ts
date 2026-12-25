@@ -45,7 +45,8 @@ afterEach(async () => {
 });
 
 it('覆盖工作志追加保护、待办状态机顺延、FTS5 与短词检索、模板只读保护、报告定稿保护、真实 Git 聚合与 Markdown 导出', async () => {
-  app = await createTestApp();
+  // 报表日期和跨日审查样本都使用 UTC，按同一时区聚合当天的真实提交和笔记。
+  app = await createTestApp({ timeZone: 'UTC' });
   const t = app;
   const { project, repo } = await addProject(t);
   const repoDir = repo.path;
@@ -218,7 +219,7 @@ it('覆盖工作志追加保护、待办状态机顺延、FTS5 与短词检索�
 });
 
 it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝用不同周期重排已有报告', async () => {
-  app = await createTestApp();
+  app = await createTestApp({ timeZone: 'UTC' });
   const t = app;
   const today = new Date().toISOString().slice(0, 10);
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
@@ -462,7 +463,7 @@ it('指定 projectIds 生成报告时，待办输入同步按项目过滤（确�
 });
 
 it('活动聚合在 LIMIT/切片前按 projectIds 过滤，并按审查完成时间归属跨日 Git 审查', async () => {
-  app = await createTestApp();
+  app = await createTestApp({ timeZone: 'UTC' });
   const t = app;
   const { project: projectA } = await addProject(t);
   const { project: projectB } = await addProject(t);
@@ -559,7 +560,7 @@ it('无法确定本人 Git 邮箱时跳过提交归属，不把同事提交算�
 });
 
 it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会挤掉本人提交', async () => {
-  app = await createTestApp();
+  app = await createTestApp({ timeZone: 'UTC' });
   const t = app;
   const { project, repo } = await addProject(t);
   const today = new Date().toISOString().slice(0, 10);
