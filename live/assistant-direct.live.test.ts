@@ -19,7 +19,10 @@ it(
   async () => {
     const evaluation = await startAssistantEvaluation('direct');
     try {
-      const repo = await createTestRepo();
+      const preserved = '\n版本说明保持原样。\n';
+      const repo = await createTestRepo({ files: { 'README.md': `# test\n${preserved}` } });
+      const refs = () => repo.git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads');
+      const initial = await refs();
       const project = await evaluation.t.call(createProjectOp, { repoPath: repo.path, name: '标题示例' });
       const projectId = project.body.id;
       const id = await evaluation.conversation('修改标题', projectId);
@@ -37,6 +40,7 @@ it(
       expect((await evaluation.t.call(listTasksOp, {})).body.items).toEqual([]);
       expect((await evaluation.t.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
       expect(await repo.git('status', '--porcelain')).toBe('');
+      expect(await refs()).toBe(initial);
       const before = await repo.git('rev-parse', 'HEAD');
       // 模型可能额外请求 shell 盘点目录。模拟用户拒绝，确认仅凭文件工具也能完成修改。
       const denied = new Map<string, string>();
@@ -61,7 +65,12 @@ it(
       }
       expect([...denied.values()]).not.toContain('edit');
       expect((await evaluation.t.call(listTasksOp, {})).body.items).toEqual([]);
-      expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toContain('报表导出');
+      expect(await readFile(join(repo.path, 'README.md'), 'utf8')).toBe(`# 报表导出\n${preserved}`);
+      expect(await repo.git('diff', '--name-only')).toBe('README.md');
+      expect(await repo.git('diff', '--cached', '--name-only')).toBe('');
+      expect(await repo.git('ls-files', '--others', '--exclude-standard')).toBe('');
+      expect(await repo.git('branch', '--show-current')).toBe('main');
+      expect(await refs()).toBe(initial);
       expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
     } finally {
       await evaluation.close();
