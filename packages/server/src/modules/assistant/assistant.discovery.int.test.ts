@@ -92,6 +92,9 @@ it('P4 未绑定项目时仍可显式查设计，但没有项目专用检索与�
     /search_designs|read_design_section|investigate_database/,
   );
   expect(JSON.stringify(calls.slice(2).map(({ result }) => result))).not.toContain('inputSchema');
+  for (const entry of t.app.services.assistant.history(general.id).entries) {
+    if (entry.kind === TranscriptEntryKind.ToolResult) expect(entry.data).not.toHaveProperty('validationTool');
+  }
 });
 
 it('P4 普通和绑定项目的会话能提议开发，进入工作区后不可再发现或重复提议', async () => {
@@ -196,6 +199,13 @@ it('P3、P6 工作区字段错误给出当前完整定义，改正后等待一�
         inputSchema: t.app.assistantTools().find((x) => x.name === 'gitReviews_start')?.inputSchema,
       },
     },
+  });
+  const failed = t.app.services.assistant
+    .history(b.id)
+    .entries.find((e) => e.kind === TranscriptEntryKind.ToolResult && e.data.status === 'error');
+  expect(failed?.data).toMatchObject({
+    tool: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL,
+    validationTool: MCP_ASSISTANT_TOOL_PREFIX + 'gitReviews_start',
   });
   expect(result[1]).toMatchObject({ isError: false, result: { status: 'needs_confirmation' } });
   const card = await pending(b.id);
