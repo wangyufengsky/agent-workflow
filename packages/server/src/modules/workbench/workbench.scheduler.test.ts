@@ -46,6 +46,7 @@ it('到点后记录已处理的调度槽位，在随后 65 秒内即使无活动
     findReportByPeriod: vi.fn(() => null),
     getActivity,
     listTodos: vi.fn(() => []),
+    listJournalsInRange: vi.fn(() => []),
     generateReport,
   } as unknown as WorkbenchService;
 
@@ -62,5 +63,79 @@ it('到点后记录已处理的调度槽位，在随后 65 秒内即使无活动
   } finally {
     scheduler.stop();
     await scheduler.settled();
+  }
+});
+
+it('仅有非空工作志时仍会触发定时日报，且工作志更新后会重新生成草稿', async () => {
+  const start = Date.parse('2026-12-25T18:29:50.000Z');
+  const clock = createFakeClock(start);
+  const settings = {
+    get: (key: string) => {
+      if (key === 'workbench.scheduleDaily') {
+        return {
+          enabled: true,
+          weekdays: [1, 2, 3, 4, 5],
+          time: '18:30',
+          templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+        };
+      }
+      return {
+        enabled: false,
+        weekdays: [5],
+        time: '19:00',
+        templateId: BUILTIN_WEEKLY_TECH_TEMPLATE_ID,
+      };
+    },
+  } as unknown as SettingsService;
+
+  const journalUpdatedAt = start + 1_000;
+  const generateReport = vi.fn(async () => ({}));
+  const service1 = {
+    findReportByPeriod: vi.fn(() => null),
+    getActivity: vi.fn(async () => ({ items: [], total: 0, truncated: false })),
+    listTodos: vi.fn(() => []),
+    listJournalsInRange: vi.fn(() => [
+      { date: '2026-12-25', content: '客户沟通纪要', excludedActivityKeys: [], updatedAt: journalUpdatedAt },
+    ]),
+    generateReport,
+  } as unknown as WorkbenchService;
+
+  const s1 = createWorkbenchScheduler({ clock, log: noopLog, timeZone: 'UTC', settings, service: service1 });
+  s1.start();
+  try {
+    clock.advance(15_000);
+    await s1.settled();
+    expect(generateReport).toHaveBeenCalledTimes(1);
+  } finally {
+    s1.stop();
+    await s1.settled();
+  }
+
+  // Case 2: existing draft is older than the updated journal -> regenerate.
+  const clock2 = createFakeClock(start);
+  const generateReport2 = vi.fn(async () => ({}));
+  const service2 = {
+    findReportByPeriod: vi.fn(() => ({
+      id: 'r-1',
+      status: 'draft',
+      updatedAt: start - 10_000,
+    })),
+    getActivity: vi.fn(async () => ({ items: [], total: 0, truncated: false })),
+    listTodos: vi.fn(() => []),
+    listJournalsInRange: vi.fn(() => [
+      { date: '2026-12-25', content: '补充线下排查结论', excludedActivityKeys: [], updatedAt: start + 2_000 },
+    ]),
+    generateReport: generateReport2,
+  } as unknown as WorkbenchService;
+
+  const s2 = createWorkbenchScheduler({ clock: clock2, log: noopLog, timeZone: 'UTC', settings, service: service2 });
+  s2.start();
+  try {
+    clock2.advance(15_000);
+    await s2.settled();
+    expect(generateReport2).toHaveBeenCalledTimes(1);
+  } finally {
+    s2.stop();
+    await s2.settled();
   }
 });

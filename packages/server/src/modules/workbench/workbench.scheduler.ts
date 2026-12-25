@@ -95,13 +95,15 @@ async function maybeGenerate(
 
   const activity = await deps.service.getActivity({ from: periodStart, to: periodEnd, includeExcluded: false });
   const todos = deps.service.listTodos({ from: periodStart, to: periodEnd });
-  if (activity.total === 0 && todos.length === 0) return;
+  const journals = deps.service.listJournalsInRange(periodStart, periodEnd).filter((j) => j.content.trim().length > 0);
+  if (activity.total === 0 && todos.length === 0 && journals.length === 0) return;
 
-  // Idempotent skip if a draft was already produced recently with no newer activity.
+  // Idempotent skip if a draft was already produced recently with no newer activity, todos, or journals.
   if (
     existing &&
     activity.items.every((a) => a.at <= existing.updatedAt) &&
-    todos.every((t) => t.updatedAt <= existing.updatedAt)
+    todos.every((t) => t.updatedAt <= existing.updatedAt) &&
+    journals.every((j) => j.updatedAt <= existing.updatedAt)
   ) {
     return;
   }

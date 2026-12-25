@@ -17,7 +17,7 @@ function slugify(name: string, fallback: string): string {
   return cleaned || fallback;
 }
 
-export function buildExportFiles(repo: WorkbenchRepo): { files: WorkbenchExportFileDTO[]; truncated: boolean } {
+function collectAllExportFiles(repo: WorkbenchRepo): WorkbenchExportFileDTO[] {
   const files: WorkbenchExportFileDTO[] = [];
 
   for (const j of repo.listAllJournals()) {
@@ -28,7 +28,7 @@ export function buildExportFiles(repo: WorkbenchRepo): { files: WorkbenchExportF
     });
   }
 
-  for (const r of repo.listReports({ limit: 200 })) {
+  for (const r of repo.listAllReports()) {
     const folder = r.kind === 'weekly' ? 'reports/weekly' : r.kind === 'daily' ? 'reports/daily' : 'reports/custom';
     const stem =
       r.kind === 'weekly' ? `${isoWeekLabel(r.periodEnd)}-${r.id.slice(0, 6)}` : `${r.periodStart}-${r.id.slice(0, 6)}`;
@@ -66,6 +66,11 @@ export function buildExportFiles(repo: WorkbenchRepo): { files: WorkbenchExportF
     });
   }
 
+  return files;
+}
+
+export function buildExportFiles(repo: WorkbenchRepo): { files: WorkbenchExportFileDTO[]; truncated: boolean } {
+  const files = collectAllExportFiles(repo);
   const truncated = files.length > WORKBENCH_EXPORT_MAX_FILES;
   return { files: files.slice(0, WORKBENCH_EXPORT_MAX_FILES), truncated };
 }
@@ -76,7 +81,7 @@ export function writeExportFiles(
   overwrite: boolean,
 ): WorkbenchExportMarkdownResponse {
   const root = resolve(targetDir);
-  const { files } = buildExportFiles(repo);
+  const files = collectAllExportFiles(repo);
   const conflicts: string[] = [];
 
   for (const file of files) {

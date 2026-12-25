@@ -500,6 +500,11 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       return repo.findReportByPeriod(kind, periodStart, periodEnd);
     },
 
+    listJournalsInRange(from: string, to: string): WorkbenchJournalDTO[] {
+      assertValidPeriod(from, to);
+      return repo.listJournalsInRange(from, to);
+    },
+
     getReport,
 
     saveReportDraft(input: {

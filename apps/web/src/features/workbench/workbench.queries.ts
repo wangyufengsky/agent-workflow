@@ -9,6 +9,7 @@ import {
   finalizeWorkbenchReportOp,
   generateWorkbenchReportOp,
   getWorkbenchDayOp,
+  getWorkbenchReportOp,
   listWorkbenchNotesOp,
   listWorkbenchReportsOp,
   listWorkbenchTemplatesOp,
@@ -38,6 +39,13 @@ export const workbenchReportsQuery = (kind?: WorkbenchReportKind) =>
   queryOptions({
     queryKey: queryKeys.workbenchReports({ kind }),
     queryFn: async () => (await callOperation(listWorkbenchReportsOp, kind ? { kind } : {})).items,
+  });
+
+export const workbenchReportQuery = (id: string | null) =>
+  queryOptions({
+    queryKey: queryKeys.workbenchReport(id ?? ''),
+    queryFn: () => callOperation(getWorkbenchReportOp, { id: id as string }),
+    enabled: id !== null && id.length > 0,
   });
 
 export const workbenchNotesQuery = (projectId?: string) =>

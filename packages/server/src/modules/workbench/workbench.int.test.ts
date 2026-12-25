@@ -274,3 +274,32 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
     t.fake.promptDocument = origPrompt;
   }
 });
+
+it('整库预览与导出包含全部历史报告，不会在 200 份处静默截断', async () => {
+  app = await createTestApp();
+  const t = app;
+  const totalReports = 205;
+
+  for (let i = 0; i < totalReports; i++) {
+    const day = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+    const res = await t.call(saveWorkbenchReportDraftOp, {
+      kind: 'daily',
+      periodStart: day,
+      periodEnd: day,
+      title: `报告 ${i + 1}`,
+      templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+      content: `内容 ${i + 1}`,
+    });
+    expect(res.status).toBe(200);
+  }
+
+  const preview = (await t.call(previewWorkbenchExportOp, {})).body;
+  const reportFiles = preview.files.filter((f) => f.path.startsWith('reports/daily/'));
+  expect(reportFiles).toHaveLength(totalReports);
+  expect(preview.truncated).toBe(false);
+
+  const exportDir = mkdtempSync(join(tmpdir(), 'aw-wb-export-all-'));
+  tempDirs.push(exportDir);
+  const exported = (await t.call(exportWorkbenchMarkdownOp, { targetDir: exportDir })).body;
+  expect(exported.written.filter((p) => p.startsWith('reports/daily/'))).toHaveLength(totalReports);
+});

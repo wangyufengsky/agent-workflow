@@ -11,6 +11,7 @@ import {
   useGenerateReport,
   useReopenReport,
   useUpdateReport,
+  workbenchReportQuery,
   workbenchReportsQuery,
 } from './workbench.queries.ts';
 import { stripMarkdownToPlain } from './workbench-date.ts';
@@ -39,12 +40,33 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
   const deleteReport = useDeleteReport();
   const generateReport = useGenerateReport();
 
-  const current = reports.find((r) => r.id === selectedReportId) ?? reports[0] ?? null;
+  const listMatch = selectedReportId ? (reports.find((r) => r.id === selectedReportId) ?? null) : null;
+  const {
+    data: fetchedReport,
+    isLoading: loadingSelected,
+    isError: selectedError,
+  } = useQuery({
+    ...workbenchReportQuery(selectedReportId),
+    enabled: selectedReportId !== null && listMatch === null,
+  });
+
+  const current =
+    listMatch ??
+    (selectedReportId !== null && fetchedReport?.id === selectedReportId
+      ? fetchedReport
+      : selectedReportId !== null && loadingSelected
+        ? null
+        : (reports[0] ?? null));
+
+  const displayedReports =
+    fetchedReport && !listMatch && fetchedReport.id === selectedReportId ? [fetchedReport, ...reports] : reports;
 
   useEffect(() => {
-    if (current && current.id !== selectedReportId) onSelectReport(current.id);
+    if (current && (selectedReportId === null || selectedError) && current.id !== selectedReportId) {
+      onSelectReport(current.id);
+    }
     if (current) setBodyDraft(current.content);
-  }, [current, selectedReportId, onSelectReport]);
+  }, [current, selectedReportId, selectedError, onSelectReport]);
 
   const sameKindTemplates = current
     ? templates.filter((t) => t.kind === (current.kind === WorkbenchReportKind.Weekly ? 'weekly' : 'daily'))
@@ -74,12 +96,12 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
           </div>
         </div>
         <div className={styles.listScroll}>
-          {reports.length === 0 ? (
+          {displayedReports.length === 0 ? (
             <p className="hint" style={{ padding: '20px 14px' }}>
               {C.noReports}
             </p>
           ) : (
-            reports.map((r) => (
+            displayedReports.map((r) => (
               <button
                 key={r.id}
                 type="button"

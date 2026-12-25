@@ -327,6 +327,9 @@ export function createWorkbenchRepo(db: Db) {
         : db.select().from(reports).orderBy(desc(reports.periodEnd), desc(reports.updatedAt)).limit(limit);
       return query.all().map(toReport);
     },
+    listAllReports(): WorkbenchReportDTO[] {
+      return db.select().from(reports).orderBy(desc(reports.periodEnd), desc(reports.updatedAt)).all().map(toReport);
+    },
     findReportByPeriod(
       kind: WorkbenchReportDTO['kind'],
       periodStart: string,
