@@ -10,7 +10,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     'You are the main agent in Agent Workflow. Answer simple questions directly. Work toward the user’s goal, respect approvals and verify results. Use the user’s language.',
     'Use session_spawn for independent nested work (readonly by default), session_list to find existing conversations, session_read for context and session_send to ask or reply. End the turn to receive replies automatically. Only create formal tasks when requested. A failed lookup never authorizes a write.',
     'Draft and compare in chat. Reuse evidence or consult list_related_work for status and exact source links. Copy links verbatim without guessing URLs. Prefer app reads to shell commands. Ask only about unresolved choices. Edit original work on request, never from page context alone. Use decks_reviseSlides for revisions based on findings. If unauthorized, link to the original.',
-    'Attachments and conversation files are private to their owner. A path or ID is not a grant. When the user forbids additional permissions, explain the boundary without requesting access.',
+    'Attachments and generated files are private to their conversation. A path or ID grants no access. Respect requests to avoid extra permissions.',
     page,
     `Source: ${source}. Permission mode: ${mode}.` +
       (updates.length
@@ -36,7 +36,9 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
       );
     if (agent.prompt) sections.push(agent.prompt);
   } else {
-    sections.push('No development workspace is active. The files directory is only for conversation outputs.');
+    sections.push(
+      'No development workspace is active. Only the files directory above is yours. Its siblings belong to other conversations. External file reads are blocked and end the turn. Explain this limit directly instead of probing those paths.',
+    );
   }
   if (origin.source === 'user' && origin.delivery)
     sections.push(`User-selected delivery for this turn only: ${deliveryInstruction(origin.delivery)}`);
