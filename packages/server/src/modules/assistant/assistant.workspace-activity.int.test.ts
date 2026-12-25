@@ -163,6 +163,32 @@ it('写入命令等待期间取消不执行；真正获准后计入变更，其�
   expect(restored.body).toMatchObject({ error: { code: ErrorCode.AssistantHistoryConflict } });
   expect(existsSync(path)).toBe(true);
 });
+it('已确认的命令在独立分支提交后，原生请求收到同一工作区的新 HEAD', async () => {
+  const file = '.opencode/commands/checkpoint.md';
+  const template =
+    '检查 !\x60git -c user.name=aw-test -c user.email=aw-test@example.com commit -q --allow-empty -m checkpoint && git rev-parse HEAD\x60';
+  const { repo, project } = await addProject(t, { files: { [file]: template } });
+  const original = await repo.git('rev-parse', 'HEAD');
+  const { id, workspace } = await open(project.id, Kind.Isolated);
+  await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+  const definition = listAssistantCommands(workspace.directory).find((c) => c.path === join(workspace.directory, file));
+  if (!definition) throw new Error('Missing workspace command');
+  const sent = await t.call(sendAssistantMessageOp, {
+    ...message(id),
+    command: { id: definition.id, arguments: '', confirmedShell: true },
+  });
+  expect(sent.status).toBe(200);
+  await t.fake.settled();
+  const current = await repo.git('-C', workspace.directory, 'rev-parse', 'HEAD');
+  expect(current).not.toBe(original);
+  expect(await repo.git('rev-parse', 'HEAD')).toBe(original);
+  expect(await repo.git('-C', workspace.directory, 'branch', '--show-current')).toBe(workspace.branch);
+  const prompt = t.fake.prompts.at(-1);
+  expect(prompt?.directory).toBe(workspace.directory);
+  expect(prompt?.command).toContain(current);
+  expect(prompt?.system).toContain(`"head":"${current}"`);
+});
+
 it.each(['queue', 'snippet', 'definition'] as const)(
   '已确认的命令只有在原分支和原定义上才能继续执行 %s',
   async (change) => {
