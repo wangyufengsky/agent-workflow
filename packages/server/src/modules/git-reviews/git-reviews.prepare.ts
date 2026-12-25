@@ -13,7 +13,7 @@ import type { Clock } from '../../core/clock.ts';
 import { type createDesignsRepo, type createReviewKnowledgeReader, screenDesignImpact } from '../designs/index.ts';
 import type { ResolveCheckout } from '../git/index.ts';
 import { reviewCheckout } from './git-reviews.checkout.ts';
-import { buildGitComparison, renderGitComparison } from './git-reviews.comparison.ts';
+import { buildGitComparison, OMIT_REVIEW_COMPARISON, renderGitComparison } from './git-reviews.comparison.ts';
 import { recordWorktreeFiles } from './git-reviews.evidence.ts';
 import { renderDesignImpact } from './git-reviews.impact.ts';
 import { readCommands, resolveTarget } from './git-reviews.target.ts';
@@ -101,10 +101,11 @@ export async function prepareReview(
     comparison,
     createdAt: deps.clock.now(),
   };
+  const scope = SCOPE[target.target](review.label);
   const prompt = renderTemplate(deps.prompts[PromptName.StartGitReview], {
     projectName: project.name,
     designImpact: alignment + context,
-    scope: SCOPE[target.target](review.label),
+    scope: comparison ? scope : `${scope}\n${OMIT_REVIEW_COMPARISON}`,
     readCommands: readCommands(target),
     files: target.files.map(fileLine).join('\n'),
     focus: focus ?? EMPTY_SECTION,

@@ -195,16 +195,22 @@ function observer(
       .filter((chat) => chat.usage.turns > (history.get(chat.id) ?? 0))
       .sort((a, b) => Number(b.id === parent) - Number(a.id === parent));
     const sessions = await Promise.all(chats.map(assistantUsage));
-    const specialists = await specialistUsage(
-      [...attempts].map((id) => t.app.services.attempts.get(id)),
-      async (sessionId, directory) => {
-        const { steps, tools } = await readUsage(sessionId, directory);
-        return {
-          steps,
-          calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
-        };
-      },
-    );
+    const readAttempts = (ids: ReadonlySet<string>, read: typeof readUsage) =>
+      specialistUsage(
+        [...ids].map((id) => t.app.services.attempts.get(id)),
+        async (sessionId, directory) => {
+          const { steps, tools } = await read(sessionId, directory);
+          return {
+            steps,
+            calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
+          };
+        },
+      );
+    const specialists = await readAttempts(attempts, readUsage);
+    // 查询前和两轮间创建旧报告的专员也可能重试。单独列出，不混入查询耗时、压缩和用量。
+    if (name === 'lookup') {
+      facts.setupReviews = await readAttempts(fixtures, (sessionId, directory) => usage(t, sessionId, directory));
+    }
     const measuredSessions = [...sessions, ...specialists.filter((s) => s.sharedUsageWith === undefined)];
     const steps = measuredSessions.flatMap((s) => s.steps);
     const git = await runGit(
