@@ -1,4 +1,4 @@
-import { Platform } from '@aw/shared';
+import { Platform, WorkbenchTodoStatus } from '@aw/shared';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
@@ -24,7 +24,7 @@ import { PersonalBrowserGuard } from '../../features/browser/personal-access.tsx
 import { WebsitePrompts } from '../../features/preview/website-prompt.tsx';
 import { tasksQuery } from '../../features/tasks/tasks.queries.ts';
 import { QuickCaptureDialog } from '../../features/workbench/quick-capture-dialog.tsx';
-import { workbenchDayQuery } from '../../features/workbench/workbench.queries.ts';
+import { workbenchTodosQuery } from '../../features/workbench/workbench.queries.ts';
 import { localTodayDate } from '../../features/workbench/workbench-date.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { NAV_ITEMS } from '../navigation.ts';
@@ -87,8 +87,8 @@ export function AppShell() {
   const count = useInboxCount();
   const activeTasks = useQuery({ ...tasksQuery(), select: (page) => page.activeCount }).data;
   const openWorkbenchTodos = useQuery({
-    ...workbenchDayQuery(localTodayDate()),
-    select: (day) => day.todos.filter((t) => t.status !== 'done').length,
+    ...workbenchTodosQuery(localTodayDate()),
+    select: (todos) => todos.filter((t) => t.status !== WorkbenchTodoStatus.Done).length,
   }).data;
   const items = usePaletteItems();
   useAssistantRequests();
