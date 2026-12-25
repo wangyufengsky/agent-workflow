@@ -70,7 +70,7 @@ import {
   type NewTranscriptEntry,
   type SessionView,
 } from '../attempts/index.ts';
-import type { RepoLocks } from '../git/index.ts';
+import { assertWritableCheckout, matchesCheckoutHead, type RepoLocks, type ResolvedCheckout } from '../git/index.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import {
   assistantPermissionRules,
@@ -94,14 +94,7 @@ import {
 import { decidePermission, grantKey, type PermissionReviewer } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
-import {
-  agentName,
-  confirmedSkillRefs,
-  mayCall,
-  selectModel,
-  selectUserSkills,
-  turnPermissions,
-} from './assistant.capabilities.ts';
+import { agentName, mayCall, selectModel, selectUserSkills, turnPermissions } from './assistant.capabilities.ts';
 import type { CheckoutApproval } from './assistant.checkout-approval.ts';
 import { assertDelegationScope, jobFor, preserveDelegationScope } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
@@ -127,7 +120,7 @@ import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.
 import { createAssistantUsage } from './assistant.usage.ts';
 import { createWorkReader, resolveWorkReferences } from './assistant.work-reader.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
-import { readAssistantHistory } from './assistant-history.ts';
+import { confirmationSource, confirmedUserSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
   workspaceOccupied(id: string | undefined, directory: string): boolean;
   workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
@@ -180,6 +173,8 @@ type Turn = PeerTurn &
   NativeTurn & {
     agent?: DevelopmentAgentDTO | undefined;
     directory: string;
+    checkout?: ResolvedCheckout;
+    filesIdentity?: string;
     command?: string | undefined;
     skills?: SkillRuntime;
     appCalls?: Map<string, { name: string; input: Record<string, unknown>; result: Promise<unknown> }>;
@@ -326,6 +321,37 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   function runDirectory(id: string) {
     const c = get(id);
     return c.workspaceId === null ? filesDir(id) : development.runtime(c);
+  }
+  function filesIdentity(directory: string) {
+    const dir = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
+    if (!dir?.isDirectory() || relative(directory, realpathSync(directory)) !== '')
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Assistant files directory unavailable');
+    return `${dir.dev}:${dir.ino}`;
+  }
+  /** 只在执行或授权前校验本轮写入位置。用户切换检出后仍能查看当前状态。 */
+  function verifyWriteDirectory(id: string, turn: Turn) {
+    const directory = runDirectory(id);
+    const checkout = turn.checkout;
+    if (checkout) assertWritableCheckout(checkout, false);
+    if (
+      directory !== turn.directory ||
+      (checkout
+        ? !matchesCheckoutHead(
+            directory,
+            checkout.branch === null ? { detached: checkout.head } : { branch: checkout.branch },
+          )
+        : turn.filesIdentity !== filesIdentity(directory))
+    )
+      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The working directory or branch changed');
+  }
+  function nativePermissionProblem(id: string, turn: Turn, permission: string) {
+    if (permission !== 'edit' && permission !== 'bash' && permission !== 'external_directory') return;
+    try {
+      verifyWriteDirectory(id, turn);
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return error;
+    }
   }
   const terminals = createTerminals(opencode, workspaceOf, (id) => development.forTerminal(get(id)));
   const history = createAssistantHistory({
@@ -649,6 +675,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       // 不论是否绑定项目，通用助手和模型目录查询都在这个会话实际运行的目录下。
       if (!c.isolated || c.opencodeSessionId === null) mkdirSync(filesDir(c.id), { recursive: true });
       turn.directory = runDirectory(c.id);
+      if (!c.workspaceId) turn.filesIdentity = filesIdentity(turn.directory);
       if (started.model !== null) {
         const catalog = await opencode.listModels(turn.directory, turn.delegation.signal);
         turn.delegation.signal.throwIfAborted();
@@ -732,12 +759,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (turn.autoHop && workspace) await history.start(id, turn.id, sessionId, turn.firstSeq);
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
-      if (receipt && 'confirmationId' in receipt && receipt.confirmationId) {
-        const refs = confirmedSkillRefs(history.tail(c), receipt.confirmationId);
-        if (refs.length) {
-          const snapshots = deps.skills.resumeSelected(refs, c.projectId);
-          if (snapshots.length === refs.length) turn.skills = createSkillRuntime(snapshots, deps.skills);
-          else
+      if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
+        const source = confirmedUserSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
+        if (source?.refs.length === 0) turn.sourceSeq = source.seq;
+        else if (source) {
+          const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
+          if (snapshots.length === source.refs.length) {
+            turn.skills = createSkillRuntime(snapshots, deps.skills);
+            turn.sourceSeq = source.seq;
+          } else
             updates.push(
               'A previously selected skill is no longer authorized. Ask the user to select it again before continuing that step.',
             );
@@ -875,6 +905,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         latest.head !== status.head
       )
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
+      turn.checkout = latest;
     }
     await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
     repo.acknowledgeMessages(queued.map((m) => m.id));
@@ -1166,7 +1197,23 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         return grantDone.promise;
       }
     }
-    async function automatic(reply: PermissionDecision) {
+    function review(action: string, reason: string) {
+      record(c, [
+        {
+          kind: TranscriptEntryKind.System,
+          data: {
+            event: TranscriptSystemEvent.PermissionReview,
+            detail: [event.permission, action, reason].join(' · '),
+          },
+        },
+      ]);
+    }
+    async function automatic(reply: PermissionDecision, reason?: string) {
+      if (reply !== PermissionDecision.Reject && nativePermissionProblem(c.id, turn, event.permission)) {
+        reply = PermissionDecision.Reject;
+        reason = '工作目录或分支已变更，请核对后重新发起。';
+      }
+      if (reason) review(reply === PermissionDecision.Reject ? '拒绝本次' : '批准本次', reason);
       await opencode.replyPermission({ permissionId: event.permissionId, directory: turn.directory, reply });
       // HTTP 与原生事件可能任意一个先到，复用当前审批的取消信号去重。
       if (signal.aborted) return;
@@ -1217,25 +1264,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         signal,
       });
       if (signal.aborted || state.turn !== turn) return;
-      if (result.reason)
-        record(c, [
-          {
-            kind: TranscriptEntryKind.System,
-            data: {
-              event: TranscriptSystemEvent.PermissionReview,
-              detail: [
-                event.permission,
-                result.reply && get(c.id).permissionMode === c.permissionMode ? '批准本次' : '询问你',
-                result.reason,
-              ].join(' · '),
-            },
-          },
-        ]);
       if (!result.reply || get(c.id).permissionMode !== c.permissionMode) {
+        if (result.reason) review('询问你', result.reason);
         ask(result.reason, result.bashGrant);
         return;
       }
-      await automatic(result.reply);
+      await automatic(result.reply, result.reason);
     };
     void run()
       .catch((err: unknown) => {
@@ -1534,13 +1568,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
     if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
     const outputDirectory = filesDir(c.id);
-    function identifyOutput() {
-      const dir = lstatSync(outputDirectory, { bigint: true, throwIfNoEntry: false });
-      if (!dir?.isDirectory() || relative(outputDirectory, realpathSync(outputDirectory)) !== '')
-        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script output directory unavailable');
-      return `${dir.dev}:${dir.ino}`;
-    }
-    const outputIdentity = execute ? identifyOutput() : undefined;
+    const outputIdentity = execute ? filesIdentity(outputDirectory) : undefined;
     const context: Parameters<typeof turn.skills.use>[1] = {
       directory: turn.directory,
       outputDirectory,
@@ -1570,10 +1598,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           if (
             current.workspaceId !== c.workspaceId ||
             current.projectId !== c.projectId ||
-            runDirectory(c.id) !== turn.directory ||
-            outputIdentity !== identifyOutput()
+            outputIdentity !== filesIdentity(outputDirectory)
           )
             throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script input or output directory changed');
+          verifyWriteDirectory(c.id, turn);
           if (current.workspaceId && development.writes.holder(turn.directory) !== c.id)
             throw new AppError(ErrorCode.AssistantWorkspaceBusy, 'Script no longer owns the development workspace');
         },
@@ -2337,6 +2365,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (!pending || state.submitting.has(pending)) {
         throw new AppError(ErrorCode.NotFound, `No open permission request ${permissionId}`, { permissionId });
       }
+      const turn = state.turn;
+      if (!turn) throw new AppError(ErrorCode.PermissionRequestExpired, 'Permission request expired');
+      // 失效请求仍需答复原生拒绝，不能让会话一直等用户。脚本在启动前另行复核。
+      let problem =
+        reply === PermissionDecision.Reject ? undefined : nativePermissionProblem(id, turn, pending.permission);
+      if (problem) reply = PermissionDecision.Reject;
       const submission = {
         reply,
         recorded: false,
@@ -2345,12 +2379,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       state.submitting.set(pending, submission);
       try {
         if (pending.permission === SKILL_PERMISSION) {
-          if (!state.turn?.skills) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
-          state.turn.skills.reply(permissionId, reply);
+          if (!turn.skills) throw new AppError(ErrorCode.PermissionRequestExpired, 'Skill request expired');
+          problem = turn.skills.reply(permissionId, reply);
+          if (problem) reply = PermissionDecision.Reject;
         } else {
           await opencode.replyPermission({
             permissionId,
-            directory: state.turn?.directory ?? runDirectory(id),
+            directory: turn.directory,
             reply: reply === PermissionDecision.Always ? PermissionDecision.Once : reply,
           });
         }
@@ -2358,7 +2393,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         const c = get(id);
         completePermission(id, permissionId);
         if (reply === PermissionDecision.Always && pending.permission !== SKILL_PERMISSION) {
-          if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
+          // HTTP 返回前原生单次许可可能已生效。若目标已变，只保留这一次的事实。
+          problem = nativePermissionProblem(id, turn, pending.permission);
+          if (problem) reply = PermissionDecision.Once;
+          else if (pending.bashGrant) deps.permissionReviewer.remember('conversationId', id, pending.bashGrant);
           else if (pending.permission !== 'bash') state.grants.add(grantKey(pending));
         }
         const accepted =
@@ -2366,6 +2404,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             ? PermissionDecision.Once
             : reply;
         if (!submission.recorded) recordPermissionReply(c, permissionId, accepted, pending);
+        if (problem) throw problem;
         return toDto(c);
       } catch (error) {
         if (error instanceof AppError && error.code === ErrorCode.PermissionRequestExpired)
@@ -2450,20 +2489,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(id);
     },
 
-    // 只认当前用户轮次。应用自动回送不借用上一次提问，旧卡没有提问定位时使用卡片本身。
+    // 只有用户发言或其已核实的接续回合带来源。旧卡可用于定位历史产物。
     requestSource(id: string, confirmationId?: string): number | undefined {
       if (!confirmationId) return live.get(id)?.turn?.sourceSeq;
-      const file = transcriptFile(get(id));
-      let before: number | undefined;
-      do {
-        const page = readAssistantHistory(file, before);
-        for (const entry of page.entries) {
-          if (entry.kind === TranscriptEntryKind.Confirmation && entry.data.confirmationId === confirmationId)
-            return entry.sourceSeq ?? entry.seq;
-        }
-        before = page.before ?? undefined;
-      } while (before !== undefined);
-      return undefined;
+      return confirmationSource(transcriptFile(get(id)), confirmationId);
     },
     /** Records a confirmation card in the conversation's message stream (15 §4). */
     recordConfirmation(id: string, confirmationId: string, sourceSeq?: number): void {

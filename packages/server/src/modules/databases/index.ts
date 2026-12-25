@@ -11,6 +11,7 @@ import { sqlServerDriver } from './drivers/sqlserver.ts';
 export type { DbDriver } from './databases.driver.ts';
 export type { DatabasesService } from './databases.service.ts';
 export { assertReadOnlySql } from './databases.sql.ts';
+export { projectDbConnectionsTable } from './databases.table.ts';
 
 /** The driver of each database type (24 §1, D97, D98). */
 export function createDbDrivers(

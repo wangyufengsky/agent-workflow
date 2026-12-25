@@ -7,7 +7,7 @@ import {
   TaskEventEntity,
   TaskStatus,
 } from '@aw/shared';
-import { and, eq, gte, inArray, isNotNull, lt, min, or } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, lt, min, or, type SQL } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { attemptsTable } from '../attempts/index.ts';
 import { inboxItemsTable } from '../inbox/index.ts';
@@ -20,6 +20,9 @@ import { taskEventsTable } from '../timeline/index.ts';
 import { workflowsTable } from '../workflows/index.ts';
 import type { EndedTask, InsightsData, UsageAttempt } from './insights.aggregate.ts';
 
+/** 子会话沿用相同待办条件，筛选必须在按日聚合和计算总数之前完成。 */
+export type InsightsScope = { projectId: string; inbox: SQL };
+
 const ENDED_STATUSES = [TaskStatus.Completed, TaskStatus.Cancelled, TaskStatus.Failed] as const;
 const isEnded = (s: TaskStatus): s is EndedTask['status'] => ENDED_STATUSES.some((e) => e === s);
 
@@ -27,7 +30,8 @@ const isEnded = (s: TaskStatus): s is EndedTask['status'] => ENDED_STATUSES.some
  * The rows 19 §2 counts, read-only: by time range (indexed, 19 §5) for usage, ended tasks and interruptions, then by
  * the ended tasks' ids, one query per table (06 §9).
  */
-export function createInsightsRepo(db: DbExecutor) {
+export function createInsightsRepo(db: DbExecutor, scope?: InsightsScope) {
+  const project = scope && eq(projectsTable.id, scope.projectId);
   const a = attemptsTable;
   const inRange = (column: typeof a.startedAt, start: number, end: number) => and(gte(column, start), lt(column, end));
 
@@ -61,7 +65,7 @@ export function createInsightsRepo(db: DbExecutor) {
       .innerJoin(projectsTable, eq(projectsTable.id, tasksTable.projectId))
       .innerJoin(workflowsTable, eq(workflowsTable.id, tasksTable.workflowId))
       .leftJoin(rolesTable, eq(rolesTable.id, a.roleId))
-      .where(inRange(a.startedAt, start, end))
+      .where(and(project, inRange(a.startedAt, start, end)))
       .all()
       .map((row) => {
         const workflowName = names.get(row.workflowKey);
@@ -76,7 +80,7 @@ export function createInsightsRepo(db: DbExecutor) {
       .innerJoin(knowledgeConversationsTable, eq(knowledgeConversationsTable.id, knowledgeTurnsTable.conversationId))
       .innerJoin(projectsTable, eq(projectsTable.id, knowledgeConversationsTable.projectId))
       .leftJoin(rolesTable, eq(rolesTable.id, a.roleId))
-      .where(and(eq(a.kind, AttemptKind.Research), inRange(a.startedAt, start, end)))
+      .where(and(project, eq(a.kind, AttemptKind.Research), inRange(a.startedAt, start, end)))
       .all()
       .map((row) => ({ ...row, taskId: null, workflowKey: null, workflowName: null }));
     return [...ofTasks, ...ofQuestions];
@@ -88,7 +92,7 @@ export function createInsightsRepo(db: DbExecutor) {
     const rows = db
       .select({ id: t.id, status: t.status, startedAt: t.startedAt, finishedAt: t.finishedAt, updatedAt: t.updatedAt })
       .from(t)
-      .where(and(inArray(t.status, ENDED_STATUSES), gte(t.updatedAt, start)))
+      .where(and(scope && eq(t.projectId, scope.projectId), inArray(t.status, ENDED_STATUSES), gte(t.updatedAt, start)))
       .all();
     const ended = rows.flatMap((row) => {
       const { status } = row;
@@ -126,6 +130,7 @@ export function createInsightsRepo(db: DbExecutor) {
       .from(i)
       .where(
         and(
+          scope?.inbox,
           inArray(i.kind, [InboxKind.Question, InboxKind.Permission]),
           or(
             and(gte(i.createdAt, start), lt(i.createdAt, end)),

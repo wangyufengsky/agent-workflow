@@ -17,6 +17,7 @@ import {
   KNOWLEDGE_SOURCE_CONTEXT_LINES,
   KnowledgeSourceKind,
   type KnowledgeSources,
+  knowledgeUsesProjectFiles,
   type SubmitAnswerInput,
   type SubmittedCitation,
 } from '@aw/shared';
@@ -139,7 +140,7 @@ async function checkCitation(
       return { ...citation, projectId: scope.projectId, title: read.title };
     }
     case CitationType.File: {
-      if (!scope.sources.code && !scope.sources.docs) {
+      if (!knowledgeUsesProjectFiles(scope.sources)) {
         notSelected(classifySource(citation.path));
         return undefined;
       }

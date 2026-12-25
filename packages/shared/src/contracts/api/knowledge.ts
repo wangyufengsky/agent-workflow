@@ -31,6 +31,11 @@ export const knowledgeSourcesSchema = z
   });
 export type KnowledgeSources = z.infer<typeof knowledgeSourcesSchema>;
 
+/** 数据库、网页与已保存的设计不授予检出文件访问权限。 */
+export function knowledgeUsesProjectFiles(sources: KnowledgeSources) {
+  return sources.code || sources.docs;
+}
+
 const question = z.string().trim().min(1).max(KNOWLEDGE_QUESTION_MAX_CHARS);
 /**
  * The model of one AI turn the user starts (D67 ④): `provider/model`, null for opencode's default, left out for

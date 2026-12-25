@@ -6,6 +6,7 @@ import {
   codeLocationSchema,
   type KnowledgeSources,
   knowledgeSourcesSchema,
+  knowledgeUsesProjectFiles,
   type PermissionMode,
 } from '@aw/shared';
 import { and, asc, desc, eq, exists, inArray, lt, or, type SQL, sql } from 'drizzle-orm';
@@ -55,7 +56,7 @@ export function readKnowledgePermissionPolicy(db: DbExecutor, attemptId: string)
   return {
     mode: row.mode,
     intent: row.intent,
-    canReadFile: sources.code || sources.docs ? (path) => sources[classifySource(path)] : null,
+    canReadFile: knowledgeUsesProjectFiles(sources) ? (path) => sources[classifySource(path)] : null,
   };
 }
 

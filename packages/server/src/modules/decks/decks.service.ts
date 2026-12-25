@@ -404,11 +404,14 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     get: detail,
 
     /** A page of PPTs, most recently updated first (23 §8). */
-    list({ projectId, query, limit, cursor }: ListDecksQuery): { items: DeckSummaryDTO[]; nextCursor: string | null } {
+    list(
+      { projectId, query, limit, cursor }: ListDecksQuery,
+      includeUnbound?: readonly string[],
+    ): { items: DeckSummaryDTO[]; nextCursor: string | null } {
       const at = cursor === undefined ? -1 : cursor.indexOf('.');
       const after =
         cursor === undefined ? undefined : { updatedAt: Number(cursor.slice(0, at)), id: cursor.slice(at + 1) };
-      const rows = repo.page({ projectId, query }, after, limit + 1);
+      const rows = repo.page({ projectId, query, includeUnbound }, after, limit + 1);
       const page = rows.slice(0, limit);
       const ids = page.map((d) => d.id);
       const slides = repo.listSlidesOf(ids);

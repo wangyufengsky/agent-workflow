@@ -5,6 +5,7 @@ import { createSchedulesService, type SchedulesServiceDeps } from './schedules.s
 import { createScheduleTimer } from './schedules.timer.ts';
 
 export type { SchedulesService } from './schedules.service.ts';
+export { schedulesTable } from './schedules.table.ts';
 export { createScheduleTimer, type ScheduleTimer } from './schedules.timer.ts';
 
 /** The schedules and their timer, which starts once the API listens and re-arms whenever a schedule changes. */
