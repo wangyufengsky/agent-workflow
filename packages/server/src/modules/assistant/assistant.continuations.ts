@@ -74,23 +74,20 @@ export function createContinuations(
         idle(id);
         return source;
       };
-      const source = availableSource();
-      const previous = repo.findContinuation(id);
+      const original = availableSource();
       assertOwnAttachments(id, attachmentIds);
-      const entries: TranscriptEntry[] = [];
-      const include = effective(source);
+      const snapshot: TranscriptEntry[] = [];
       let afterSeq = 0;
       try {
-        for await (const entry of transcripts.snapshot(source)) {
+        for await (const entry of transcripts.snapshot(original)) {
           afterSeq = entry.seq;
-          if (!include(entry.seq)) continue;
           if (
             entry.kind === TranscriptEntryKind.UserMessage ||
             entry.kind === TranscriptEntryKind.Text ||
             entry.kind === TranscriptEntryKind.EntityRef ||
             entry.kind === TranscriptEntryKind.Error
           )
-            entries.push(entry);
+            snapshot.push(entry);
         }
       } catch (err) {
         // 源对话在文件打开前被删除时，返回对话已删除的领域错误。
@@ -99,7 +96,13 @@ export function createContinuations(
       }
       const concurrent = priorRequest();
       if (concurrent !== undefined) return concurrent;
-      availableSource();
+      // 异步读取只固定历史上界。落库前按当前角色、模型与撤销范围续接，不能拿旧历史换到另一工作区。
+      const source = availableSource();
+      if (source.workspaceId !== original.workspaceId || source.projectId !== original.projectId)
+        throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The source workspace changed during handoff');
+      const previous = repo.findContinuation(id);
+      const include = effective(source);
+      const entries = source.workspaceId ? snapshot.filter((entry) => include(entry.seq)) : snapshot;
       const handoff = continuationContext(entries, previous?.handoffText);
       const lastUserIndex = entries.findLastIndex((entry) => entry.kind === TranscriptEntryKind.UserMessage);
       const lastUser = entries[lastUserIndex];

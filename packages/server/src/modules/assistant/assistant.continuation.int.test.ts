@@ -7,6 +7,8 @@ import {
   ATTACHMENT_NAME_HEADER,
   createAssistantContinuationOp,
   createConversationOp,
+  DEVELOPMENT_AGENT_NAME,
+  DevelopmentRole,
   deleteConversationOp,
   ErrorCode,
   getAssistantContinuationHistoryOp,
@@ -14,6 +16,7 @@ import {
   listAssistantAttachmentsOp,
   listConversationsOp,
   OPENCODE_ASSISTANT_AGENT,
+  openDevelopmentConversationOp,
   ServerEventType,
   sendAssistantMessageOp,
   TRANSCRIPT_PAGE_SIZE,
@@ -104,6 +107,29 @@ it.each([false, true])('续接时按实际展开的命令正文给旧资料留�
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it('续接读取历史期间切到 Plan，新对话不能带回切换前的 Build 能力', async () => {
+  const { project } = await addProject(t);
+  const { body: source } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: 'direct',
+    agentId: DevelopmentRole.Build,
+  });
+  await say(source.id, '核对资料后只给计划');
+  const request = { id: source.id, requestId: crypto.randomUUID(), attachmentIds: [] };
+  const service = t.app.services.assistant;
+  // snapshot 已取得读取边界，异步读取期间在源对话中修改角色。
+  const creating = service.continueConversation(request);
+  const revised = service.update({ id: source.id, agentId: DevelopmentRole.Plan });
+  expect(revised.agent?.role).toBe(DevelopmentRole.Plan);
+  const child = await creating;
+  expect.soft(child.agent?.role).toBe(DevelopmentRole.Plan);
+  expect(child.workspace?.id).toBe(source.workspace?.id);
+  expect((await t.call(createAssistantContinuationOp, request)).body.id).toBe(child.id);
+  await say(child.id, '继续核对');
+  expect(t.fake.prompts.at(-1)?.text).toContain('核对资料后只给计划');
+  expect(t.fake.prompts.at(-1)?.agent).toBe(DEVELOPMENT_AGENT_NAME[DevelopmentRole.Plan]);
 });
 
 it('续接隔离模型会话、固定历史范围，并在来源删除后保留交接', async () => {
