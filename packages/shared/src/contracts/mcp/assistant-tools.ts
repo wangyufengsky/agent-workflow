@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FUNCTIONAL_TEST_WRITES_MAX } from '../../constants/limits.ts';
 import { AssistantForm, AssistantPage } from '../../enums/assistant.ts';
 import { deckExportFormatSchema } from '../../enums/deck.ts';
 import { runtimeStatusSchema } from '../../enums/system.ts';
@@ -15,10 +16,24 @@ import { developmentDeliverySchema, openDevelopmentConversationSchema } from '..
 import { readWebsiteRequestSchema } from '../api/browser.ts';
 import { browserScreenshotInputSchema } from './browser.ts';
 
+// 仅助手入口拒绝写错的目标字段，防止它们被当成缺省值而切到默认服务。HTTP 保留原有兼容行为。
+const functionalTest = createTaskOp.input.shape.functionalTest.unwrap();
+const { moduleSelection, compoundSelection, writes } = functionalTest.shape;
+
 /** 主会话可由功能测试范围选择工作流，审批档位来自当前会话。 */
 export const assistantTaskInputSchema = createTaskOp.input
   .omit({ permissionMode: true })
   .partial({ workflowId: true })
+  .extend({
+    functionalTest: functionalTest
+      .extend({
+        moduleSelection: moduleSelection.unwrap().strict().optional(),
+        compoundSelection: compoundSelection.unwrap().strict().optional(),
+        writes: z.array(writes.element.strict()).max(FUNCTIONAL_TEST_WRITES_MAX),
+      })
+      .strict()
+      .optional(),
+  })
   .strict();
 
 /** 正式工作的默认项目在读取基准前补齐。没有工作树选择，HTTP 仍要显式传项目。 */

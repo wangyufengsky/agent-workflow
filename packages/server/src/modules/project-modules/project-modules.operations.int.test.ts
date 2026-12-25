@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AttemptStatus,
+  confirmAssistantCallOp,
+  createConversationOp,
   createTaskOp,
   DevelopmentWorkspaceKind,
   defaultProjectModuleOp,
@@ -15,6 +17,8 @@ import {
   functionalTestRunSchema,
   getProjectModulesOp,
   getTaskOp,
+  listConfirmationsOp,
+  listTasksOp,
   MCP_SESSION_ARG,
   McpToolName,
   openDevelopmentConversationOp,
@@ -32,6 +36,7 @@ import { execa } from 'execa';
 import { expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { describeTool, pendingApprovals, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
@@ -522,60 +527,177 @@ it('discovers shared and local IDEA Compound members and pins a validated servic
   }
 });
 
+async function ratesProject(t: TestApp) {
+  const makeSource = (name: string, body: string) =>
+    JAVA.replace('class Probe', `class ${name}`).replace(
+      'server.start();',
+      `server.createContext("/quote", exchange -> { ${body}
+    System.out.println("quote-handled-${name}");
+    exchange.sendResponseHeaders(200, bytes.length); exchange.getResponseBody().write(bytes); exchange.close();
+  }); server.start();`,
+    );
+  const amount = 'byte[] bytes = "{\\"amount\\":12}".getBytes(StandardCharsets.UTF_8);';
+  const backend = makeSource('Rates', amount);
+  const gateway = makeSource(
+    'Gateway',
+    'byte[] bytes = new java.net.URL(System.getenv("RATES_URL") + "/quote").openStream().readAllBytes();',
+  );
+  const names = ['Gateway', 'Rates'];
+  const { project, repo } = await addProject(t, {
+    files: {
+      'rates/Rates.java': backend,
+      'gateway/Gateway.java': gateway,
+      'gateway/README.md': 'Readiness path: /health',
+      'rates/README.md': 'Readiness path: /health',
+      '.run/Stack.run.xml':
+        '<component name="ProjectRunConfigurationManager">' +
+        names
+          .map(
+            (name) =>
+              `<configuration type="Application" name="${name}"><option name="MAIN_CLASS_NAME" value="${name}"/><option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/${name.toLowerCase()}"/></configuration>`,
+          )
+          .join('') +
+        '<configuration type="CompoundRunConfigurationType" name="Stack">' +
+        names.map((name) => `<toRun name="${name}" type="Application"/>`).join('') +
+        '</configuration></component>',
+      '.aw/compound-services.json': JSON.stringify({
+        compounds: [
+          {
+            name: 'Stack',
+            target: 'Gateway',
+            services: [{ name: 'Gateway', dependsOn: ['Rates'], inject: { RATES_URL: 'Rates' } }],
+          },
+        ],
+      }),
+    },
+  });
+  const catalog = (await t.call(getProjectModulesOp, { id: project.id })).body;
+  const stack = catalog.compounds?.[0];
+  const rates = stack?.plan?.services.find((s) => s.name === 'Rates');
+  if (!stack?.plan || !rates) throw new Error(JSON.stringify(stack?.review));
+  const selection = { compoundId: stack.id, fingerprint: stack.fingerprint };
+  return { project, repo, stack, rates, selection, backend, primary: stack.plan.targetServiceId };
+}
+
+it('rejects misspelled assistant targets before approval and keeps intentional Compound defaults', async () => {
+  const t = await createTestApp();
+  try {
+    const { project, rates, selection, primary } = await ratesProject(t);
+    expect(primary).not.toBe(rates.id);
+    const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+    const { inputSchema } = await describeTool(t, id, 'tasks_create');
+    const draft = { requirement: 'Check service quotes', start: false };
+    const scope = { target: '/quote', writes: [], caseAttachmentIds: [] };
+    const write = { method: 'POST', path: '/quote' } as const;
+    const create = (functionalTest: Record<string, unknown>) =>
+      runDeferredTool(t, id, 'tasks_create', { ...draft, functionalTest: { ...scope, ...functionalTest } });
+    const invalid = [
+      {
+        input: { compoundSelection: { ...selection, targetServiceID: rates.id } },
+        path: ['compoundSelection', 'targetServiceID'],
+      },
+      {
+        input: { compoundSelection: selection, writes: [{ ...write, serviceID: rates.id }] },
+        path: ['writes', 0, 'serviceID'],
+      },
+      {
+        input: { moduleSelection: { moduleId: rates.moduleId, configurationID: rates.id } },
+        path: ['moduleSelection', 'configurationID'],
+      },
+      { input: { compoundSelections: selection }, path: ['compoundSelections'] },
+    ];
+    for (const { input, path } of invalid) {
+      const result = await create(input);
+      expect(result, path.join('.')).toMatchObject({
+        isError: true,
+        body: {
+          code: ErrorCode.ValidationFailed,
+          details: { issues: [{ path: ['functionalTest', ...path], message: 'Unknown field' }] },
+        },
+      });
+      expect(result.body.details).toMatchObject({ inputSchema });
+    }
+    expect(inputSchema.properties?.functionalTest).toMatchObject({
+      additionalProperties: false,
+      properties: {
+        compoundSelection: { additionalProperties: false },
+        moduleSelection: { additionalProperties: false },
+        writes: { maxItems: 20, items: { additionalProperties: false } },
+      },
+    });
+    expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
+    expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+    expect((await t.call(getProjectModulesOp, { id: project.id })).body.runs).toEqual([]);
+
+    const workflow = await workflowId(t, FUNCTIONAL_TEST_WORKFLOW_KEY);
+    const chosen = { ...selection, targetServiceId: rates.id };
+    for (const [compoundSelection, targetServiceId, writes] of [
+      [selection, primary, [{ ...write, serviceId: rates.id }]],
+      [chosen, rates.id, [write]],
+    ] as const) {
+      const before = (await t.call(listTasksOp, {})).body.items;
+      const result = await create({ compoundSelection, writes });
+      expect(result).toMatchObject({ isError: false, body: { status: 'needs_confirmation' } });
+      expect((await t.call(listTasksOp, {})).body.items).toEqual(before);
+      const cards = await pendingApprovals(t, id);
+      expect(cards).toMatchObject([
+        {
+          id: result.body.confirmation_id,
+          operationId: createTaskOp.id,
+          input: {
+            ...draft,
+            projectId: project.id,
+            baseBranch: project.defaultBranch,
+            workflowId: workflow,
+          },
+        },
+      ]);
+      const [card] = cards;
+      if (!card) throw new Error('Missing task confirmation');
+      expect(card.input.functionalTest).toEqual({ ...scope, compoundSelection, writes });
+      const confirmed = await t.call(confirmAssistantCallOp, { id: card.id });
+      await t.fake.settled();
+      if (!confirmed.body.result?.ok) throw new Error('Expected a confirmed draft');
+      const task = createTaskOp.output.parse(confirmed.body.result.output);
+      const saved = (await t.call(getTaskOp, { id: task.id })).body;
+      expect(saved).toMatchObject({
+        status: TaskStatus.Draft,
+        project: { id: project.id },
+        functionalTest: {
+          compoundSelection: { ...selection, targetServiceId },
+          compoundLaunch: { plan: { targetServiceId } },
+        },
+      });
+      expect(saved.functionalTest?.writes).toEqual(writes);
+    }
+    expect((await t.call(listTasksOp, {})).body.items).toHaveLength(2);
+    // HTTP 沿用原业务契约。旧客户端附带的展示字段不改变已指定的服务。
+    const legacy = {
+      ...scope,
+      compoundSelection: { ...chosen, label: 'Rates' },
+      writes: [{ ...write, label: 'quote' }],
+    };
+    const http = await t.call(createTaskOp, {
+      ...draft,
+      projectId: project.id,
+      workflowId: workflow,
+      functionalTest: legacy,
+    });
+    expect(http.status).toBe(201);
+    expect(http.body.functionalTest?.compoundSelection).toEqual(chosen);
+    expect(http.body.functionalTest?.writes).toEqual([write]);
+  } finally {
+    await t.close();
+  }
+});
+
 it.skipIf(!(await usableJava()))(
   'tests two real service endpoints, carries the failing member into a fix and reruns its original case at the repaired commit',
   async () => {
     const t = await createTestApp();
     const mcp = await connectMcp(t.mcpUrl, t.app.mcpToken);
     try {
-      const makeSource = (name: string, body: string) =>
-        JAVA.replace('class Probe', `class ${name}`).replace(
-          'server.start();',
-          `server.createContext("/quote", exchange -> { ${body}
-        System.out.println("quote-handled-${name}");
-        exchange.sendResponseHeaders(200, bytes.length); exchange.getResponseBody().write(bytes); exchange.close();
-      }); server.start();`,
-        );
-      const amount = 'byte[] bytes = "{\\"amount\\":12}".getBytes(StandardCharsets.UTF_8);';
-      const backend = makeSource('Rates', amount);
-      const gateway = makeSource(
-        'Gateway',
-        'byte[] bytes = new java.net.URL(System.getenv("RATES_URL") + "/quote").openStream().readAllBytes();',
-      );
-      const names = ['Gateway', 'Rates'];
-      const { project, repo } = await addProject(t, {
-        files: {
-          'rates/Rates.java': backend,
-          'gateway/Gateway.java': gateway,
-          'gateway/README.md': 'Readiness path: /health',
-          'rates/README.md': 'Readiness path: /health',
-          '.run/Stack.run.xml':
-            '<component name="ProjectRunConfigurationManager">' +
-            names
-              .map(
-                (name) =>
-                  `<configuration type="Application" name="${name}"><option name="MAIN_CLASS_NAME" value="${name}"/><option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/${name.toLowerCase()}"/></configuration>`,
-              )
-              .join('') +
-            '<configuration type="CompoundRunConfigurationType" name="Stack">' +
-            names.map((name) => `<toRun name="${name}" type="Application"/>`).join('') +
-            '</configuration></component>',
-          '.aw/compound-services.json': JSON.stringify({
-            compounds: [
-              {
-                name: 'Stack',
-                target: 'Gateway',
-                services: [{ name: 'Gateway', dependsOn: ['Rates'], inject: { RATES_URL: 'Rates' } }],
-              },
-            ],
-          }),
-        },
-      });
-      const catalog = (await t.call(getProjectModulesOp, { id: project.id })).body;
-      const stack = catalog.compounds?.[0];
-      const rates = stack?.plan?.services.find((s) => s.name === 'Rates');
-      if (!stack?.plan || !rates) throw new Error(JSON.stringify(stack?.review));
-      const selection = { compoundId: stack.id, fingerprint: stack.fingerprint };
+      const { project, repo, stack, rates, selection, backend } = await ratesProject(t);
       const draft = await t.call(createTaskOp, {
         projectId: project.id,
         workflowId: await workflowId(t, FUNCTIONAL_TEST_WORKFLOW_KEY),
