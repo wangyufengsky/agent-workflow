@@ -240,6 +240,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 
 [57B](design/unified-main-agent/verification.md) 的 P1–P6 按已接入范围执行，命令和各阶段结果见[实施记录](design/unified-main-agent/implementation.md)。用 `threeCheckouts` 对比三个真实目录的分支、HEAD、索引、文件与差异。用 `assistant.inventory` 对照注册表与 57D，并在真实 OpenCode 提供方边界量取工具定义。真实模型的流式证据沿用 `startAssistantEvaluation`，核实本轮原生终态、应用事件和 JSONL，额外核对业务效果。
 
+`assistant.int.test.ts` 对照普通会话、另一项目页面和同仓三份检出，核对实际系统提示。页面和会话应保留项目名和 ID，隔离开发只带当前检出的路径和分支。`assistant.tool-guides.int.test.ts` 覆盖项目名与中文分词混搜及部分可见范围。
+
 用 `assistant.review-guide.oc.test.ts` 检查项目与 Build 第一次按需加载审查方法和下一轮真实请求里的正文份数。T04 的两句口语请求另走 Flash，批准前核实实际目标。T05 在 `assistant.review-approval.int.test.ts` 核对换分支、重试、换目标与释放后的证据。P4 区分按旧名调用失败和使用当前入口、有效参数却被角色规则拒绝。T06 让只读下级在完全访问下实际尝试原生写入、编辑和 Shell，并检查磁盘。T16 的 `opencode.compaction.oc.test.ts` 用回传固定计量的脚本端点，在同一会话增减真实 stdio 工具，对照每次请求与上下文详情，检查只有超过可用窗口才交接。
 
 `assistant.turn-context.int.test.ts` 要同时验证用户轮与真实出站队列唤醒、计划/委派、模型额度排队、用户 Skill 版本和撤权。检查发送给 OpenCode 的实际目录、会话、角色、回合来源与本轮授权。项目删除后，普通对话保留旧归属并可继续，已绑定工作区的历史仍可读，新的开发请求须返回工作区不可用。`assistant-context.live.test.ts` 另核对跨会话文件、附件、拒绝访问与停止后立即续聊。
@@ -272,6 +274,8 @@ T14 先运行 `node --test live/unified-presentation-fixture.test.ts`，再单�
 真实后端重启时，进程报告监听端口早于 OpenCode 就绪。先订阅 SSE，再读运行时快照，需要时等 `runtime.updated`，最后用实际 API 和子进程观察验证。不能用默认轮询窗口推断启动成败。
 
 专员队列和发出第一条提示之间还有跨进程等待。在原生会话创建期间撤销信任，或将工作树同路径完整替换，均需验证创建已发生、提示 0 条、尝试失败且释放模型名额。复用原会话需在权限恢复后核验。
+
+用真实 OpenCode 和脚本化提供方区分目录访问的自动拒绝和用户拒绝编辑。前者要保留工具失败和自动拒绝的记录，下一次请求包含拒绝原因且不含目标文件正文，最终回复可见。后者拒绝后不再发起推理。核对目标文件、索引、分支和未跟踪文件不变。
 
 同一主会话的 `assistant.role-permissions.oc.test.ts` 核对建议开发、同目录复用、只读与自定义角色切换、外部 MCP 授权撤销、原生规则尾部变化和重启。逐轮核对实际提供方工具、磁盘写入、提权请求和物理权限数量。
 
