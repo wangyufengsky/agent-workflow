@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { keepsReviewSteps, TASK_CODE_REVIEW_NODE_KEY } from '../contracts/api/task-code-review.ts';
+import { NodeKind } from '../enums/workflow.ts';
 import { lockedChanges } from './plan-edit.ts';
 import type { PlanGraph, PlanNodeSpec } from './plan-graph.ts';
 
@@ -25,4 +27,21 @@ describe('lockedChanges', () => {
     const next = graph(node('a', [], { acceptance: { checks: [], manual: true } }), node('b'));
     expect(lockedChanges(base, next, locked)).toEqual(['a', 'c']);
   });
+});
+
+it('保留主审查与所有返工的标识、类型和次序，辅助步骤和未开始的审查说明仍可调整', () => {
+  const review = node(TASK_CODE_REVIEW_NODE_KEY);
+  const first = node('revise_1', [review.key], { kind: NodeKind.Revise });
+  const second = node('revise_2', [first.key], { kind: NodeKind.Revise });
+  const base = graph(review, first, second);
+  expect(
+    keepsReviewSteps(
+      base,
+      graph(node('prepare'), { ...review, kind: NodeKind.Normal }, first, { ...second, instructions: '核对金额' }),
+    ),
+  ).toBe(true);
+  expect(keepsReviewSteps(base, graph(review, first))).toBe(false);
+  expect(keepsReviewSteps(base, graph(review, second, first))).toBe(false);
+  expect(keepsReviewSteps(base, graph(review, first, { ...second, kind: NodeKind.Normal }))).toBe(false);
+  expect(keepsReviewSteps(base, graph(review, first, { ...second, key: 'another' }))).toBe(false);
 });

@@ -1,6 +1,7 @@
 import { SkillName } from '@aw/builtin';
 import {
   ACTIVE_ATTEMPT_STATUSES,
+  AppError,
   ATTEMPT_SUBMIT_TOOL,
   type AttemptDTO,
   AttemptKind,
@@ -30,7 +31,7 @@ import type { EventBus } from '../../../core/event-bus.ts';
 import type { DesignSubmissions } from '../../designs/index.ts';
 import type { TasksService } from '../../tasks/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
-import { designSubmissionGuide } from './design-submission-guide.ts';
+import { designSubmissionGuide, submittedTransactionSection } from './design-submission-guide.ts';
 
 const kinds = [
   AttemptKind.Plan,
@@ -47,6 +48,7 @@ const submissionSchemas = {
   [McpToolName.SubmitReview]: submitReviewInputSchema,
 };
 type SubmissionTool = keyof typeof submissionSchemas;
+type SectionTarget = ReturnType<DesignSubmissions['sectionTarget']>;
 const reviewRange = taskCodeReviewInputSchema.pick({ scope: true });
 
 function parameters(tool: SubmissionTool, omit: string[] = []) {
@@ -81,30 +83,37 @@ export function createSubmissionGuides(
 ) {
   const last = new Map<
     string,
-    { rejection: SubmissionRejection; summary?: string; failingReview: boolean; scope?: TaskCodeReviewInput['scope'] }
+    {
+      rejection: SubmissionRejection;
+      summary?: string;
+      failingReview: boolean;
+      scope?: TaskCodeReviewInput['scope'];
+      transactionSectionId?: string;
+    }
   >();
   events.subscribe((event) => {
     if (event.type === ServerEventType.AttemptUpdated && !ACTIVE_ATTEMPT_STATUSES.includes(event.data.attempt.status))
       last.delete(event.data.attempt.id);
   });
 
-  function guide(
-    attempt: AttemptDTO,
-    args: Record<string, unknown> = {},
-    rejectedFields: string[] = [],
-  ): SubmissionGuide {
+  function sectionGuide(attempt: AttemptDTO, target: SectionTarget): SubmissionGuide {
+    const tool = McpToolName.SubmitDesignSection;
+    const saved = last.get(attempt.id);
+    return {
+      tool,
+      skill: SkillName.DesignAnalysis,
+      ...parameters(tool),
+      remove: saved?.rejection.remove ?? [],
+      ...(saved ? { lastRejection: saved.rejection } : {}),
+      ...designSubmissionGuide(target),
+    };
+  }
+
+  function guide(attempt: AttemptDTO, args: Record<string, unknown> = {}, reviewRangeChecked = false): SubmissionGuide {
     const tool = tasks.browserTestSubmit(attempt) ?? ATTEMPT_SUBMIT_TOOL[attempt.kind];
     const saved = last.get(attempt.id);
-    if (tool === McpToolName.SubmitDesignSection) {
-      return {
-        tool,
-        skill: SkillName.DesignAnalysis,
-        ...parameters(tool),
-        remove: saved?.rejection.remove ?? [],
-        ...(saved ? { lastRejection: saved.rejection } : {}),
-        ...designSubmissionGuide(designs.sectionTarget(attempt)),
-      };
-    }
+    if (tool === McpToolName.SubmitDesignSection)
+      return sectionGuide(attempt, designs.sectionTarget(attempt, saved?.transactionSectionId));
     const summarySchema = submissionSchemas[tool as SubmissionTool].shape.summary;
     const summary = summarySchema.safeParse(args.summary ?? saved?.summary);
     const exampleSummary = summary.success
@@ -226,11 +235,11 @@ export function createSubmissionGuides(
     if (fields.review && !report) {
       const { workspace } = tasks.taskContext(attempt);
       const supplied = reviewRange.safeParse(args.code_review);
-      // 定位错误保留提交的区间。范围错误只能沿用本次尝试已核实的草稿或上次有效范围。
-      const invalidScope =
-        fields.review.requireDiff && rejectedFields.some((path) => path.startsWith('code_review.scope'));
+      // 版本比对只复用 Git 已核实的区间。缺少摘要等输入错误发生在检查提交之前。
       const scope =
-        supplied.success && !invalidScope ? supplied.data.scope : (fields.review.draftScope ?? saved?.scope);
+        supplied.success && (!fields.review.requireDiff || reviewRangeChecked)
+          ? supplied.data.scope
+          : (fields.review.draftScope ?? saved?.scope);
       if (fields.review.requireDiff) {
         contract.required.push('code_review');
         const from =
@@ -281,7 +290,29 @@ export function createSubmissionGuides(
         .array(z.object({ path: z.array(z.union([z.string(), z.number()])) }))
         .safeParse(error.details?.issues);
       const fields = issues.success ? issues.data.map((issue) => issue.path.join('.')) : [];
-      const guidance = guide(attempt, args, fields);
+      let guidance: SubmissionGuide;
+      let transactionSectionId: string | undefined;
+      if (name === McpToolName.SubmitDesignSection) {
+        if (error.code !== ErrorCode.ValidationFailed) return;
+        // 仅记住本轮实际目标章的档案标记，避免复制整章或让错章输入影响后续纠错。
+        const submitted = last.get(attempt.id)?.transactionSectionId ?? submittedTransactionSection(args);
+        let target: SectionTarget;
+        try {
+          target = designs.sectionTarget(attempt, submitted);
+        } catch (cause) {
+          // 参数校验早于归属校验，读源码期间也可能失去目标。无法确认目标时只回原始拒绝。
+          if (cause instanceof AppError) return;
+          throw cause;
+        }
+        if (target.transaction && target.sectionId === submitted) transactionSectionId = submitted;
+        guidance = sectionGuide(attempt, target);
+      } else {
+        // 定位问题前先核对范围，范围本身被拒时不能沿用输入。
+        const reviewRangeChecked =
+          error.code === ErrorCode.GitReviewFindingsInvalid &&
+          !fields.some((path) => path === 'code_review' || path.startsWith('code_review.scope'));
+        guidance = guide(attempt, args, reviewRangeChecked);
+      }
       const remove = Object.keys(args).filter((key) => !guidance.allowed.includes(key));
       const handoff = args.handoff;
       if (
@@ -309,6 +340,7 @@ export function createSubmissionGuides(
       const review = reviewRange.safeParse(guidance.example.code_review);
       last.set(attempt.id, {
         rejection: detail,
+        ...(transactionSectionId ? { transactionSectionId } : {}),
         ...(summary.success ? { summary: summary.data } : {}),
         failingReview: args.verdict === 'fail',
         ...(review.success && guidance.allowed.includes('code_review') ? { scope: review.data.scope } : {}),

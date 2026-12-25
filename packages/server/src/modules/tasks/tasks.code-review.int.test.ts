@@ -181,9 +181,14 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
       .callTool('report_progress', { message: '核对起点' })
       .callTool('report_progress', { message: '审查中', code_review: files })
       .callTool('report_progress', { message: '审查中', code_review: reversed })
+      .callTool('submit_result', { code_review: missing })
+      .callTool('get_submission_guide', {})
       .callTool('submit_result', { summary, code_review: missing })
       .callTool('get_submission_guide', {})
       .callTool('submit_result', { summary })
+      .callTool('submit_result', { summary, code_review: { scope, findings: [{ ...finding, path: 'README.md' }] } })
+      .callTool('submit_result', { code_review: missing })
+      .callTool('get_submission_guide', {})
       .callTool('report_progress', { message: '审查中', code_review: report })
       .callTool('get_submission_guide', {})
       .callTool('submit_result', { summary, code_review: files })
@@ -210,9 +215,14 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
     { isError: false, result: { ok: true } },
     rejected,
     rejected,
+    { isError: true, result: { code: ErrorCode.ValidationFailed, guide } },
+    { isError: false, result: guide },
     correction,
     { isError: false, result: { ...guide, lastRejection: { fields: ['code_review.scope'] } } },
     correction,
+    preserve,
+    { isError: true, result: { code: ErrorCode.ValidationFailed, guide: known } },
+    { isError: false, result: known },
     { isError: false, result: { ok: true } },
     { isError: false, result: known },
     preserve,
@@ -239,6 +249,7 @@ it('版本比对从另一分支审查到任务基准，整仓、错终点及缺�
   await t.fake.settled();
   expect(t.fake.toolCalls.at(-2)).toMatchObject(correction);
   expect((await t.call(getTaskOp, { id: task.id })).body.codeReview).toEqual({
+    requireDiff: true,
     summary: '复核完成',
     report: { scope, findings: [] },
   });
@@ -286,6 +297,7 @@ it('复制和编辑版本比对模板仍按自定义流程提交', async () => {
   await t.call(startTaskOp, { id: task.id });
   await ready;
   await t.fake.settled();
+  expect(t.fake.prompts[0]?.text).toContain('未开放 code_review 时只提交 summary');
   expect(t.fake.toolCalls).toMatchObject([
     { isError: false, result: { required: ['summary'], omit: expect.arrayContaining(['code_review']) } },
     { isError: false, result: { accepted: true } },

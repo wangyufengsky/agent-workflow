@@ -15,6 +15,7 @@ import {
   DesignLayoutStyle,
   DesignReviewState,
   DesignSectionKind,
+  deleteProjectOp,
   ErrorCode,
   generateDesignOp,
   getDesignOp,
@@ -344,6 +345,42 @@ it('设计提交经真实 MCP 落库，拒绝错误章节，保留重写前快�
   } finally {
     await mcp.close();
     db.close();
+    await t.close();
+  }
+});
+
+it('生成期间删除项目，提交保留原业务错误且不附失效的章节指引', async () => {
+  const t = await createTestApp();
+  const mcp = await connectMcp(t.mcpUrl, t.app.mcpToken);
+  try {
+    const { project } = await addProject(t, { files: { 'src/main.ts': 'export const flag = true;\n' } });
+    const { body: design } = await t.call(createDesignOp, { projectId: project.id, aiReviewEnabled: false });
+    t.fake.enqueue(script().hang(), { agent: OPENCODE_AGENT_NAME.designer });
+    const run = (await t.call(generateDesignOp, { id: design.id })).body.runs.at(-1);
+    if (!run) throw new Error('Expected a design run');
+    const sessionId = t.app.services.attempts.get(run.attempt.id).opencodeSessionId;
+    const submit = (args: Record<string, unknown>) =>
+      callTool(mcp, McpToolName.SubmitDesignSection, { ...args, [MCP_SESSION_ARG]: sessionId });
+    expect((await t.call(deleteProjectOp, { id: project.id })).status).toBe(204);
+    const rejected = await submit({
+      sectionId: run.targetSectionIds[0],
+      summary: '初版',
+      blocks: [{ type: 'markdown', markdown: '入口' }],
+      files: [],
+      diagrams: [],
+    });
+    expect(rejected).toMatchObject({ isError: true, body: { code: ErrorCode.McpToolNotAllowed } });
+    expect(rejected.body).not.toHaveProperty('guide');
+    const malformed = await submit({});
+    expect(malformed).toMatchObject({ isError: true, body: { code: ErrorCode.ValidationFailed } });
+    expect(malformed.body).not.toHaveProperty('guide');
+    expect(await callTool(mcp, McpToolName.GetSubmissionGuide, { [MCP_SESSION_ARG]: sessionId })).toMatchObject({
+      isError: true,
+      body: { code: ErrorCode.McpToolNotAllowed },
+    });
+    expect((await t.call(getDesignOp, { id: design.id })).body).toMatchObject({ projectId: null, doneSections: 0 });
+  } finally {
+    await mcp.close();
     await t.close();
   }
 });

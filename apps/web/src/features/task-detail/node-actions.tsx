@@ -3,6 +3,7 @@ import {
   AttemptStatus,
   COMPARISON_REPLAY_STEP,
   COMPARISON_STEPS,
+  isCodeReviewStep,
   NodeStatus,
   type NodeSummaryDTO,
   type TaskDetailDTO,
@@ -25,6 +26,7 @@ const runningAttempt = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
 const canSkip = (task: TaskDetailDTO, node: NodeSummaryDTO) =>
   task.performanceOptimization === undefined &&
   SKIPPABLE.includes(node.status) &&
+  !(task.codeReview?.requireDiff && isCodeReviewStep(node)) &&
   (task.comparison?.structured !== true ||
     !(node.key === COMPARISON_REPLAY_STEP || COMPARISON_STEPS.some((step) => step === node.key)));
 

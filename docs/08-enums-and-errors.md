@@ -524,7 +524,7 @@ class AppError extends Error {
 | `BROWSER_CASE_CHANGED` | 409 | 编辑或启动基于的用例版本已变更 |
 | `PLAN_INVALID` | 400 | 计划图校验失败；`details.problems[]`，每项 `{ code, nodeKey?, message }`，子码见 5.3 |
 | `NODE_NOT_FOUND` | 404 | |
-| `NODE_NOT_EDITABLE` | 409 | 调整计划时修改了已开始的节点 |
+| `NODE_NOT_EDITABLE` | 409 | 调整已开始节点或受保护步骤，含新版版本比对中破坏审查和返工的身份、顺序或尝试跳过这些步骤 |
 | `NODE_ATTEMPTS_EXHAUSTED` | — | 节点用完重试预算仍未通过（记录在任务的 `failure` 上，不作为 HTTP 错误）；`details: { nodeKey, nodeTitle, feedback, command }`，`command` 为最近一次已提交结果未通过的命令检查（可「修改检查命令」，D116），失败在尝试本身或 AI 评审时为 `null` |
 | `BROWSER_CHECK_UNRUNNABLE` | — | 节点的页面体检在应用环境里无法运行（预览从没启动过或配置已删除，29 §7.4；同 `CHECK_COMMAND_UNRUNNABLE` 记录在任务的 `failure` 上，不消耗预算）；`details: { nodeKey, nodeTitle, reason, logTail }`，`reason` 为 `PageCheckUnrunnable` |
 | `CHECK_COMMAND_UNRUNNABLE` | — | 节点的检查命令在应用环境里无法运行（D116，记录在任务的 `failure` 上，不作为 HTTP 错误，不消耗预算）；`details: { nodeKey, nodeTitle, command, program, reason }`，`reason` 为 `CheckUnrunnableReason` |

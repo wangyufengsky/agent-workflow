@@ -161,7 +161,7 @@ packages/builtin/
 | planning | `fixed` |
 | deliverable | `report` |
 | template | `review`「版本比对审查」由 reviewer 按需求核实起点，终点固定为任务启动时的 `workspace.baseCommit`。用 `git diff <起点> <终点>` 阅读改动，summary 开头写明起点、终点、提交数和文件数。只报告本次差异引入的问题，优先定位到改动行 |
-| reviewScope | `diff`。草稿和终稿提交已核实的两个完整 SHA。终稿及按反馈修订都要带 `code_review`。无该声明的旧版任务沿用旧规则 |
+| reviewScope | `diff`。草稿和终稿提交已核实的两个完整 SHA。终稿及按反馈修订都要带 `code_review`。无该声明的旧版任务沿用旧规则。计划可修改审查说明或增删辅助步骤，主审查和历次返工保持原标识、类型及顺序且不能跳过 |
 | acceptance | 无 |
 | 交付 | 同 §3.4（「据此修复」） |
 

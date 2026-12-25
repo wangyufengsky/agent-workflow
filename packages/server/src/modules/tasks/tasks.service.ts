@@ -19,6 +19,7 @@ import {
   type ErrorInfo,
   frontendRoundSchema,
   isArtifactWorkflow,
+  isCodeReviewStep,
   isDesignProposalWorkflow,
   isFrontendWorkflow,
   isRepositoryDocumentWorkflow,
@@ -62,7 +63,6 @@ import { createTaskChanges } from './tasks.changes.ts';
 import { createTaskChecks } from './tasks.checks.ts';
 import {
   assertVersionReviewScope,
-  isCodeReviewStep,
   latestFinishedCodeReview,
   requiresVersionReviewDiff,
   resolveTaskCodeReview,
@@ -231,6 +231,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       ...(isTaskCodeReview(workflow)
         ? {
             codeReview: {
+              ...(requiresVersionReviewDiff(workflow) ? { requireDiff: true } : {}),
               ...(draft?.review ? { draft: taskCodeReviewReportSchema.parse(draft.review) } : {}),
               report: reviewResult?.reviewReport ?? null,
               summary: reviewResult?.summary ?? null,
@@ -844,6 +845,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     skipNode(taskId: string, nodeId: string): NodeDetailDTO {
       const node = nodes.detail(taskId, nodeId);
       const task = state.get(taskId);
+      if (isCodeReviewStep(node) && requiresVersionReviewDiff(workflows.get(task.workflowId)))
+        throw new AppError(ErrorCode.NodeNotEditable, 'A version review must submit its report');
       if (task.functionalTest !== null)
         throw new AppError(ErrorCode.NodeNotEditable, 'Functional testing stages must finish in order');
       if (

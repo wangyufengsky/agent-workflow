@@ -8,6 +8,7 @@ import {
   DesignDepth,
   DesignDiagramKind,
   type DesignDTO,
+  DesignEvidenceClass,
   DesignSectionKind,
   DesignStatus,
   exportDesignOp,
@@ -34,7 +35,15 @@ import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 
 const SENTINEL = 'aw-fixture-only-excluded-refund-value';
 
-function verifyRefundProfiles(design: DesignDTO) {
+async function verifyRefundProfiles(design: DesignDTO) {
+  const path = 'src/refunds.js';
+  const source = await readFile(new URL(`./fixtures/design-service/${path}`, import.meta.url), 'utf8');
+  const lines = source.split('\n');
+  const entry = lines.findIndex((line) => line.includes('function dispatchRefund(')) + 1;
+  const dispatch = lines.findIndex((line) => line.includes('gateway.refund(')) + 1;
+  expect(entry).toBeGreaterThan(0);
+  expect(dispatch).toBeGreaterThan(entry);
+  let refund = false;
   const diagrams = new Set<string>();
   for (const section of design.sections) {
     for (const profile of section.blocks ?? []) {
@@ -45,11 +54,34 @@ function verifyRefundProfiles(design: DesignDTO) {
       const graph = design.diagrams.find(({ id }) => id === profile.diagramId);
       expect(graph).toMatchObject({ kind: DesignDiagramKind.BusinessFlow, sectionId: section.id });
       expect(graph?.nodes.length).toBeGreaterThan(0);
+      expect(graph?.edges.length).toBeGreaterThan(0);
+      const citesHandler = profile.evidence.some(
+        (e) =>
+          e.evidenceClass === DesignEvidenceClass.Static &&
+          e.relPath === path &&
+          e.lineStart <= dispatch &&
+          e.lineEnd >= entry,
+      );
+      const tracesHandler = graph?.edges.some(
+        (edge) =>
+          edge.from !== edge.to &&
+          edge.evidenceClass === DesignEvidenceClass.Static &&
+          edge.evidencePath === path &&
+          edge.lineStart <= dispatch &&
+          edge.lineEnd > entry,
+      );
+      if (
+        citesHandler &&
+        tracesHandler &&
+        /退款|退费|refund/iu.test([profile.title, profile.code, profile.scenario].join(' '))
+      )
+        refund = true;
       expect(diagrams.has(profile.diagramId)).toBe(false);
       diagrams.add(profile.diagramId);
     }
   }
   expect(diagrams.size).toBeGreaterThan(0);
+  expect(refund, 'Expected a refund profile and a flow edge backed by dispatchRefund').toBe(true);
 }
 
 it.each([
@@ -108,7 +140,7 @@ it.each([
       expect(terminal.attempt.error).toBeNull();
       const { body: design } = await t.call(getDesignOp, { id: created.id });
       expect(design.status).toBe(DesignStatus.Ready);
-      if (templateKey === TRANSACTION_EXPLORER_KEY) verifyRefundProfiles(design);
+      if (templateKey === TRANSACTION_EXPLORER_KEY) await verifyRefundProfiles(design);
       expect(design.files.flatMap((file) => file.symbols.map((symbol) => symbol.name))).toEqual(
         expect.arrayContaining(['dispatchRefund', 'refundableCents']),
       );
@@ -122,10 +154,10 @@ it.each([
       const exported = await t.call(exportDesignOp, { id: design.id, targetDir });
       expect(exported.status).toBe(200);
       const html = await readFile(join(targetDir, 'index.html'), 'utf8');
-      const links = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g), ([, path]) => path);
+      const links = Array.from(html.matchAll(/(?:src|href)="([^"]*)"/g), ([, path]) => path);
       expect(links).toEqual(expect.arrayContaining(['design-data.js', 'assets/style.css', 'assets/viewer.js']));
       for (const path of links) {
-        if (!path) throw new Error('The exported site has an empty link');
+        if (!path?.trim()) throw new Error('The exported site has an empty link');
         expect(path).not.toMatch(/^(?:[a-z]+:|\/|\.\.)/i);
         expect((await stat(join(targetDir, path))).isFile()).toBe(true);
       }
@@ -187,7 +219,7 @@ it('@live AI plans the refund project and generates its chosen chapters without 
     expect(result.status, JSON.stringify(result.runs.map(({ attempt }) => attempt.error))).toBe(DesignStatus.Ready);
     expect(result.doneSections).toBeGreaterThan(0);
     expect(result.runs.map(({ kind }) => kind)).toEqual(['outline', ...result.sections.map(() => 'generate')]);
-    verifyRefundProfiles(result);
+    await verifyRefundProfiles(result);
   } finally {
     await t.close();
   }

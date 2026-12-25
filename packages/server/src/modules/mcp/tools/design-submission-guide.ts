@@ -1,5 +1,18 @@
-import { DesignDiagramKind, DesignEvidenceClass, type SubmitDesignSectionInput } from '@aw/shared';
+import {
+  DesignDiagramKind,
+  DesignEvidenceClass,
+  designTransactionSchema,
+  type SubmitDesignSectionInput,
+} from '@aw/shared';
 import type { DesignSubmissions } from '../../designs/index.ts';
+
+export function submittedTransactionSection({ sectionId, blocks }: Record<string, unknown>) {
+  return typeof sectionId === 'string' &&
+    Array.isArray(blocks) &&
+    blocks.some((block) => designTransactionSchema.safeParse(block).success)
+    ? sectionId
+    : undefined;
+}
 
 /** 章节和模板只来自活动的设计尝试。示例保留完整的相互引用，纠错时不能把交易档案简化成一段文字。 */
 export function designSubmissionGuide({ sectionId, transaction }: ReturnType<DesignSubmissions['sectionTarget']>) {
@@ -52,7 +65,7 @@ export function designSubmissionGuide({ sectionId, transaction }: ReturnType<Des
       ],
     });
     instructions +=
-      ' For each verified business entry point covered here, include a transaction block with its own business_flow diagram and entry evidence. If none was found, explain what you checked and what is missing.';
+      ' For each verified business entry point covered here, include a transaction block with its own business_flow diagram and entry evidence. If another chapter owns a file, remove its ownership claim from files and any submodule assignment. Keep verified transactions, authorized evidence, diagrams and matching diagramId references. If no entry point was found, explain what you checked and what is missing.';
   }
   return {
     example,

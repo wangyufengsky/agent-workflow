@@ -2,9 +2,8 @@ import {
   AppError,
   DiffSide,
   ErrorCode,
-  NodeKind,
+  isCodeReviewStep,
   NodeStatus,
-  TASK_CODE_REVIEW_NODE_KEY,
   type TaskCodeReviewInput,
   type TaskCodeReviewReport,
   textLines,
@@ -14,9 +13,6 @@ import {
 } from '@aw/shared';
 import { commitsExist, diffCommits, readFile, runGit } from '../git/index.ts';
 import type { Node } from '../nodes/index.ts';
-
-export const isCodeReviewStep = (node: Pick<Node, 'key' | 'kind'>) =>
-  node.key === TASK_CODE_REVIEW_NODE_KEY || node.kind === NodeKind.Revise;
 
 export const requiresVersionReviewDiff = (workflow: WorkflowDTO) =>
   workflow.kind === WorkflowKind.Builtin &&

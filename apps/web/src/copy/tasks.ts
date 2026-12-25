@@ -170,6 +170,7 @@ export const TASK_COPY = {
   resumed: '已继续执行',
   // 编辑计划（专业）
   editPlan: '编辑计划',
+  keepVersionReview: '请保留版本比对审查和历次返工步骤，并保持原来的顺序。',
   saveEdits: '保存修改',
   cancelEdits: '放弃修改',
   planSaved: (v: number) => `已保存为第 ${v} 版`,
