@@ -96,6 +96,7 @@ export const COLLABORATION_COPY = {
   disable: '在此对话停用',
   active: '本对话已授权',
   inaccessible: '本对话未授权',
+  needsReenable: '服务配置或来源已变化。请核对当前服务，如需使用请重新启用。',
   unknown: '未命名对话',
   lsp: '语言服务',
   languageStatus: { connected: '已连接', error: '连接失败', configured: '已配置', disabled: '已停用' },

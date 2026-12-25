@@ -22,6 +22,7 @@ import {
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
+import { workspaceService } from '../../../test/fakes/workspace-mcp.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
@@ -43,16 +44,16 @@ afterEach(() => t.close());
 it('故障原因可见，控制连接不可操作，授权头与远程 URL 查询凭据不进入工作台', async () => {
   const url = 'https://fixture.invalid/?token=secretFixture';
   const headers = { Authorization: 'Bearer privateFixture' };
-  t.fake.integrations.mcp.service = { type: 'remote', url, headers };
+  t.fake.integrations.mcp.service = { type: 'remote', url, headers, oauth: { clientSecret: 'oauthFixture' } };
   t.fake.mcpServers.service = {
     status: ExternalMcpStatus.Failed,
-    error: `Connection failed at ${url} using ${headers.Authorization}`,
+    error: `Connection failed at ${url} using ${headers.Authorization} oauthFixture`,
   };
   const result = await t.call(workspaceToolsOp, { id });
   expect(result.status).toBe(200);
   expect(result.body.servers.map((s) => s.name)).toEqual(['service']);
   expect(result.body.servers[0]?.error).toContain('Connection failed');
-  expect(JSON.stringify(result.body)).not.toMatch(/privateFixture|secretFixture/);
+  expect(JSON.stringify(result.body)).not.toMatch(/privateFixture|secretFixture|oauthFixture/);
   for (const name of [MCP_SERVER_NAME, MCP_ASSISTANT_SERVER_NAME, 'unknown']) {
     expect((await t.call(changeWorkspaceMcpOp, { id, name, action: 'disconnect' })).status).toBe(409);
   }
@@ -66,32 +67,13 @@ it('命令不可用时显示明确故障，不把未报告或非匹配语言服�
   expect((await t.call(workspaceDiagnosticsOp, { id, paths: ['../file.ts'] })).status).toBeGreaterThanOrEqual(400);
 });
 
-// OpenCode 报告连接状态，清单由真实子进程按标准协议提供。
-const fixture = `
-import { createInterface } from 'node:readline';
-import { appendFileSync } from 'node:fs';
-import { basename } from 'node:path';
-const names = process.argv.slice(1).map((name) => name === '$cwd' ? basename(process.cwd()) : name);
-for await (const line of createInterface({ input: process.stdin })) {
-  const { method, id, params } = JSON.parse(line);
-  if (id === undefined) continue;
-  if (method === 'tools/list' && process.env.COUNT_DISCOVERY === '1') appendFileSync('discovery.log','list\\n');
-  const result = method === 'initialize'
-    ? {protocolVersion:params.protocolVersion, serverInfo:{name:'fixture',version:'1.0.0'}, capabilities:{tools:{}}}
-    : {tools:names.map(name=>({name,description:'Read a local synthetic record',inputSchema:{type:'object',properties:{}}}))};
-  const error = method === 'tools/list' && process.argv[1] === 'invalid'
-    ? {code:-32603, message:'privateFixture: permission denied'} : undefined;
-  console.log(JSON.stringify({jsonrpc:'2.0',id,...(error?{error}:{result})}));
-}`;
-function service(name: string, ...tools: string[]) {
-  t.fake.integrations.mcp[name] = {
-    type: 'local',
-    command: [process.execPath, '--input-type=module', '-e', fixture, ...tools],
-  };
-  t.fake.mcpServers[name] = { status: ExternalMcpStatus.Connected };
-}
+const service = (name: string, ...tools: string[]) => workspaceService(t.fake, name, ...tools);
 const change = (name: string, action: 'enable' | 'inspect' = 'enable') =>
   t.call(changeWorkspaceMcpOp, { id, name, action });
+// 同一服务热更新工具时，命令、工作目录和来源均保持不变。
+const setTools = (...tools: string[]) => writeFile(join(directory, 'tools.json'), JSON.stringify(tools));
+const readCatalog = (database: ReturnType<typeof openReadOnlyDatabase>, env: NodeJS.ProcessEnv = {}) =>
+  createWorkspaceMcpCatalog(database.db, t.fake, () => env, t.app.services.assistant.runDirectory);
 
 it('跨项目单次批准 Build 只授予目标工作，不沿用父会话同名外部 MCP 的开关', async () => {
   const { project } = await addProject(t);
@@ -137,7 +119,7 @@ it('预算沿用本轮实际权限和已检查定义，不为读取预算再次�
   const log = join(directory, 'discovery.log');
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   try {
-    const catalog = createWorkspaceMcpCatalog(database.db, t.fake, () => ({ COUNT_DISCOVERY: '1' }));
+    const catalog = readCatalog(database, { COUNT_DISCOVERY: '1' });
     const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
     expect(bytes()).toBeUndefined();
@@ -161,6 +143,8 @@ it('预算沿用本轮实际权限和已检查定义，不为读取预算再次�
     const inFlight = refresh();
     catalog.grantChanged('other', 'unrelated');
     await inFlight;
+    expect(bytes()).toBe(351);
+    catalog.grantChanged('other', 'atlas');
     expect(bytes()).toBe(351);
     catalog.grantChanged(id, 'atlas');
     expect(bytes()).toBeUndefined();
@@ -187,7 +171,7 @@ it('归属冲突仅扣除被阻止的定义，断开连接的服务不占当前�
   expect((await change('git')).status).toBe(200);
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   try {
-    const catalog = createWorkspaceMcpCatalog(database.db, t.fake, () => ({}));
+    const catalog = readCatalog(database);
     const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
     await refresh();
@@ -216,7 +200,7 @@ it('同名服务更改工作目录或移除配置后按新清单核定归属和�
   expect((await change('git_lab')).status).toBe(200);
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   try {
-    const catalog = createWorkspaceMcpCatalog(database.db, t.fake, () => ({}));
+    const catalog = readCatalog(database);
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
     const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
     expect((await refresh()).map((rule) => rule.permission)).toEqual(['git_lab_issues']);
@@ -243,13 +227,62 @@ it('同名服务更改工作目录或移除配置后按新清单核定归属和�
   }
 });
 
+it.each(['读取配置', '核实清单后的目标'])('启用请求尚在%s时撤权，已撤销的旧请求不能写回授权', async (phase) => {
+  service('atlas', 'read');
+  expect((await change('atlas')).status).toBe(200);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const config = vi.spyOn(t.fake, 'workspaceIntegrations');
+  if (phase === '核实清单后的目标') config.mockResolvedValueOnce(t.fake.integrations);
+  config.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    return t.fake.integrations;
+  });
+  const pending = change('atlas');
+  try {
+    await started.promise;
+    const off = await t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'disable' });
+    expect(off.body.servers).toMatchObject([{ name: 'atlas', enabled: false }]);
+  } finally {
+    release.resolve();
+  }
+  expect.soft((await pending).status).toBe(409);
+  expect((await t.call(workspaceToolsOp, { id })).body.servers).toMatchObject([{ name: 'atlas', enabled: false }]);
+});
+
+it('重启后同名服务换目录仍提供同名工具，新目标不继承已批准目录的权限', async () => {
+  service('atlas', 'read');
+  const original = t.fake.integrations.mcp.atlas;
+  if (!original || !('type' in original) || original.type !== 'local') throw new Error('Missing fixture');
+  expect((await change('atlas')).body.servers).toMatchObject([{ name: 'atlas', enabled: true }]);
+  await mkdir(join(directory, 'other'));
+  const { dataDir, fake } = t;
+  await t.close();
+  fake.integrations.mcp.atlas = { ...original, cwd: 'other' };
+  t = await createTestApp({ dataDir, fake });
+  const view = await t.call(workspaceToolsOp, { id });
+  expect.soft(view.body.servers).toMatchObject([{ name: 'atlas', enabled: false, allowed: [], needsReenable: true }]);
+  const database = openReadOnlyDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    const catalog = readCatalog(database);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    expect.soft(await refresh()).toEqual([]);
+    expect.soft(catalog.externalToolBytes(directory, id, DevelopmentRole.Build)).toBe(0);
+    expect((await change('atlas')).body.servers).toMatchObject([{ name: 'atlas', enabled: true }]);
+    expect((await refresh()).map((rule) => rule.permission)).toEqual(['atlas_read']);
+  } finally {
+    database.close();
+  }
+});
+
 it('撤权与权限解析并发时，迟到的清单不能再次发放权限或恢复旧估值', async () => {
   service('atlas', 'read');
   expect((await change('atlas')).status).toBe(200);
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   const release = Promise.withResolvers<void>();
   try {
-    const catalog = createWorkspaceMcpCatalog(database.db, t.fake, () => ({}));
+    const catalog = readCatalog(database);
     vi.spyOn(t.fake, 'workspaceIntegrations').mockImplementationOnce(async () => {
       await release.promise;
       return t.fake.integrations;
@@ -271,7 +304,8 @@ it('撤权与权限解析并发时，迟到的清单不能再次发放权限或�
 });
 
 it('共享前缀的服务可分别启用，只在完整工具名相同时拒绝且保留原授权', async () => {
-  service('git', 'status');
+  service('git', '$file');
+  await setTools('status');
   service('git_lab', 'issues');
   service('other', 'invalid');
   expect((await change('git_lab')).status).toBe(200);
@@ -281,7 +315,7 @@ it('共享前缀的服务可分别启用，只在完整工具名相同时拒绝�
       expect.objectContaining({ name: 'git_lab', allowed: ['issues'] }),
     ]),
   );
-  service('git', 'status', 'lab.issues');
+  await setTools('status', 'lab.issues');
   expect((await change('git', 'inspect')).status).toBe(200);
   for (const name of ['git', 'git_lab']) {
     const conflict = await change(name);
@@ -304,9 +338,10 @@ it('共享前缀的服务可分别启用，只在完整工具名相同时拒绝�
 });
 
 it('已连接时清单读取失败返回独立错误，保留授权并可修正后重查', async () => {
-  service('reports', 'old');
+  service('reports', '$file');
+  await setTools('old');
   expect((await change('reports')).status).toBe(200);
-  service('reports', 'invalid');
+  await setTools('invalid');
   for (const action of ['inspect', 'enable'] as const) {
     const failed = await change('reports', action);
     expect(failed.status).toBe(409);
@@ -323,7 +358,7 @@ it('已连接时清单读取失败返回独立错误，保留授权并可修正�
       expect.objectContaining({ name: 'calendar', allowed: ['today'] }),
     ]),
   );
-  service('reports', 'new');
+  await setTools('new');
   const checked = await change('reports', 'inspect');
   expect(checked.body.servers.find((server) => server.name === 'reports')).toMatchObject({
     tools: ['new'],

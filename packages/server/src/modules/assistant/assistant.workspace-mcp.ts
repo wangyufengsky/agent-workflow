@@ -1,6 +1,4 @@
-import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { AppError, DevelopmentRole, ErrorCode, ExternalMcpStatus as Status } from '@aw/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -15,7 +13,8 @@ import {
   OpencodeEventType,
   type WorkspaceIntegrations,
 } from '../opencode/index.ts';
-import { effectiveGrants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
+import { isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
+import { createWorkspaceGrants, grantsFor, targetSignature } from './assistant.workspace-grants.ts';
 
 type Definition = { raw: string; bytes: number };
 type Listing = { signature: string; definitions: Definition[] | Promise<Definition[]> };
@@ -79,7 +78,12 @@ async function inspect(
 const MAX_SNAPSHOTS = 64;
 type Snapshot = { directory: string; servers: string[]; bytes?: number };
 
-export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scriptEnv: () => NodeJS.ProcessEnv) {
+export function createWorkspaceMcpCatalog(
+  db: Db,
+  opencode: OpencodeClient,
+  scriptEnv: () => NodeJS.ProcessEnv,
+  scope: (id: string) => string,
+) {
   const cache = new Map<string, Listing>();
   const snapshots = new Map<string, Snapshot>();
   const key = (directory: string, name: string) => JSON.stringify([directory, name]);
@@ -110,7 +114,7 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
   function listing(directory: string, name: string, config: WorkspaceIntegrations, current?: Snapshot) {
     const item = key(directory, name);
     const server = config.mcp[name];
-    const signature = server && createHash('sha256').update(JSON.stringify(server)).digest('hex');
+    const signature = targetSignature(directory, name, config);
     const found = cache.get(item);
     if (found && found.signature !== signature) invalidate(directory, name, current);
     return { item, server, signature, cached: cache.get(item) };
@@ -211,17 +215,22 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
     return { rules, blocked, bytes };
   }
 
+  const verify = createWorkspaceGrants(db, opencode, scope, async ({ directory, config, servers }, name, tools) => {
+    const result = await resolveTools(directory, new Map([[name, tools]]), config, servers);
+    return result.rules.length === tools.length;
+  });
+
   // 预算只读取本轮已经解析的授权结果，不额外连接外部服务，也不再次调用 tools/list。
   async function rules(directory: string, id: string, role: DevelopmentRole) {
     snapshots.delete(id);
     if (role !== DevelopmentRole.Build) return [];
-    const owned = effectiveGrants(db, id);
+    const saved = grantsFor(db, id);
     // 先登记本次解析。中途撤权或切换目录会移除条目，迟到响应只写它自己的对象。
-    const snapshot: Snapshot = { directory, servers: [...owned.keys()] };
+    const snapshot: Snapshot = { directory, servers: [...saved.keys()] };
     snapshots.set(id, snapshot);
     const oldest = snapshots.keys().next().value;
     if (snapshots.size > MAX_SNAPSHOTS && oldest !== undefined) snapshots.delete(oldest);
-    if (!owned.size) {
+    if (!saved.size) {
       snapshot.bytes = 0;
       return [];
     }
@@ -230,16 +239,17 @@ export function createWorkspaceMcpCatalog(db: Db, opencode: OpencodeClient, scri
       opencode.mcpStatus(directory),
     ]);
     // 同服务的其他会话也会使估值失效，只有实际授权变化才中止本轮下发。
-    const changed = () => snapshots.get(id) !== snapshot && !isDeepStrictEqual(owned, effectiveGrants(db, id));
-    if (changed()) return [];
+    const { owned, current } = await verify(id, saved, { directory, config, servers });
+    if (!current()) return [];
     const result = await resolveTools(directory, owned, config, servers, snapshot);
-    if (changed()) return [];
+    if (!current()) return [];
     snapshot.bytes = result.bytes;
     return result.rules;
   }
   return {
     externalToolBytes,
     rules,
+    verify,
     resolveTools,
     invalidate,
     grantChanged,

@@ -228,6 +228,7 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
                 {server.enabled ? C.active : C.inaccessible}
               </span>
               {server.error && <span role="alert">{server.error}</span>}
+              {server.needsReenable && <span role="alert">{C.needsReenable}</span>}
               {server.blocked?.map(({ tool, other, reason }) => (
                 <span role="alert" key={tool}>
                   {C.pausedTool(tool)}{' '}
@@ -246,7 +247,8 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
                   {name} · {server.allowed?.includes(name) ? C.active : C.inaccessible}
                 </span>
               ))}
-              {server.enabled ? action('disable') : canEnable && connected && action('enable')}
+              {(server.enabled || server.needsReenable) && action('disable')}
+              {!server.enabled && canEnable && connected && action('enable')}
             </section>
           );
         })}

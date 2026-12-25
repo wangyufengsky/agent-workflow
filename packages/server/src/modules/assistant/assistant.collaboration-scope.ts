@@ -8,14 +8,10 @@ import {
   MCP_ASSISTANT_SERVER_NAME,
   MCP_SERVER_NAME,
   PermissionMode,
-  workspaceToolNamesSchema,
 } from '@aw/shared';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
-import {
-  assistantMcpGrantsTable as grants,
-  assistantDelegationsTable as jobs,
-} from './assistant.collaboration.table.ts';
+import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { developmentAgentsTable } from './assistant.development.table.ts';
 import { assistantConversationsTable as chats, assistantTurnsTable as turns } from './assistant.table.ts';
 
@@ -172,25 +168,4 @@ export function isExternal(name: string) {
   return ![MCP_SERVER_NAME, MCP_ASSISTANT_SERVER_NAME].some(
     (internal) => prefix === internal || prefix.startsWith(internal + '_') || internal.startsWith(prefix + '_'),
   );
-}
-export function grantsFor(db: DbExecutor, id: string) {
-  const rows = db.select().from(grants).where(eq(grants.conversationId, id)).all();
-  return new Map(rows.map((row) => [row.name, workspaceToolNamesSchema.parse(row.tools)]));
-}
-export function allowedByParent(db: DbExecutor, id: string) {
-  const job = jobFor(db, id);
-  if (!job) return undefined;
-  return effectiveGrants(db, job.parentId);
-}
-export function effectiveGrants(db: DbExecutor, id: string): Map<string, string[]> {
-  const owned = grantsFor(db, id);
-  if (!owned.size) return owned;
-  const allowed = allowedByParent(db, id);
-  if (allowed)
-    for (const [name, tools] of owned)
-      owned.set(
-        name,
-        tools.filter((t) => allowed.get(name)?.includes(t)),
-      );
-  return owned;
 }

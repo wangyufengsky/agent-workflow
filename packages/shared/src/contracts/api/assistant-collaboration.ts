@@ -110,6 +110,7 @@ export const workspaceToolsSchema = z.object({
       status: externalMcpStatusSchema,
       error: z.string().optional(),
       enabled: z.boolean(),
+      needsReenable: z.boolean().optional(),
       tools: workspaceToolNamesSchema.optional(),
       allowed: workspaceToolNamesSchema.optional(),
       blocked: z.array(z.object({ tool: key, other: key, reason: z.enum(['conflict', 'list']) })).optional(),
