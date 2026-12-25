@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, git, patchSettings } from './helpers.ts';
+import { createProject, deferredAppTool, git, patchSettings } from './helpers.ts';
 
 async function checkDialog(page: Page, name: string) {
   const dialog = page.getByRole('dialog');
@@ -182,17 +182,20 @@ test('旧链接与 /agents 继续可用，实施前区分工作分支、目标�
   await page.keyboard.press('Escape');
   await implement.click();
   await dialog.getByLabel('验证通过后').selectOption('push');
-  await expect(dialog).toContainText('fix/reviewed → origin/fix/reviewed');
+  await expect(dialog).toContainText('请切回工作区分支 fix/refund');
+  await expect(dialog.getByRole('button', { name: '确认切换到 Build 并实施' })).toBeDisabled();
+  await expect(dialog).not.toContainText('origin/fix/reviewed');
   await page.keyboard.press('Escape');
   git(workspace(c).directory, 'switch', '-q', '--detach');
   await implement.click();
   await dialog.getByLabel('验证通过后').selectOption('push');
-  await expect(dialog).toContainText('合并或推送前，请先在当前工作区切换到分支');
+  await expect(dialog).toContainText('请切回工作区分支 fix/refund');
   await expect(dialog.getByRole('button', { name: '确认切换到 Build 并实施' })).toBeDisabled();
   await dialog.getByLabel('验证通过后').selectOption('local');
-  await expect(dialog.getByRole('button', { name: '确认切换到 Build 并实施' })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: '确认切换到 Build 并实施' })).toBeDisabled();
   await page.keyboard.press('Escape');
   await location.click();
+  await expect(dialog).toContainText('请切回工作区分支 fix/refund');
   await dialog.getByRole('button', { name: '调整工作区' }).click();
   const preview = dialog.getByRole('checkbox', { name: '带入以下对话摘录' });
   await preview.check();
@@ -239,4 +242,96 @@ test('主目录占用汇总同项目直接工作区，排除独立目录', async
   await expect(dialog).toContainText('同时核对账单');
   await expect(dialog).not.toContainText('单独修复');
   await page.keyboard.press('Escape');
+});
+
+test('跟随角色时先处理过期模型和档位，覆盖后不改角色偏好', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const save = async (name: string, model: string, variant: string | null) => {
+    const saved = await request.post(`${API_BASE}/assistant/development/agents`, {
+      headers: AUTH,
+      data: {
+        name,
+        projectId: project.id,
+        role: 'readonly',
+        description: '审阅',
+        prompt: '',
+        modelPreference: { model, variant },
+      },
+    });
+    await expect(saved).toBeOK();
+    return developmentAgentSchema.parse(await saved.json());
+  };
+  const missing = await save('旧模型', 'opencode/retired', null);
+  const changed = await save('旧档位', 'opencode/fake-model', 'retired');
+  await page.goto(`/?assistantProjectId=${project.id}`);
+  await page.getByRole('button', { name: '添加资料与上下文' }).click();
+  await page.getByRole('menuitem', { name: '转到项目开发' }).click();
+  const dialog = page.getByRole('dialog');
+  const roles = dialog.getByRole('combobox', { name: '工作方式' });
+  const button = dialog.getByRole('button', { name: '新建开发对话', exact: true });
+  await roles.selectOption(missing.id);
+  await expect(dialog.getByRole('status').filter({ hasText: 'opencode/retired' })).toContainText('已不可用');
+  await expect(button).toBeDisabled();
+  await roles.selectOption(changed.id);
+  await expect(dialog).toContainText('原推理档位 retired 已不可用');
+  await expect(button).toBeDisabled();
+  await dialog.getByRole('button', { name: '改用模型默认推理档位' }).click();
+  await expect(button).toBeEnabled();
+  const created = page.waitForResponse(
+    (r) => r.url().endsWith('/assistant/development/conversations') && r.request().method() === 'POST',
+  );
+  await button.click();
+  const chat = assistantConversationSchema.parse(await (await created).json());
+  ownConversation(chat.id);
+  expect(chat.agent?.modelPreference).toEqual(changed.modelPreference);
+  expect(chat.modelPreference).toEqual({ model: 'opencode/fake-model', variant: null });
+});
+
+test('主目录切换后按计划实施，真正交付到弹窗核对过的新分支', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const root = project.repoPath;
+  const remote = join(root, '.git', 'test-origin.git');
+  git(root, 'init', '--bare', remote);
+  git(root, 'remote', 'add', 'origin', remote);
+  const response = await request.post(`${API_BASE}/assistant/development/conversations`, {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'plan' },
+  });
+  const chat = assistantConversationSchema.parse(await response.json());
+  ownConversation(chat.id);
+  // 脚本以创建时的会话目录路由，实际执行角色另核对本轮快照。
+  const queue = async (steps: unknown[]) => {
+    await expect(
+      await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
+        headers: AUTH,
+        data: { match: { directory: workspace(chat).directory }, steps },
+      }),
+    ).toBeOK();
+  };
+  await queue([{ type: 'text', text: '按要求推送工作分支。' }]);
+  await page.goto(`/?conversation=${chat.id}`);
+  const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });
+  await input.fill('制定交付计划');
+  await input.press('Enter');
+  const implement = page.getByRole('button', { name: '按计划实施' });
+  await expect(implement).toBeVisible();
+  git(root, 'switch', '-c', 'reviewed');
+  const commit = git(root, 'rev-parse', 'HEAD');
+  await implement.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('验证通过后').selectOption('push');
+  await expect(dialog).toContainText('reviewed → origin/reviewed');
+  await expect(dialog).toContainText(commit.slice(0, 10));
+  await queue([deferredAppTool('git_push', { branch: 'reviewed' }), { type: 'text', text: '本轮交付结束' }]);
+  await dialog.getByRole('button', { name: '确认切换到 Build 并实施' }).click();
+  await expect(page.getByText('本轮交付结束', { exact: true })).toBeVisible();
+  const latest = assistantConversationSchema.parse(
+    await (await request.get(`${API_BASE}/assistant/conversations/${chat.id}`, { headers: AUTH })).json(),
+  );
+  expect(latest.usage.latest?.agent?.role).toBe('build');
+  expect(git(remote, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads')).toBe(
+    `reviewed ${commit}`,
+  );
+  expect(git(root, 'status', '--porcelain')).toBe('');
+  await expect(page.getByTestId('confirmation-card')).toHaveCount(0);
 });

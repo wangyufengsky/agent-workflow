@@ -285,3 +285,108 @@ it('两个会话使用同一个独立工作区时，终端归属按会话显示�
   expect(await activity()).toMatchObject([{ terminals: 0, terminalOwners: [] }]);
   expect((await t.call(releaseDevelopmentWorkspaceOp, { id: one.workspace.id })).status).toBe(204);
 });
+
+it.each(['切回原分支', '未变化', '修改远端', '同分支新提交', '旧版请求'])(
+  '本轮交付以用户确认的实际检出为准，等待期间%s',
+  async (change) => {
+    await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+    const { project, repo } = await addProject(t);
+    const remote = join(t.dataDir, 'origin.git');
+    const other = join(t.dataDir, 'next.git');
+    await repo.git('init', '--bare', remote);
+    await repo.git('init', '--bare', other);
+    await repo.git('remote', 'add', 'origin', remote);
+    const current = await open(project.id);
+    const active = (await t.call(createConversationOp, {})).body;
+    await hold(active.id);
+    if (change !== '修改远端') await repo.git('switch', '-c', 'reviewed');
+    const commit = await repo.git('rev-parse', 'HEAD');
+    const deliverySource = {
+      workspaceId: current.workspace.id,
+      branch: await repo.git('branch', '--show-current'),
+      commit,
+    };
+    const request = {
+      ...message(current.id),
+      delivery: { mode: 'push' as const },
+      ...(change === '旧版请求' ? {} : { deliverySource }),
+    };
+    const submitted = await t.call(sendAssistantMessageOp, request);
+    expect(submitted.body.queuePosition).toBe(1);
+    if (change === '切回原分支' || change === '旧版请求') await repo.git('switch', 'main');
+    if (change === '修改远端') await repo.git('remote', 'set-url', 'origin', other);
+    if (change === '同分支新提交') await repo.git('commit', '--allow-empty', '-m', 'next');
+    const branch = await repo.git('branch', '--show-current');
+    const done = idle(current.id);
+    t.fake.enqueue(script().callDeferredTool('git_push', { id: project.id, branch }));
+    await t.call(abortAssistantOp, { id: active.id });
+    const result = await done;
+    const refs = (path: string) =>
+      repo.git('--git-dir', path, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads');
+    expect.soft(await refs(remote)).toBe(change === '未变化' ? `reviewed ${commit}` : '');
+    expect.soft(await refs(other)).toBe('');
+    expect(result.writeOwnerId).toBeUndefined();
+    expect((await slots()).inUse).toBe(0);
+    if (change === '未变化') expect(result.pendingConfirmationIds).toEqual([]);
+    else if (change === '修改远端') {
+      expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+    } else {
+      expect(t.fake.prompts).toHaveLength(1);
+      expect(t.app.services.assistant.history(current.id).entries.at(-1)).toMatchObject({
+        kind: 'error',
+        data: { code: ErrorCode.AssistantWorkspaceUnavailable },
+      });
+    }
+  },
+);
+
+it('确认实施前已切回创建时的分支，拒绝过期的页面选择', async () => {
+  const { project, repo } = await addProject(t);
+  const current = await open(project.id);
+  const commit = await repo.git('rev-parse', 'HEAD');
+  await repo.git('branch', 'reviewed');
+  const request = {
+    ...message(current.id),
+    delivery: { mode: 'push' as const },
+    deliverySource: { workspaceId: current.workspace.id, branch: 'reviewed', commit },
+  };
+  const rejected = await t.call(sendAssistantMessageOp, request);
+  expect(rejected.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  expect(t.fake.prompts).toHaveLength(0);
+  expect((await slots()).inUse).toBe(0);
+});
+
+it('等待期间合并目标推进，本轮不能自动交付到另一提交', async () => {
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  const { project, repo } = await addProject(t);
+  await repo.git('branch', 'release');
+  await repo.git('commit', '--allow-empty', '-m', 'working');
+  const current = await open(project.id);
+  const active = (await t.call(createConversationOp, {})).body;
+  const commit = await repo.git('rev-parse', 'HEAD');
+  await hold(active.id);
+  const submitted = await t.call(sendAssistantMessageOp, {
+    ...message(current.id),
+    delivery: { mode: 'merge', target: 'release' },
+    deliverySource: { workspaceId: current.workspace.id, branch: 'main', commit },
+  });
+  expect(submitted.body.queuePosition).toBe(1);
+  const advanced = await repo.git('commit-tree', 'release^{tree}', '-p', 'release', '-m', 'advanced');
+  await repo.git('update-ref', 'refs/heads/release', advanced);
+  t.fake.enqueue(
+    script().callDeferredTool('git_merge', {
+      source: 'main',
+      target: 'release',
+      strategy: 'merge',
+      message: 'merge release',
+    }),
+  );
+  const done = idle(current.id);
+  await t.call(abortAssistantOp, { id: active.id });
+  await done;
+  expect(t.fake.toolCalls.at(-1)?.result).toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
+  expect(await repo.git('rev-parse', 'release')).toBe(advanced);
+  expect(await repo.git('rev-parse', 'HEAD')).toBe(commit);
+  expect(await repo.git('branch', '--show-current')).toBe('main');
+  expect(await repo.git('status', '--porcelain')).toBe('');
+});

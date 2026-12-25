@@ -22,7 +22,7 @@ import { AgentDialog } from './development-agents.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import s from './working-environment.module.css';
 import { workspaceActivityQuery } from './workspace-activity.tsx';
-import { changesQuery, type DevelopmentConversation, inWorkspace } from './workspace-state.ts';
+import { changesQuery, type DevelopmentConversation, inWorkspace, offManagedBranch } from './workspace-state.ts';
 
 function Occupancy({ conversation: c }: { conversation: DevelopmentConversation }) {
   const { projectId, id } = c.workspace;
@@ -95,17 +95,20 @@ function WorkspaceEnvironment({
   const ready = w.status === Status.Ready;
   const blocked = !w.trusted && w.configSources.length > 0;
   const branch = ready && live.data && !live.isError ? (live.data.branch ?? C.detached) : undefined;
+  const moved = offManagedBranch(w, live.data?.branch);
   const state = !ready
     ? C.unavailable
     : blocked
       ? C.pendingTrust
       : live.isError
         ? C.statusError
-        : c.agent
-          ? C.modes[c.agent.role]
-          : C.missingRole;
+        : moved
+          ? C.differentBranch
+          : c.agent
+            ? C.modes[c.agent.role]
+            : C.missingRole;
   const mode = c.agent ? C.agentMode(c.agent) : C.missingRole;
-  const active = ready && !blocked && !live.isError && !!c.agent;
+  const active = ready && !blocked && !live.isError && !moved && !!c.agent;
   const approval = PERMISSIONS_COPY[c.permissionMode ?? PermissionMode.Ask];
   return (
     <div className={s.scope}>
@@ -163,6 +166,7 @@ function WorkspaceEnvironment({
                       {branch ?? COMMON_COPY.loading} {live.data?.commit?.slice(0, 10)}
                     </code>
                   )}
+                  {moved && <small>{C.backToBranch(w.branch)}</small>}
                 </dd>
               </>
             )}

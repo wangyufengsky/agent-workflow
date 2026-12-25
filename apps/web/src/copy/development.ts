@@ -38,6 +38,9 @@ export const DEVELOPMENT_COPY = {
   pendingTrust: '待信任项目配置',
   unavailable: '工作区不可用',
   statusError: '工作区状态待核实',
+  differentBranch: '已离开工作分支',
+  backToBranch: (branch: string | null) =>
+    branch ? `此处只能查看。请切回工作区分支 ${branch} 再修改或交付。` : '请恢复原工作区分支后再修改或交付。',
   adjustScope: '调整工作区',
   missingRole: '角色不可用',
   noWriteOwner: '没有会话正在写入',

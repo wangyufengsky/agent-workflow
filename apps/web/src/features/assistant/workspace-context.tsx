@@ -65,8 +65,8 @@ export function ImplementationPlan({
   const [text, set] = useTextDraft(`plan:${c.id}:${seq}`, source);
   const [open, setOpen] = useState(false);
   const changes = changesQuery(c);
-  const status = useQuery({ ...changes, enabled: open && !!changes.enabled });
-  const delivery = useDelivery(status.isError || status.isFetching ? undefined : status.data?.branch, null);
+  const status = useQuery({ ...changes, enabled: open && !!changes.enabled, staleTime: 0 });
+  const delivery = useDelivery(c.workspace, status.isError || status.isFetching ? undefined : status.data);
   const close = () => {
     delivery.reset();
     setOpen(false);
@@ -93,14 +93,16 @@ export function ImplementationPlan({
             <Button
               variant="primary"
               pending={busy}
-              disabled={!text.trim() || c.busy || !delivery.value}
+              disabled={!text.trim() || c.busy || !delivery.request}
               onClick={() => {
+                const request = delivery.request;
+                if (!request) return;
                 update.mutate(
                   { id: c.id, agentId: DevelopmentRole.Build },
                   {
                     onSuccess: () =>
                       send.mutate(
-                        { id: c.id, text: C.instructions(text.trim()), context, delivery: delivery.value },
+                        { id: c.id, text: C.instructions(text.trim()), context, ...request },
                         { onSuccess: close },
                       ),
                   },

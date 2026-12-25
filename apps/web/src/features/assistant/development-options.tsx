@@ -25,12 +25,14 @@ export function useDevelopmentModel(
   value: ModelEffort | null,
   onChange: (value: ModelEffort | null) => void,
   fallback = C.defaultModel,
+  inherited?: ModelEffort | null,
 ) {
   const env = useQuery(environmentQuery);
   const models = usableModels(env.data?.models.available ?? [], projectId);
-  const key = value?.model;
+  const effective = value ?? inherited;
+  const key = effective?.model;
   const selected = models.find((m) => `${m.providerId}/${m.modelId}` === key);
-  const missingVariant = value?.variant && selected && !selected.variants.includes(value.variant);
+  const missingVariant = effective?.variant && selected && !selected.variants.includes(effective.variant);
   return {
     unavailable: !!key && (!selected || !!missingVariant),
     fields: (
@@ -39,11 +41,11 @@ export function useDevelopmentModel(
           {C.model}
           <select
             className="select"
-            value={key ?? ''}
+            value={value?.model ?? ''}
             onChange={(e) => onChange(e.target.value ? { model: e.target.value, variant: null } : null)}
           >
             <option value="">{fallback}</option>
-            {key && !selected && (
+            {value && key && !selected && (
               <option value={key} disabled>
                 {WORKBENCH_COPY.unavailable(key)}
               </option>
@@ -55,16 +57,18 @@ export function useDevelopmentModel(
             ))}
           </select>
         </label>
+        {!value && key && !selected && env.isSuccess && <span role="status">{WORKBENCH_COPY.unavailable(key)}</span>}
         {key && selected && (
           <ModelEffortField
             model={selected}
             value={value}
-            onChange={(choice) => onChange(choice ?? { model: key, variant: null })}
+            {...(!value && inherited && { inherited })}
+            onChange={(choice) => onChange(choice ?? (value ? { model: key, variant: null } : null))}
           />
         )}
-        {key && missingVariant && value.variant && (
+        {key && missingVariant && effective.variant && (
           <div className={s.row}>
-            <span role="status">{C.missingEffort(value.variant)}</span>
+            <span role="status">{C.missingEffort(effective.variant)}</span>
             <Button size="sm" onClick={() => onChange({ model: key, variant: null })}>
               {C.resetEffort}
             </Button>
@@ -102,6 +106,7 @@ export function useDevelopmentOptions(
     current.modelPreference,
     (modelPreference) => set({ ...current, modelPreference }),
     selected?.modelPreference ? C.followAgent(C.agent(selected), selected.modelPreference.model) : C.defaultModel,
+    selected?.modelPreference,
   );
   // 已有开发草稿原地换目录时，角色和模型由服务端原样保留，不能展示不会生效的选项。
   if (changeDraft && source?.agent) {
