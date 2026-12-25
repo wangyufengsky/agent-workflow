@@ -8,6 +8,7 @@ import {
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantPageRef,
+  AssistantToolName,
   AssistantTurnEvent,
   AssistantTurnStatus,
   type AssistantUsageDTO,
@@ -721,8 +722,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       input.source === 'user' ? deps.memory.context(c.projectId, input.plan?.proposal.requirement ?? input.text) : '';
     const turnSkills = (snapshots: ReturnType<typeof selectUserSkills>['available']) =>
       createSkillRuntime(snapshots, deps.skills, (name, bytes) => deps.preloadGuide(get(c.id), name, bytes));
-    const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageContext(c, page, input.source), memory);
-    log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
+    const pageInfo = pageContext(c, page, input.source);
     let section = '';
     let images: readonly PromptImage[] = [];
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
@@ -756,10 +756,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (workspace) await history.start(id, turn.id, sessionId, seq);
       assertActive();
       state.page = page;
-      ({ section, images } = await turnAttachments(deps, turn, model, sent, [
-        ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
-        ...(plan?.user.attachments?.map((file) => file.id) ?? []),
-      ]));
+      ({ section, images } = await turnAttachments(
+        deps,
+        turn,
+        model,
+        sent,
+        [
+          ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
+          ...(plan?.user.attachments?.map((file) => file.id) ?? []),
+        ],
+        mayCall(AssistantToolName.RunExcelScript, workspace?.kind, turn.agent),
+      ));
 
       if (previous) {
         const reusedSession = c.opencodeSessionId === sessionId;
@@ -794,18 +801,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
     }
     assertActive();
-    const verifyCheckout = async () => {
+    const verifyCheckout = async (afterCommand = false) => {
       // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
-      if (workspace && status) {
-        const latest = await development.resolveForConversation(c, workspace.projectId, workspace.id);
+      if (checkout && status) {
+        const latest = await development.resolveForConversation(c, checkout.projectId, checkout.id);
         assertActive();
         if (
           latest.directory !== turn.directory ||
           latest.identity !== status.identity ||
-          latest.branch !== status.branch ||
-          latest.head !== status.head
+          latest.branch !== checkout.branch ||
+          (latest.head !== checkout.head && (!afterCommand || checkout.branch === null))
         )
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
+        // 仅命令本身可推进原分支。提示、预算和发送前复核都以命令完成后的同一份检出为准。
+        checkout.head = latest.head;
         turn.checkout = latest;
       }
     };
@@ -832,10 +841,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
       });
       verify();
+      await verifyCheckout(true);
     } else if (selected) {
       selected.checkVersion();
       command = selected.text;
     }
+    const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageInfo, memory);
+    log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
     const request = await renderTurnContent(deps, turn, {
       sessionId,
       agent: agentName(turn.agent),
@@ -849,9 +861,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       handoff: continuation?.consumedAt === null ? continuation.handoffText : undefined,
     });
     assertActive();
-    // 已确认的命令本身可以推进同一分支，不把它产生的提交误判成等待期间的替换。
+    await verifyCheckout();
     if (selected?.shell) verify();
-    else await verifyCheckout();
     assertActive();
     // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
     // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。

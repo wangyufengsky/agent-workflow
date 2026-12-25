@@ -18,6 +18,7 @@ export async function turnAttachments(
   model: string | null,
   sent: readonly AttachmentDTO[],
   inheritedIds: readonly string[],
+  canRunExcelScript: boolean,
 ) {
   const { signal } = turn.delegation;
   const inherited = inheritedIds.map((id) => attachments.get(id));
@@ -28,7 +29,7 @@ export async function turnAttachments(
       ? turn.selectedModel.supportsImage === true
       : await modelSupportsImage(opencode, turn.directory, model, signal));
   signal.throwIfAborted();
-  const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, { directImages });
+  const section = attachments.promptSection(selected, MCP_ASSISTANT_TOOL_PREFIX, { directImages, canRunExcelScript });
   const images = directImages ? await attachments.readPromptImages(selected, signal) : [];
   signal.throwIfAborted();
   return { section, images };

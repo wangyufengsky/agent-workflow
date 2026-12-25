@@ -18,7 +18,7 @@ import {
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import type { TestRepo } from '../../../test/helpers/git.ts';
+import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
 import { addProject, taskInReview } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
@@ -299,6 +299,51 @@ describe('交付：本地合并（09 §7）', () => {
     expect(await readFile(join(repo.path, 'greet.ts'), 'utf8')).toBe(FIXED['greet.ts']);
     if (change === 'file') expect(await readFile(marker, 'utf8')).toBe('keep');
   });
+
+  it.each(['clean', 'tracked', 'untracked', 'stash'] as const)(
+    '已初始化子模块的交付后清理保留迟到的修改 %s',
+    async (change) => {
+      const child = await createTestRepo({ files: { 'proof.txt': 'child' } });
+      const { repo, project } = await addProject(t, { files: GREET });
+      const subpath = 'lib with space';
+      await repo.git('-c', 'protocol.file.allow=always', 'submodule', 'add', child.path, subpath);
+      await repo.git('commit', '-m', 'Add a local dependency');
+      const task = await taskInReview(t, project.id, FIXED);
+      const { worktreePath, branch } = task.git;
+      if (!worktreePath || !branch) throw new Error('Missing task checkout');
+      await repo.git('-C', worktreePath, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init');
+      const module = join(worktreePath, subpath);
+      const marker = join(module, change === 'untracked' ? 'note.txt' : 'proof.txt');
+      const saved = await repo.git('rev-parse', branch);
+      expect(await readFile(join(module, 'proof.txt'), 'utf8')).toBe('child');
+      const off = t.app.services.worktrees.onBeforeRemove(async () => {
+        if (change === 'clean') return;
+        // 项目的显示偏好不能使工作树回收忽略子模块的用户内容。
+        await repo.git('config', `submodule.${subpath}.ignore`, 'all');
+        await writeFile(marker, 'keep late edits');
+        if (change === 'stash') await repo.git('-C', module, 'stash', 'push', '-m', 'keep my edits');
+      });
+      const { body } = await t.call(deliverTaskOp, { id: task.id, strategy: 'squash' }).finally(off);
+      expect.soft(existsSync(worktreePath)).toBe(change !== 'clean');
+      expect.soft(body).toMatchObject({
+        status: 'completed',
+        git: { worktreeStatus: change === 'clean' ? 'removed' : 'error' },
+        lastDelivery: { status: 'succeeded' },
+      });
+      expect(await readFile(join(repo.path, 'greet.ts'), 'utf8')).toBe(FIXED['greet.ts']);
+      expect(await readFile(join(repo.path, subpath, 'proof.txt'), 'utf8')).toBe('child');
+      expect(await readFile(join(child.path, 'proof.txt'), 'utf8')).toBe('child');
+      if (change === 'clean') {
+        expect(await repo.git('branch', '--list', branch)).toBe('');
+        expect(await repo.git('worktree', 'list', '--porcelain')).not.toContain(worktreePath);
+      } else {
+        expect(await repo.git('rev-parse', branch)).toBe(saved);
+        const content =
+          change === 'stash' ? await repo.git('-C', module, 'show', 'stash:proof.txt') : await readFile(marker, 'utf8');
+        expect(content).toBe('keep late edits');
+      }
+    },
+  );
 
   it('rebase：任务提交接在前进的目标分支之后，按重放后的提交正常清理任务目录和分支', async () => {
     const { repo, task } = await inReview();

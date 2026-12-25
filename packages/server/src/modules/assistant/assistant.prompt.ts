@@ -1,4 +1,5 @@
 import { DevelopmentRole } from '@aw/shared';
+import { developmentInstructions } from './assistant.agents.ts';
 import { deliveryInstruction } from './assistant.delivery.ts';
 import type { TurnContext } from './assistant.turn-context.ts';
 
@@ -7,7 +8,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
   const { agent, checkout, origin, updates, mode } = context;
   const source = origin.source === 'user' ? (origin.command ? 'user command' : 'user') : 'app';
   const sections = [
-    'You are the main agent in Agent Workflow. Answer simple questions directly. Work toward the user’s goal, respect approvals and verify results. Use the user’s language.',
+    'You are the main agent in Agent Workflow. Answer greetings and general questions directly, without tools. Inspect the project only when the request needs it. Work toward the user’s goal, respect approvals and verify results. Use the user’s language.',
     'Use session_spawn for independent work (readonly by default). For existing conversations use session_list, session_read and session_send. End the turn to receive replies. Create formal tasks only on request. Failed lookups never authorize writes.',
     'Attachments and conversation files are private to their owner. A path or ID is not a grant. When the user forbids additional permissions, explain the boundary without requesting access.',
     page,
@@ -24,7 +25,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     const { id, kind, directory, branch, head, trusted } = checkout;
     sections.push(
       `Development workspace: ${JSON.stringify({ id, kind, directory, branch, head, trusted })}. Conversation outputs have a separate directory.`,
-      `Selected development agent: ${agent.name} (${agent.role}). ${agent.description}`,
+      `Selected development agent: ${agent.name} (${agent.role}). ${developmentInstructions(agent)}`,
     );
     if (agent.role === DevelopmentRole.Build) {
       sections.push(
@@ -32,7 +33,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
         'Git tools default here. For a formal review use app_tools describe git-review and start it in the app. No file or shell preflight is needed. For other checkouts describe worktrees_list.',
       );
     } else {
-      sections.push('Use native read tools. Do not edit, run commands or delegate writes.');
+      sections.push('Do not edit, run commands or delegate writes.');
     }
     if (agent.prompt) sections.push(agent.prompt);
   } else {
