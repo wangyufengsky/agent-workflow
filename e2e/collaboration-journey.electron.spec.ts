@@ -5,7 +5,7 @@ import { type CollaborationDTO, ThemeId } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { auditRefundPage } from './collaboration-audit.ts';
 import { desktop, handoff, projects, restoreSettings } from './collaboration-desktop.ts';
-import { collaborationModel, decision, jobs, prompt, question, receipt, reviewNotice } from './collaboration-model.ts';
+import { collaborationModel, decision, jobs, prompt, question, ready, receipt } from './collaboration-model.ts';
 import { amended, citeAndAsk, editSlide, expectDraft, openBeside, summary } from './collaboration-samples.ts';
 
 type Session = Awaited<ReturnType<typeof desktop>>;
@@ -221,14 +221,14 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await tab('协作').click();
     await openBeside(rows.filter({ hasText: task.key }));
     await expect(panel('任务详情').getByRole('button', { name: '合并到 main' })).toBeVisible({ timeout: 90000 });
+    // 直接开发的父会话处理待合并通知时仍持有 main。核实通知到达与回合结束，再向同一目录交付。
+    const busy = async () => (await current.read(`/assistant/conversations/${a}`)).busy;
+    await expect(messages.getByText(ready, { exact: true })).toHaveCount(1);
+    await expect.poll(busy).toBe(false);
     const delivery = panel('任务详情').getByTestId('result-card');
     await expect(delivery.getByRole('button', { name: 'refund.cjs' })).toBeHidden();
     await delivery.getByText('查看交付详情', { exact: true }).click();
     await expect(delivery.getByRole('button', { name: 'refund.cjs' })).toBeVisible();
-    // 原讨论会收到待合并通知。Build 回合和合并共用目标目录，先核实回传再等它交还目录。
-    const busy = async () => (await current.read(`/assistant/conversations/${a}`)).busy;
-    await expect(messages.getByText(reviewNotice, { exact: true })).toHaveCount(1);
-    await expect.poll(busy).toBe(false);
     await panel('任务详情').getByRole('link', { name: '打开完整任务' }).click();
     const result = page.getByTestId('result-card');
     const merge = result.getByRole('button', { name: '合并到 main' });
@@ -248,7 +248,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     expect(answers).toHaveLength(1);
     await expect(taskCard).toContainText('已完成 2 / 2 步');
     await shot('delivered');
-    // 等原讨论真正收到交付结果，避免重启时仍在发送。
+    // 交付回执也要在原讨论落地后才重启。
     evidence.busyBeforeReceipt = await busy();
     await expect(messages.getByText(receipt(commit), { exact: true })).toHaveCount(1);
     await expect.poll(busy).toBe(false);

@@ -114,6 +114,7 @@ type Topic = {
 
 function score(group: GuideGroup, query: string) {
   const words = new Set(query.match(/[a-z0-9]+/g));
+  const fragments = query.match(/\p{Script=Han}{2,}/gu) ?? [];
   const keywords = new Set(
     [group.name.replaceAll('-', ' '), group.aliases, group.description]
       .join(' ')
@@ -130,7 +131,7 @@ function score(group: GuideGroup, query: string) {
       )
         rank += 3;
     } else if (query.includes(word)) rank += word.length;
-    else if (query.length >= 2 && word.includes(query)) rank++;
+    else if (fragments.some((fragment) => word.includes(fragment))) rank++;
   }
   return rank;
 }

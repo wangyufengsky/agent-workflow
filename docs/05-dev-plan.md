@@ -755,7 +755,7 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 
 ## 统一主 Agent 与工作区（U0–U6）
 
-按 [57](57-unified-main-agent.md) 分批推进。依赖、PR、阻断检查和实测结果统一记录在[实施记录](design/unified-main-agent/implementation.md)。
+[57](57-unified-main-agent.md) 的代码与测试已分批合入。依赖、各 PR、阻断问题和修复见[实施记录](design/unified-main-agent/implementation.md)。主线结果、限制与升级前准备见[联合验收](design/unified-main-agent/acceptance.md)。
 
 ## 统一主 Agent 与工作区 · U2a 受管目录补充
 

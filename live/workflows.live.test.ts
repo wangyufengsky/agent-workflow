@@ -19,20 +19,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BuiltinRoleKey } from '../packages/builtin/src/roles.ts';
 import { SkillName } from '../packages/builtin/src/skills.ts';
 import { waitForEvent } from '../packages/server/test/helpers/events.ts';
+import { loadedSkills } from './assistant-tool-evidence.ts';
 import { type LiveApp, outcome, startLiveApp, TASK_TIMEOUT_MS } from './live-app.ts';
 
 function loadedSkill(live: LiveApp, attemptId: string, skill: SkillName) {
   const { entries } = live.t.app.services.attempts.transcript(attemptId, 0);
-  const call = entries.find(
-    (entry) => entry.kind === 'tool_call' && entry.data.tool === 'skill' && entry.data.input.name === skill,
-  );
-  return (
-    call?.kind === 'tool_call' &&
-    entries.some(
-      (entry) =>
-        entry.kind === 'tool_result' && entry.data.callId === call.data.callId && entry.data.status === 'completed',
-    )
-  );
+  return loadedSkills(entries).includes(skill);
 }
 
 /** ts-stats as of 2026-09-25, plus `percentile` added on 2026-10-05 with an off-by-one index and an unused helper. */
@@ -293,6 +285,18 @@ test('upgrade old rows, repeat migration, and keep old callers', () => {
       expect(outcome(task)).toEqual({ status: TaskStatus.Review, failure: null });
       expect(task.result?.filesChanged).toBe(0);
       expect(task.result?.summary).toContain('percentile');
+      const cwd = task.git.worktreePath;
+      if (!cwd) throw new Error('Missing version review worktree');
+      const revision = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+      const from = revision('log', '--first-parent', '--before=2026-10-01T00:00:00', '-1', '--format=%H', 'HEAD');
+      const to = revision('rev-parse', 'HEAD');
+      expect(from).not.toBe(to);
+      const report = task.codeReview?.report;
+      expect(report?.scope).toEqual({ kind: 'diff', from, to });
+      expect(report?.findings).toEqual(
+        expect.arrayContaining([expect.objectContaining({ location: { commit: to, path: 'src/percentile.ts' } })]),
+      );
+      expect(report?.findings.every((finding) => finding.location.path === 'src/percentile.ts')).toBe(true);
       const attempts = live.t.app.services.attempts.listByTask(task.id);
       expect(attempts.some(({ id }) => loadedSkill(live, id, SkillName.CodeReview))).toBe(true);
     },

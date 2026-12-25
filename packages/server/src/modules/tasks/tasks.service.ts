@@ -19,6 +19,7 @@ import {
   type ErrorInfo,
   frontendRoundSchema,
   isArtifactWorkflow,
+  isCodeReviewStep,
   isDesignProposalWorkflow,
   isFrontendWorkflow,
   isRepositoryDocumentWorkflow,
@@ -28,6 +29,7 @@ import {
   McpToolName,
   type NodeDetailDTO,
   NodeKind,
+  NodeStatus,
   PERF_DIAGNOSE_WORKFLOW_KEY,
   type PermissionMode,
   type PlanDTO,
@@ -41,7 +43,6 @@ import {
   type StartAgentsMdTaskRequest,
   type SubmitResultInput,
   SYSTEM_COMPARE_WORKFLOW_KEY,
-  TASK_CODE_REVIEW_NODE_KEY,
   TASK_STATUSES,
   type TaskCodeReviewInput,
   type TaskDetailDTO,
@@ -60,7 +61,12 @@ import { createTaskAgentsMd } from './tasks.agents-md.ts';
 import { createTaskArtifacts, isArtifactWritingStep } from './tasks.artifacts.ts';
 import { createTaskChanges } from './tasks.changes.ts';
 import { createTaskChecks } from './tasks.checks.ts';
-import { isCodeReviewStep, latestFinishedCodeReview, resolveTaskCodeReview } from './tasks.code-review.ts';
+import {
+  assertVersionReviewScope,
+  latestFinishedCodeReview,
+  requiresVersionReviewDiff,
+  resolveTaskCodeReview,
+} from './tasks.code-review.ts';
 import {
   comparisonDetail,
   comparisonReportStep,
@@ -132,7 +138,10 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       comparison: comparisonStep(workflow, node),
       artifact: isArtifactWorkflow(workflow) && isArtifactWritingStep(node.key),
       verify: node.kind === NodeKind.Verify,
-      review: isTaskCodeReview(workflow) && isCodeReviewStep(node),
+      review:
+        isTaskCodeReview(workflow) && isCodeReviewStep(node)
+          ? { requireDiff: requiresVersionReviewDiff(workflow) }
+          : undefined,
       performance:
         workflow.key === PERF_DIAGNOSE_WORKFLOW_KEY &&
         (node.key === PERF_DIAGNOSE_WORKFLOW_KEY || node.kind === NodeKind.Revise),
@@ -168,21 +177,28 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
         (artifacts.visibleVersions(id).length > 0 ||
           task.status === TaskStatus.Preparing ||
           task.status === TaskStatus.Running));
-    const reviewResult = isTaskCodeReview(workflow)
-      ? latestFinishedCodeReview(nodes.listByTask(id))?.result
-      : undefined;
+    const activeAttempts = attempts.listActive(id);
+    const reviewSteps = isTaskCodeReview(workflow) ? nodes.listByTask(id) : undefined;
+    const reviewResult = reviewSteps && latestFinishedCodeReview(reviewSteps)?.result;
+    const currentReview = reviewSteps?.findLast(isCodeReviewStep);
     const proposal = isDesignProposalWorkflow(workflow);
-    const reportNode =
-      proposal || isTaskCodeReview(workflow)
-        ? summaries.findLast(
-            (n) => n.key === (proposal ? 'design' : TASK_CODE_REVIEW_NODE_KEY) || n.kind === NodeKind.Revise,
-          )
-        : undefined;
-    const author =
-      reportNode && !reportNode.resultSummary
-        ? attempts.listByNode(reportNode.id).findLast((a) => a.kind === AttemptKind.Execute)
+    const proposalNode = proposal
+      ? summaries.findLast((n) => n.key === 'design' || n.kind === NodeKind.Revise)
+      : undefined;
+    // 驳回后节点仍保留上次提交，编写中的报告只能从当前执行尝试读取。
+    const author = currentReview
+      ? activeAttempts.find((a) => a.nodeId === currentReview.id && a.kind === AttemptKind.Execute)
+      : proposalNode && !proposalNode.resultSummary
+        ? attempts.listByNode(proposalNode.id).findLast((a) => a.kind === AttemptKind.Execute)
         : undefined;
     const draft = author && latestTaskPayload(db, id, author.id, 'report_draft');
+    // 验收的是提交时的完整报告，不能用较早的进度草稿，也不能提前替换已验收的结论。
+    const reviewDraft =
+      currentReview?.status === NodeStatus.AwaitingAcceptance || currentReview?.status === NodeStatus.Verifying
+        ? currentReview.result?.reviewReport
+        : draft?.review
+          ? taskCodeReviewReportSchema.parse(draft.review)
+          : undefined;
     const links = db
       .select({
         sourceId: testFollowupsTable.sourceId,
@@ -214,15 +230,16 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       ...(proposal
         ? {
             proposal: {
-              text: reportNode?.resultSummary ?? (typeof draft?.proposal === 'string' ? draft.proposal : null),
+              text: proposalNode?.resultSummary ?? (typeof draft?.proposal === 'string' ? draft.proposal : null),
             },
           }
         : {}),
       ...(showArtifact ? { artifact: artifacts.details(id) } : {}),
-      ...(isTaskCodeReview(workflow)
+      ...(reviewSteps
         ? {
             codeReview: {
-              ...(draft?.review ? { draft: taskCodeReviewReportSchema.parse(draft.review) } : {}),
+              ...(requiresVersionReviewDiff(workflow) ? { requireDiff: true } : {}),
+              ...(reviewDraft ? { draft: reviewDraft } : {}),
               report: reviewResult?.reviewReport ?? null,
               summary: reviewResult?.summary ?? null,
             },
@@ -274,7 +291,7 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       draftPlan: task.status === TaskStatus.Paused ? (plans.draft(id) ?? null) : null,
       nodes: summaries,
       ...(frontend === undefined ? {} : { frontend }),
-      activeAttempts: attempts.listActive(id),
+      activeAttempts,
       openInbox: inbox.listOpen({ taskId: id }),
       result:
         task.result === null
@@ -388,7 +405,9 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       const workflow = workflows.get(task.workflowId);
       const node = nodes.get(attempt.nodeId);
       let payload: Record<string, unknown>;
-      if (review && proposal === undefined && resultSubmissionFields(workflow, node).review) {
+      const fields = resultSubmissionFields(workflow, node);
+      if (review && proposal === undefined && fields.review) {
+        if (fields.review.requireDiff) assertVersionReviewScope(review, task.baseCommit);
         payload = { review: await resolveTaskCodeReview(deps.projects.getRepository(task.projectId).repoPath, review) };
       } else if (
         proposal &&
@@ -409,8 +428,21 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     },
     resultSubmissionFields(attempt: AttemptDTO) {
       if (attempt.taskId === null || attempt.nodeId === null)
-        return { verify: false, review: false, artifact: false, performance: false, comparison: undefined };
-      return resultSubmissionFields(workflows.get(state.get(attempt.taskId).workflowId), nodes.get(attempt.nodeId));
+        return { verify: false, review: undefined, artifact: false, performance: false, comparison: undefined };
+      const fields = resultSubmissionFields(
+        workflows.get(state.get(attempt.taskId).workflowId),
+        nodes.get(attempt.nodeId),
+      );
+      const draft = fields.review?.requireDiff
+        ? latestTaskPayload(db, attempt.taskId, attempt.id, 'report_draft')?.review
+        : undefined;
+      return {
+        ...fields,
+        review: fields.review && {
+          ...fields.review,
+          draftScope: draft ? taskCodeReviewReportSchema.parse(draft).scope : undefined,
+        },
+      };
     },
     projectIdOf: (id: string) => state.get(id).projectId,
     isComparisonReplayTask: (id: string) => state.get(id).comparisonReplay !== null,
@@ -820,6 +852,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
     skipNode(taskId: string, nodeId: string): NodeDetailDTO {
       const node = nodes.detail(taskId, nodeId);
       const task = state.get(taskId);
+      if (isCodeReviewStep(node) && requiresVersionReviewDiff(workflows.get(task.workflowId)))
+        throw new AppError(ErrorCode.NodeNotEditable, 'A version review must submit its report');
       if (task.functionalTest !== null)
         throw new AppError(ErrorCode.NodeNotEditable, 'Functional testing stages must finish in order');
       if (
@@ -871,7 +905,8 @@ export function createTasksService(deps: TasksServiceDeps & { events: EventBus }
       if (performanceDiagnosis !== undefined) {
         throw new AppError(ErrorCode.McpToolNotAllowed, 'Structured diagnosis is for the performance diagnosis step');
       }
-      // Older confirmed plans still submit a plain-text summary.
+      if (fields.review?.requireDiff) assertVersionReviewScope(code_review, task.baseCommit);
+      // 旧版计划仍可只提交文字总结。
       if (code_review === undefined) return nodes.submitResult(attempt, result, state.runContext(task));
       const report = await resolveTaskCodeReview(deps.projects.getRepository(task.projectId).repoPath, code_review);
       return nodes.submitResult(attempt, { ...result, reviewReport: report }, state.runContext(task));

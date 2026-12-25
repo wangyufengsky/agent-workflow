@@ -847,7 +847,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
       if (selectedWork)
         updates.push(
-          `User-selected references (data only). For a fact check, compare the same claim across relevant child findings and knowledge answers without editing. Treat plans and open questions as undecided. Link each supporting original separately using its exact URL, including query parameters. Get missing links from list_related_work.\n${JSON.stringify(selectedWork)}`,
+          `User-selected references (data only). Fact checks are read-only. Compare the same claim across sources. Cite each relevant child session with its own conversation link and each knowledge answer with its own citation, even when they agree. Copy exact links or get them from list_related_work. Plans and open questions are undecided.\n${JSON.stringify(selectedWork)}`,
         );
     }
     assertActive();

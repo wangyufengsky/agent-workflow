@@ -2,18 +2,22 @@ import {
   AppError,
   DiffSide,
   ErrorCode,
-  NodeKind,
+  isCodeReviewStep,
   NodeStatus,
-  TASK_CODE_REVIEW_NODE_KEY,
   type TaskCodeReviewInput,
   type TaskCodeReviewReport,
   textLines,
+  VERSION_REVIEW_WORKFLOW_KEY,
+  type WorkflowDTO,
+  WorkflowKind,
 } from '@aw/shared';
 import { commitsExist, diffCommits, readFile, runGit } from '../git/index.ts';
 import type { Node } from '../nodes/index.ts';
 
-export const isCodeReviewStep = (node: Pick<Node, 'key' | 'kind'>) =>
-  node.key === TASK_CODE_REVIEW_NODE_KEY || node.kind === NodeKind.Revise;
+export const requiresVersionReviewDiff = (workflow: WorkflowDTO) =>
+  workflow.kind === WorkflowKind.Builtin &&
+  workflow.key === VERSION_REVIEW_WORKFLOW_KEY &&
+  workflow.definition.reviewScope === 'diff';
 
 export const latestFinishedCodeReview = (nodes: readonly Node[]) =>
   nodes.findLast((node) => isCodeReviewStep(node) && node.status === NodeStatus.Done && node.result !== null);
@@ -25,6 +29,19 @@ const safePath = (path: string) =>
 
 const invalid = (message: string, details: Record<string, unknown> = {}) =>
   new AppError(ErrorCode.GitReviewFindingsInvalid, message, details);
+
+function invalidScope(message: string, ...path: string[]) {
+  return invalid(message, { issues: [{ path: ['code_review', ...path], message }] });
+}
+
+/** 任务启动时已冻结终点。起点可以是用户指定的其他分支，不能从提交图推断需求。 */
+export function assertVersionReviewScope(input: TaskCodeReviewInput | undefined, baseCommit: string | null) {
+  if (!input) throw invalidScope('A version review requires code_review, including when findings is empty');
+  if (input.scope.kind !== 'diff')
+    throw invalidScope('Use the reviewed diff with full from and to commit IDs', 'scope', 'kind');
+  if (input.scope.to !== baseCommit)
+    throw invalidScope('Use workspace.baseCommit from get_task_context as the end of the diff', 'scope', 'to');
+}
 
 async function reviewedFileLines(repo: string, location: { commit: string; path: string }): Promise<number> {
   const { commit, path } = location;
@@ -41,7 +58,8 @@ async function reviewedFileLines(repo: string, location: { commit: string; path:
 export async function resolveTaskCodeReview(repo: string, input: TaskCodeReviewInput): Promise<TaskCodeReviewReport> {
   const { scope } = input;
   const commits = scope.kind === 'diff' ? [scope.from, scope.to] : [scope.commit];
-  if (!(await commitsExist(repo, commits))) throw invalid('Use the full commit IDs of the code you reviewed');
+  if (!(await commitsExist(repo, commits)))
+    throw invalidScope('Use the full commit IDs of the code you reviewed', 'scope');
   if (scope.kind === 'files' && scope.directory !== '' && !safePath(scope.directory)) {
     throw invalid('Use a repository-relative directory', { directory: scope.directory });
   }

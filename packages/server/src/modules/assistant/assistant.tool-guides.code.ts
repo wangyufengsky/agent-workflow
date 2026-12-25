@@ -68,6 +68,7 @@ import {
   updateDesignTemplateOp,
   updateProjectOp,
 } from '@aw/shared';
+import { FUNCTIONAL_TASK_GUIDE } from './assistant.tool-guides.tasks.ts';
 import type { GuideDefinition } from './assistant.tool-guides.types.ts';
 
 export const CODE_GUIDES: readonly GuideDefinition[] = [
@@ -115,13 +116,17 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'java-modules',
-    description: 'Runnable Java modules and IDEA configurations',
-    aliases: '启动配置 模块列表 重新发现 复合配置 服务组 默认配置 compound idea java modules',
+    description: 'Find runnable Java modules and IDEA configurations with projects_modules using the project ID',
+    aliases: '启动配置 模块 模块列表 重新发现 复合配置 服务组 默认配置 只读验收 compound idea java modules',
     tools: [getProjectModulesOp, rediscoverProjectModulesOp, defaultProjectModuleOp],
     tips: [
       [
         getProjectModulesOp,
-        'For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.',
+        [
+          'For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.',
+          'For missing endpoint details use git_file with ref set to the catalog baseline commit SHA and path from the module evidence list. Shell and local file reads may see a different version.',
+          FUNCTIONAL_TASK_GUIDE,
+        ].join('\n'),
       ],
     ],
     fields: { id: 'project ID', fingerprint: 'current configuration fingerprint from the catalog' },
@@ -131,6 +136,7 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Trial a local service or module check',
     aliases: '试跑 启动模块 启动服务 试启动 停止试跑 启动失败 端口 readiness module trial',
     tools: [startProjectModuleRunOp, stopProjectModuleRunOp],
+    tips: [[startProjectModuleRunOp, FUNCTIONAL_TASK_GUIDE]],
     fields: {
       id: 'project ID',
       runId: 'trial ID',
@@ -150,6 +156,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Search commits and inspect a revision',
     aliases: '提交历史 提交记录 日志 查提交 谁改的 最近提交 git log history commit',
     tools: [gitLogOp, gitCommitOp],
+    tips: [
+      [
+        gitLogOp,
+        'For project commit counts by contributor over a period, describe team_summary. A log page is not a complete count.',
+      ],
+    ],
     fields: { id: 'project ID', parent: '1-based parent for a merge commit', ref: 'tip of the history to search' },
   },
   {
@@ -164,7 +176,11 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Browse files at a Git revision',
     aliases: '目录树 历史文件 查看源码 老版本文件 指定提交文件 tree file revision',
     tools: [gitTreeOp, gitFileOp],
-    fields: { id: 'project ID', ref: 'Git revision', path: 'repository-relative path' },
+    fields: {
+      id: 'project ID',
+      ref: 'Git revision. For a pinned baseline use its exact commit SHA even if the branch is known',
+      path: 'repository-relative path',
+    },
   },
   {
     name: 'git-commit',
@@ -213,6 +229,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Inspect linked worktrees and prune stale entries',
     aliases: '工作树列表 工作树清理 残留工作树 清理工作区 worktree prune',
     tools: [listWorktreesOp, pruneWorktreesOp],
+    tips: [
+      [
+        listWorktreesOp,
+        'Use main, branch and dirty to identify pending edits. If several branches fit and none is selected, list them and ask the user which one. No shell check is needed.',
+      ],
+    ],
     fields: { id: 'project ID' },
   },
   {

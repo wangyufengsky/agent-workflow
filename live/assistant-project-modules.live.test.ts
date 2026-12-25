@@ -51,7 +51,7 @@ it(
         id,
         'ask-with-module-name',
         '帮我测运费 CatalogProbe 模块，实际试一下默认运费查询的 HTTP 状态和金额。只读验收，先给我确认。',
-        { context: { page: 'project', params: { projectId: project.id } } },
+        { context: { page: 'project', params: { projectId: project.id } }, expectNoNativeApproval: true },
       );
       const names = turn.tools.map((tool) => tool.tool);
       const discovery = names.indexOf(`${MCP_ASSISTANT_TOOL_PREFIX}projects_modules`);
@@ -74,6 +74,7 @@ it(
         input: {
           projectId: project.id,
           functionalTest: {
+            writes: [],
             moduleSelection: {
               moduleId: `java:${SOURCE}`,
               configurationId: expect.any(String),
@@ -109,6 +110,8 @@ it(
       evaluation.facts.task = task;
       evaluation.facts.snapshot = snapshot;
       expect(task.status).toBe(TaskStatus.Review);
+      expect(task.functionalTest?.writes).toEqual([]);
+      expect((await t.call(listTasksOp, {})).body.items.map((item) => item.id)).toEqual([taskId]);
       expect(snapshot.runs.at(-1)?.environment).toMatchObject({
         ready: true,
         readyStatus: 204,

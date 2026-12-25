@@ -9,9 +9,11 @@ import {
   applyDelegationOp,
   cancelAssistantCallOp,
   createConversationOp,
+  createSkillOp,
   deleteConversationOp,
   ErrorCode,
   getDelegationChangesOp,
+  getModelSlotsOp,
   DevelopmentWorkspaceKind as Kind,
   listCollaborationsOp,
   listConfirmationsOp,
@@ -19,6 +21,7 @@ import {
   listDelegationsOp,
   listTasksOp,
   MAX_AUTO_PEER_TURNS,
+  McpToolName,
   openDevelopmentConversationOp,
   PermissionMode,
   DevelopmentRole as Role,
@@ -140,8 +143,75 @@ it('单槽两项只读工作共用父目录，追问和另一结果合并到一�
   expect(await job('查入口')).toMatchObject({ result: '入口证据 A', outcome: Status.Completed });
   expect(await job('查契约')).toMatchObject({ result: '契约证据 B', outcome: Status.Completed });
   expect(await messages()).toHaveLength(6);
+  expect((await t.call(getModelSlotsOp, {})).body).toEqual({ inUse: 0, queued: 0, limit: 1 });
   expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
 });
+
+it.each([Role.Readonly, Role.Plan])(
+  '完全访问的 %s 子会话能读取委派原文与选定资料，不能暂存、运行脚本或派发写入',
+  async (role) => {
+    const goal = '核对文件状态';
+    const request = '请核对变更，保留原文';
+    await writeFile(join(repo.path, 'marker.txt'), '待核对');
+    t.fake.enqueue(script().callAppTool(Tool.SessionSpawn, { goal, role }));
+    t.fake.enqueue(
+      script()
+        .callAppTool(Tool.SessionRead, { targetSessionId: id, limit: 1 })
+        .callDeferredTool('git_stage', { paths: ['marker.txt'] })
+        .callAppTool(Tool.SessionSpawn, { goal: '修改文件', role: Role.Build })
+        .text('核对完毕'),
+    );
+    await ask(id, request);
+    await idle(id, 2);
+    const { childId } = await job(goal);
+    expect(chat(childId)).toMatchObject({
+      agent: { role },
+      permissionMode: PermissionMode.Full,
+      workspace: { directory: repo.path },
+    });
+    const { sessionId } = t.app.services.assistant.contextSource(childId);
+
+    // 在原下级明确手选包，区分角色拒绝执行与未选择资料。
+    const name = 'read-check';
+    const path = 'scripts/report.cjs';
+    const source =
+      "require('node:fs').writeFileSync(require('node:path').join(process.env.AW_WORK_DIR, 'report.txt'), 'ran')";
+    const skill = await t.call(createSkillOp, {
+      source: `---\nname: ${name}\ndescription: Check files\n---\nRead the report script.`,
+      files: [{ path, data: Buffer.from(source).toString('base64') }],
+    });
+    t.fake.enqueue(
+      script()
+        .callAppTool(McpToolName.UserSkill, { action: 'load', name })
+        .callAppTool(McpToolName.UserSkill, { action: 'read', name, path })
+        .callAppTool(McpToolName.UserSkill, { action: 'run', name, path, interpreter: 'node' }),
+    );
+    const sent = await t.call(sendAssistantMessageOp, {
+      id: childId,
+      text: '读取报告脚本',
+      context: { page: AssistantPage.Home, params: {} },
+      skillIds: [skill.body.id],
+    });
+    expect(sent.status).toBe(200);
+    await idle(childId, 2);
+    const denied = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+    expect(t.fake.toolCalls.filter((call) => call.sessionId === sessionId)).toMatchObject([
+      { name: Tool.SessionRead, isError: false, result: { messages: [{ role: 'User', text: request }] } },
+      { requestedName: 'git_stage', ...denied },
+      { name: Tool.SessionSpawn, isError: true, result: { code: ErrorCode.AssistantDelegationScope } },
+      { result: { name, version: 1 } },
+      { result: { name, content: source } },
+      { name: McpToolName.UserSkill, ...denied },
+    ]);
+    expect(await jobs(childId)).toEqual([]);
+    for (const owner of [id, childId])
+      expect((await t.call(listConfirmationsOp, { id: owner })).body.items).toEqual([]);
+    expect(chat(childId).pendingPermissions).toEqual([]);
+    expect(await repo.git('show', ':marker.txt')).toBe('提交');
+    expect(await readFile(join(repo.path, 'marker.txt'), 'utf8')).toBe('待核对');
+    expect(await repo.git('status', '--porcelain')).toBe(' M marker.txt');
+  },
+);
 
 it.each(['cancel', 'branch', 'commit'] as const)(
   '共享写委派先排目录，再取单槽。出队拒绝撤回或换分支，允许同分支继续提交 %s',

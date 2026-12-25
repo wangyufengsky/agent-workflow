@@ -20,7 +20,7 @@ import { createRepo, git } from './helpers.ts';
 // checks answered, and quits cleanly (main waits for the backend to stop opencode and exit). No opencode or model
 // is needed; the full journey with them is J10. The window comes first with the opening animation, which a click
 // skips (28 §5, D113).
-async function launch(userDataDir: string, env?: NodeJS.ProcessEnv) {
+async function launch(userDataDir: string, env?: Record<string, string>) {
   const executablePath = process.env.AW_E2E_EXECUTABLE_PATH;
   return await electron.launch({
     ...(env === undefined ? {} : { env }),
@@ -171,7 +171,9 @@ test('启动环境变量在重启后传入项目命令，删除后恢复继承�
   );
   git(repoPath, 'add', 'verify.cjs');
   git(repoPath, 'commit', '-qm', 'Add environment check');
-  const inherited: NodeJS.ProcessEnv = { ...process.env, WORKFLOW_TEST_REGION: 'from-parent' };
+  const inherited: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) inherited[key] = value;
+  inherited.WORKFLOW_TEST_REGION = 'from-parent';
   delete inherited.WORKFLOW_TEST_EMPTY;
   const launchApp = () => launch(userDataDir, inherited);
 

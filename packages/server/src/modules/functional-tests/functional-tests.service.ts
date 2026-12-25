@@ -5,6 +5,7 @@ import {
   type AttemptDTO,
   type ComparisonReplay,
   ErrorCode,
+  FUNCTIONAL_CASE_ID_HINT,
   FUNCTIONAL_TEST_NODE,
   type FunctionalTestCase,
   type FunctionalTestEvent,
@@ -86,6 +87,12 @@ function launchDetail(launch?: FunctionalTestLaunch) {
       ...(includeProvided === undefined ? {} : { includeProvided }),
     },
   };
+}
+
+function launchConflict(target: string) {
+  return new AppError(ErrorCode.ValidationFailed, `This task has a fixed ${target}. Omit launch.`, {
+    issues: [{ path: ['launch'], message: 'Send {} for normal startup or only checks for extra probes.' }],
+  });
 }
 
 export function createFunctionalTests({
@@ -231,7 +238,7 @@ export function createFunctionalTests({
         input.id !== undefined
           ? find(
               latest.find(({ id }) => id === input.id),
-              'Case draft not found',
+              `Case draft not found. ${FUNCTIONAL_CASE_ID_HINT}`,
             )
           : source === undefined
             ? undefined
@@ -330,8 +337,7 @@ export function createFunctionalTests({
     const { taskId, scope, record } =
       fixed ?? resolve(attempt, [FUNCTIONAL_TEST_NODE.Environment, FUNCTIONAL_TEST_NODE.Execute]);
     const local = scope.target.startsWith('/');
-    if (!local && requestedLaunch !== undefined)
-      throw new AppError(ErrorCode.ValidationFailed, 'A launch configuration is only allowed for a local test');
+    if (!local && requestedLaunch !== undefined) throw launchConflict('external URL');
     if (checks !== undefined && new Set(checks.map(({ key }) => key)).size !== checks.length)
       throw new AppError(ErrorCode.ValidationFailed, 'Readiness check keys must be unique');
     return perform(taskId, attempt, request, async (signal) => {
@@ -347,18 +353,14 @@ export function createFunctionalTests({
       if (compound !== undefined && !local)
         throw new AppError(ErrorCode.ValidationFailed, 'A service group can be prepared only for a local test target');
       const pinned = scope.moduleLaunch?.launch;
-      if (compound && requestedLaunch !== undefined)
-        throw new AppError(
-          ErrorCode.ValidationFailed,
-          'This task has a fixed service group; omit the single-service launch',
-        );
+      if (compound && requestedLaunch !== undefined) throw launchConflict('service group');
       if (
         pinned &&
         requestedLaunch &&
         !isDeepStrictEqual(requestedLaunch, pinned) &&
         !isDeepStrictEqual(requestedLaunch, previousLaunch)
       )
-        throw new AppError(ErrorCode.ValidationFailed, 'Use the module launch configuration selected for this task');
+        throw launchConflict('module configuration');
       const launch = compound ? undefined : (requestedLaunch ?? previousLaunch ?? inheritedLaunch ?? pinned);
       const inherited = fixed === undefined ? inheritedChecksFor(taskId, snapshot) : [];
       const previousChecks = previous?.environment.checks ?? [];

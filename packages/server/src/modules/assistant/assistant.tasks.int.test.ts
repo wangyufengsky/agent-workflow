@@ -140,6 +140,14 @@ it.each([false, true])(
     });
     const task = await assistantTask(alwaysAllow);
     unsubscribe();
+    if (!alwaysAllow) {
+      const update = t.fake.prompts.find(
+        (prompt) => prompt.sessionId === sessionId && prompt.text.includes('The user confirmed `tasks_create`'),
+      );
+      expect(update?.text).toContain(task.id);
+      expect(update?.text).toMatch(/review.*failure.*completion.*automatically/i);
+      expect(update?.text).toMatch(/do not poll.*wake/i);
+    }
     expect(observed).toEqual([{ conversation_id: conversationId }]);
     expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
     const summary = async () => (await t.call(listCollaborationsOp, { id: conversationId })).body.items;

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
+import { AssistantToolName, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { openBeside } from './collaboration-samples.ts';
 import { createRepo, git, openWorkspaceTab } from './helpers.ts';
@@ -15,7 +15,7 @@ const tool = MCP_ASSISTANT_TOOL_PREFIX + McpToolName.UserSkill;
 const skill = 'daily-review';
 const review = '请生成审查报告';
 const delegate = '请把刚才的网页证据交给只读子智能体分析订单接口';
-const delegateTool = `${MCP_ASSISTANT_TOOL_PREFIX}session_spawn`;
+const delegateTool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionSpawn;
 const childResult = '只读核对完成，订单接口返回 503。';
 const conclusion = '父会话已汇总订单失败请求及对应的总价计算。';
 const work = '验证购物车总价修复';
@@ -109,6 +109,7 @@ function localServices(models: string[]) {
         const content = JSON.stringify(message.content);
         return (
           message.role === 'user' &&
+          content.includes('[Message from session ') &&
           /\/\?conversation=[\da-f-]+&original=true/.test(content) &&
           content.includes(childResult)
         );
@@ -149,7 +150,9 @@ function localServices(models: string[]) {
                   ? { action: 'run', name: skill, path: 'scripts/report.cjs', interpreter: 'node' }
                   : null;
     if (reviewRequest || (last?.role === 'user' && text.includes('第二个对话'))) models.push(input.model);
-    const args = assign ? { goal: '分析所选订单接口', expectedOutput: '故障原因', attachmentIds: [assign] } : stepArgs;
+    const args = assign
+      ? { goal: '分析所选订单接口', expectedOutput: '故障原因', role: 'readonly', attachmentIds: [assign] }
+      : stepArgs;
     const stepTool = reviewStep
       ? reviewTool
       : diagnose || (execution && edited)

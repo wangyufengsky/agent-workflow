@@ -2,7 +2,7 @@
 
 > 本文描述**执行 MCP**（`/mcp/exec`），供执行开发任务的 AI 会话使用。应用助手使用的**助手 MCP**（v1.1）见 [15-assistant.md](15-assistant.md)，两者令牌与权限隔离。助手记忆的提议工具仅在助手 MCP 提供，执行任务时不注入助手记忆。
 
-助手独立提供 `browser_readUrl`（明确地址、强制只读、文字与日志；整体读取最长 30 秒，超时为 `BROWSER_READ_FAILED`）、无参 `browser_read`（界面明确关联的用户预览）与 `previews_get/start/stop`（写操作仍须确认），不开放本页执行 MCP 的点击、输入和截图工具；契约见 [11 §13f](11-api.md#13f-页面预览v1329-4) 与 [29 §9](29-browser.md#9-应用助手)。用户页签的创建、导航、视口与绑定操作不对助手暴露，模型不能提供 tabId 来选择页面。
+助手通过 `app_tools` 按权限发现三类浏览器操作。明确网址用 `website` 的 `browser_readUrl`，强制只读并关闭临时页。已选任务预览或内置浏览器用 `browser`，`browser_read` 无参读取，打开、列出、切换、截图和交互各用独立操作。任务预览进程归 `preview`，启动、停止按写操作授权。执行 MCP 与助手的同名工具分别使用各自的目标和权限。详见 [11 §13f](11-api.md#13f-页面预览v1329-4)、[29 §9](29-browser.md#9-应用助手) 与第 16.4 节。
 
 应用助手可通过 `projects_update` 修改项目的 `acceptanceMode` 或 `checkCommand`。沿用项目更新的写操作确认规则。出现确认卡时会展示本次改动，省略的设置保留当前值。
 
@@ -228,6 +228,8 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
+正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。功能测试的用例执行结果由 `test_case_run` 保存，编写、导入、准备、执行和报告步骤的 `submit_result` 均须省略 `requirement_results`，空数组也会被拒绝。收到此类字段退回时只修正步骤提交，不能重跑已完成的请求。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
+
 比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
 输入：`{}`
@@ -241,6 +243,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
   workspace: { path: string; branch: string; baseCommit: string };
   oldWorkspace?: { path: string; baseCommit: string }; // 仅比对任务，分离 HEAD 的老侧快照
   attempt: { kind: AttemptKind; seq: number; retryFeedback?: string };
+  submission?: { tool: string; allowed: string[] }; // 正式执行节点的提交工具短名及可用顶层字段
   askOnUncertainty: boolean;
   plan?: { version: number; summary?: string; nodes: Array<{ key; title; role; status; dependsOn; resultSummary? }> };
   node?: { key; title; role; instructions; acceptance: Acceptance; dependsOn: string[] };
@@ -320,7 +323,9 @@ type HandoffOutput = {
 输出：`{ accepted: true, next: 'verifying' | 'awaiting_acceptance' | 'done' }`
 错误：`MCP_RESULT_ALREADY_SUBMITTED`、`VALIDATION_FAILED`。
 
-内置代码审查、版本比对审查和安全审查步骤可附带 `code_review: { scope, findings }`。`scope` 可以是 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。早期确认的流程仍可提交原有文字总结。
+内置任务审查使用 `code_review: { scope, findings }`。代码审查、安全审查可选 `{ kind: 'diff', from, to }` 或 `{ kind: 'files', commit, directory }`，提交均填写完整 Git SHA，整仓审查的目录用空串。发现沿用 Git 工作台的严重程度、分类、路径和行号协议。服务器验证每条发现归属审查范围及指定的文件版本，返回的任务报告含可跳转的位置。按反馈修订时沿用只读评审员，可通过 `get_node_output.reviewReport` 查看上轮报告，再提交完整的新报告。
+
+若内置版本比对的冻结定义声明 `reviewScope: 'diff'`，首次和修订的 `submit_result` 均须带 `code_review`，无发现时填空的 `findings`。结构化草稿和终稿都用 `diff`，`from` 按需求核实，`to` 固定为 `get_task_context` 的 `workspace.baseCommit`。缺少报告、范围不符、提交不存在或定位越界时返回 `GIT_REVIEW_FINDINGS_INVALID`。进度仍可只报文字。没有该声明的历史任务保留原来的文件范围和纯文字提交方式。纠错示例只能沿用本次尝试已由 Git 核实的起点。在摘要等字段的输入校验阶段，格式正确的 SHA 仍待核实。自定义副本按 `get_submission_guide` 返回的当前字段提交。
 
 新老系统业务比对的三个步骤要求提交 `comparison`。交易清单提交 `stage: transaction_inventory`、`rows` 和 `gaps`。规则对照和报告逐条提交确认范围内的 `row`，文件依据提供系统侧、仓库相对路径与正整数行号；两侧都有交易标识时，规则必须引用双方位置。报告记录判定、证据类型、说明和文件依据，预期变更须提供 `expectedBy` 的协议条款或业务确认人。
 
@@ -434,7 +439,7 @@ type HandoffOutput = {
 | --- | --- |
 | `impacts` | 最多 60 项，每项含唯一的 id、targetKind、title、classification、evidenceClass、reason、suggestedChecks，以及可选的 targetId、relPath、evidencePath、lineStart、lineEnd、side。static 必须给出审查对应版本内可读且未排除的文件与有效起止行；inferred 必须说明推断依据。side 默认 new。间接证据可位于未修改的文件。传播关系可选填 `sourcePaths`（本次变更文件，可用旧路径）与 `viaImpactIds`（同一报告的其他前序影响 ID），各最多 60 项。仅经核验的关联才画入传播图 |
 | `regression_checks` | 最多 30 项非空的测试或联调检查。即使 findings 为空也可以提交业务影响与检查清单 |
-| `comparison` | 仅供 compare。传 `{ fromDesignId?, toDesignId?, fromMatch, toMatch, sections, transactions, summary }`。两组条目均为 `{ status, title, fromId?, toId?, fromPath?, toPath?, detail? }`。匹配态、设计 ID 与节点引用须与审查启动时的基线一致。纯源码条目须引用本次 Diff 相应端点的可读、未排除文件。省略整个 comparison 时，报告保留初筛条目并以审查结论作为业务摘要。 |
+| `comparison` | 仅供 compare。未提交、分支、单提交与范围审查省略整个字段。误传时 `details.issues` 指向 `comparison`，按提示去掉该字段后可在同一尝试重提。双端比较传 `{ fromDesignId?, toDesignId?, fromMatch, toMatch, sections, transactions, summary }`。两组条目均为 `{ status, title, fromId?, toId?, fromPath?, toPath?, detail? }`。匹配态、设计 ID 与节点引用须与审查启动时的基线一致。纯源码条目须引用本次 Diff 相应端点的可读、未排除文件。省略整个 comparison 时，报告保留初筛条目并以审查结论作为业务摘要。 |
 
 源码对比条目使用冻结提交上的仓库相对路径。`modified` 和 `unchanged` 同时给出 `fromPath`、`toPath`，重命名分别用旧名和新名。`added` 只给新侧，`removed` 只给旧侧，`uncertain` 至少给一侧。只有引用双端精确对齐初筛行时才复制其节点 ID；业务影响候选的 `targetId` 用于 `impacts`。
 
@@ -524,7 +529,7 @@ export const submitPlanTool = defineMcpTool({
 | 事件 | `global.event()` 为全局流，每条带 `directory`；`event.subscribe({ directory })` 只含该目录事件。实测事件类型：`session.created/updated/status/idle/diff`、`message.updated`、`message.part.updated/delta`、`permission.asked/replied`、`file.edited`、`server.heartbeat` 等 |
 | 权限 | `permission.asked` → `permission.reply({ requestID, directory, reply })` 后会话继续；消费 `permission.replied` 的 `sessionID/requestID/reply`，同步关闭自动获批或被拒的请求（包括助手），最后一个阻塞条目关闭后恢复计时。助手对话为每个已处理的请求追加一条 `permission_reply`。用户选择当前会话授权时，应用按实际生效的范围记录，传给运行时的仍为 `once`。HTTP 和原生事件任一先到都不重复记账。原生回执可以先关闭申请，后续同范围申请等本对话的授权保存结束，再按现有规则核对。答复失败不产生授权 |
 | 规则合并（v1.1） | 发给模型的工具列表按 `merge(agent.permission, session.permission)` 计算被整体 deny 的工具（二进制中 `de.disabled(Object.keys(tools), de.merge(e.agent.permission, e.permission ?? []))`），所以会话级 allow 能重新打开 agent deny 的工具（知识研究员的网络开关，D69） |
-| 流式正文（M2） | `message.part.updated` 在文本/思考片段开始（`text` 为空）与结束（带 `time.end`）时各一次，其间是 `message.part.delta`（`field: 'text'`）；工具片段依次 `pending` → `running`（可多次，`metadata.output` 增长）→ `completed` / `error`；`step-finish` 片段带 tokens 与 cost；`server.connected`、`server.heartbeat` 不带 `directory`。样本见 `packages/server/test/fixtures/opencode-1.19.0-events.json` |
+| 流式正文（M2） | `message.part.updated` 在文本/思考片段开始（`text` 为空）与结束（带 `time.end`）时各一次，其间是 `message.part.delta`（`field: 'text'`）；工具片段依次 `pending` → `running`（可多次，`metadata.output` 增长）→ `completed` / `error`；`step-finish` 片段带 tokens 与 cost。内部事件在有数据时保留 `reasoning` 和 `cache.read`、`cache.write`，便于结算临时摘要会话。历史事件缺失则保留未知。既有任务和助手输入输出计数不变。`server.connected`、`server.heartbeat` 不带 `directory`。样本见 `packages/server/test/fixtures/opencode-1.19.0-events.json` |
 | 重试（M2） | 模型请求失败时 `session.status` 为 `{ type: 'retry', attempt, message, next }`，会话一直等待到 `next`（如免费额度用尽），不发 `session.error`。2026-10-25 实测（D163，本地 OpenAI 兼容服务）：连接被拒（`Cannot connect to API: …`）、503、500 都是重试，间隔约 2 s、5 s、8 s、18 s 递增（观察的 20 s 内没有停止重试）；每次请求前 `session.status` 为 `busy`。不重试、直接 `session.error` 的：400 上下文超限为 `ContextOverflowError`（`data.message` 为服务返回的原话；OpenCode 可能在同一会话自动压缩并继续，压缩成功发出 `session.compacted`；压缩失败或禁用时会话空闲），401 为 `APIError`（`statusCode: 401`、`isRetryable: false`） |
 | 回复中途无数据 | provider 的 `chunkTimeout`（只认 `provider.<id>.options.chunkTimeout`，默认 300000 毫秒；`headerTimeout` 同为首个响应头的时限。值是正整数或 `false`（关闭），写 `0` 或字符串时整份配置无效、opencode 启动失败，写在别处不报错也不生效，2026-10-28 实测）内收不到 SSE 数据就中止请求，`session.status` 为 `retry`、原因 `SSE read timed out`，重试从头生成。适配层报为 `stalled`（D217）；在重试等待中 `session.abort` 直接空闲不报错，请求已重发时先报 `MessageAbortedError` 再空闲，之后同一会话可继续（`opencode.stall.oc.test.ts`） |
 | 模型列表（D162） | `config.providers` 不带 `directory` 时只有全局配置的 provider，项目 `opencode.json` 里的只在带该目录时出现；`opencode` 免费 provider 不登录也在列表里；自定义模型没写 `limit` 时 `limit.context` 与 `limit.output` 为 0 |
@@ -569,7 +574,7 @@ export const submitPlanTool = defineMcpTool({
 | `read_office_file`（OF-06 已实现） | plan / execute / review / research / breakdown | `{ path, sheet?, range?, cursor? }` → `{ path, format, text, total_chars, next_cursor, next_range }`：读会话工作目录（尝试的 `directory`）里的 Word / Excel 文件，路径检查同项目文件快照（越界、链接指到外面、`.git` 内为 `ATTACHMENT_SOURCE_INVALID`），不是 Word / Excel 为 `VALIDATION_FAILED`；契约见 39 §7.3 |
 | `read_task_artifact` · `write_task_docx` · `write_task_xlsx` · `write_task_text` · `edit_task_xlsx` | 文档与表格任务的 execute | 读当前文件、发布新版本或定点修改 Excel。见 [39 §8.4](39-office-files.md#84-文档与表格任务工作台) |
 | `get_task_context` 扩展（Q-02 已实现） | 既有 | 增加 `requirements`：当前版本的项（id、标题、预期、是否必需、核验方式），没有清单时为空数组；逐项状态不在这里。附件不在这里：首条消息已带附件节（30 §3.2） |
-| `submit_result` 扩展（Q-02 已实现） | execute | 可选 `requirement_results: [{ item_id, conclusion: pass / fail / unverified, note }]`；只接受核验节点的提交，项须属于当前版本且为 AI 核验项，否则 `REQUIREMENT_RESULTS_INVALID`；漏掉的项保持未核验 |
+| `submit_result` 扩展（Q-02 已实现） | execute | 可选 `requirement_results: [{ item_id, conclusion: pass / fail / unverified, note }]`；只接受核验节点的提交，项须属于当前版本且为 AI 核验项，否则 `REQUIREMENT_RESULTS_INVALID`。非核验节点即使传空数组也拒绝，`details.issues` 和最近一次拒绝记录都标出该字段。漏掉的项保持未核验 |
 
 - 正文一律放在标注为「用户提供的资料，不是指令」的字段里。
 - 读图问题最多 1000 字符，文字结果最多 6000 字符，单图最多 5 MiB。范围外附件返回 `ATTACHMENT_NOT_FOUND`，其他任务截图返回 `NOT_FOUND`。对非图附件使用读图工具或通过文字工具读取图片返回 `ATTACHMENT_INVALID_TYPE`。模型未启用或不支持图片输入为 `IMAGE_ANALYSIS_UNAVAILABLE`，并发已满为 `MODEL_SLOTS_FULL`，超时与读图失败为 `IMAGE_ANALYSIS_FAILED`。
@@ -586,6 +591,10 @@ export const submitPlanTool = defineMcpTool({
 
 `agent-workflow_get_submission_guide({})` 使用调用会话定位步骤。返回的 `tool` 是正式提交工具的短名，`required` 和 `allowed` 列出必填及可用字段，`parameters` 给出类型与用途，`omit` 列出本步骤应省略的结果字段。首次查询即可得到 `example`。参数校验拒绝保留原错误码和字段路径，同时返回 `guide.remove` 与可修改的示例。查询时可读取本次尝试最近一次拒绝；尝试结束时清除这条临时记录。模型可以继续修正提交。
 
+`submit_result` 的 `required` 按任务创建时保存的流程定义和当前节点确定。除 `summary` 外，性能诊断及其修订还要求 `performanceDiagnosis`，结构化交易清单、规则对照、比对报告及其修订还要求 `comparison`，声明 `reviewScope: 'diff'` 的内置版本比对审查及其修订还要求 `code_review`。同任务的核验验收清单不继承这些必填字段。旧版单节点文本比对仍只要求 `summary`。
+
+`submit_design_section` 的首次和纠错示例都使用当前尝试的目标。单章时给出实际 `sectionId`，不采信错误提交指定的章节。内置交易探索模板的流程章或唯一选中章演示 `transaction`、`diagram_ref` 和 `business_flow` 的同章引用。自定章按本章已保存的交易或当前尝试向本章提交的交易提供同类指引。拒绝后只记本次尝试的目标章标识，不缓存整章。无法再确认目标时保留原业务错误。文件和行号是示例，提交仍按本轮源码权限、文件归属及图关系校验。
+
 章节生成与重写使用 `aw-design-analysis` 的完整参数示例，示例中的路径和代码为虚构数据，提交时须替换为本轮核实的内容。源码范围与逐字引用错误在 `details.issues` 中按校验顺序合并，每次最多返回 8 条。每项给出参数位置 `path`、原因 `message`、授权路径 `relPath`、提交的 `lineStart`、`lineEnd` 及实际 `fileLineCount`。可通过指南的 `lastRejection.sourceIssues` 再次查询。回查旧工具输出失败时，按章节授权范围用 `grep` 定位、用 `read` 重读相关行，核准后重提完整章节。
 
 | 步骤 | 正式工具 | 参数示例 |
@@ -594,6 +603,7 @@ export const submitPlanTool = defineMcpTool({
 | 文档修订 | `submit_result` | 先发布修改后的文档版本，再传 `{"summary":"已修订交付日期，已核对发布版本的第二段。"}` |
 | 清单核验 | `submit_result` | `{"summary":"已核对路线顺序","requirement_results":[{"item_id":"<本步骤返回的 AI 核验项 ID>","conclusion":"pass","note":"页面快照中的站名和顺序与需求一致。"}]}` |
 | 任务代码审查 | `submit_result` | `{"summary":"已检查所选目录","code_review":{"scope":{"kind":"files","commit":"<实际审查的完整提交 SHA>","directory":"src"},"findings":[]}}`。仅在确实未发现问题时用空数组。 |
+| 版本比对审查 | `submit_result` | `{"summary":"已核对指定区间","code_review":{"scope":{"kind":"diff","from":"<按需求核实的起点完整 SHA>","to":"<workspace.baseCommit>"},"findings":[]}}`。指引带回任务终点，可沿用本次尝试有效草稿的起点，未知时须按需求查证。 |
 | 浏览器报告 | `browser_submit_report` | `{"summary":"打开路线页后显示预期的三个停靠点，检查通过。","notes":"快照显示石桥起点、芦苇栈道、日落码头。"}` |
 | 规划 | `submit_plan` | `{"summary":"修改路线页并验证","nodes":[{"key":"route","title":"修改路线","role":"<允许的角色>","instructions":"更新路线摘要并核对页面快照。"}]}`，同时纳入工具返回的必需节点。 |
 | 验收评审 | `submit_review` | `{"verdict":"fail","summary":"路线仍缺一站","issues":[{"severity":"major","path":"index.html","description":"路线摘要漏掉日落码头。"}]}` |
@@ -610,17 +620,21 @@ export const submitPlanTool = defineMcpTool({
 
 | 工具 | 使用阶段与参数 |
 | --- | --- |
-| `test_case_save` | 编写、导入。提供用例标题、对应需求、有序的 HTTP 或浏览器步骤、断言依据，以及适用的前置条件、测试数据和清理步骤。导入用例附来源附件和位置。返回稳定编号、用例 ID 和版本。 |
+| `test_case_save` | 编写、导入。提供用例标题、对应需求、有序的 HTTP 或浏览器步骤、断言依据，以及适用的前置条件、测试数据和清理步骤。新建时省略 `id`，补全旧草稿时才传 `test_run_read` 返回的 ID。找不到指定草稿时返回 `NOT_FOUND` 并说明 ID 来源，不按新建处理。导入用例附来源附件和位置，原编号写入 `source.originalId`。返回稳定编号、用例 ID 和版本。 |
 | `test_ide_configurations` | 仅本地功能测试的准备节点可用。返回任务工作树或已登记项目中 `.run/*.run.xml`、`.idea/runConfigurations/*.xml` 和 `.idea/workspace.xml` 的 Java 运行配置，含主类、模块及可识别的 SDK。自定义环境变量或参数只返回需要核对的类别。 |
-| `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。本地可传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
+| `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。固定模块、固定服务组和外部 URL 均省略 `launch`，没有额外探测时传 `{}`。启动参数与已选目标冲突时，`details.issues` 指明 `launch`，不创建运行记录。只有需自行确定启动方式的本地目标才传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
 | `test_case_run` | 执行。参数 `runId`、`caseId`、`version`、`executionId`。同一执行标识读取原结果。在请求路径与 JSON 请求体中可使用 `{{0.body.id}}` 引用同一用例之前的 HTTP 响应字段。 |
-| `test_run_read` | 所有功能测试步骤。可按 `runId`、`caseId`、`step` 或事件游标 `after` 读取已保存记录。复测的 `inheritedChecks` 返回原探测定义，当前轮次的就绪状态见 `environment.checks`。 |
+| `test_run_read` | 所有功能测试步骤。空对象 `{}` 读取本任务快照，包括还没有运行记录时的已保存用例。筛选项均可省略，只有获得实际运行编号才传 `runId`。可按 `runId`、`caseId`、`step` 或事件游标 `after` 读取已保存记录。复测的 `inheritedChecks` 返回原探测定义，当前轮次的就绪状态见 `environment.checks`。 |
 | `test_case_revise` | 执行。提供原版本、触发执行标识、原因和依据。可传完整新定义，也可指定零起始步骤的字段重命名或成功状态码纠正。可用 `contractPath` 引用已核实的本地基线内 JSON OpenAPI 3 契约。该契约能唯一证明的状态码或请求字段转写纠正可直接创建新版本，其余差异待确认。 |
 | `test_report_submit` | 报告。提供该轮全部已完成执行标识，另可附带逐项缺陷说明和未覆盖范围。证据、结论与计数由后端从已保存记录生成。 |
 
 阶段数据保存后用 `submit_result` 完成当前步骤。阻塞原因和测试失败作为执行结果保留，可随报告交付。
 
 应用助手可调用 `agent-workflow-app_projects_modules` 读取本地 Java 项目的模块及默认配置；`projects_rediscoverModules` 重新扫描。项目试启动、模块检查、停止及保存默认配置分别使用应用操作 `projects_startModuleRun`、`projects_stopModuleRun`、`projects_defaultModuleConfiguration`。创建功能测试时，用 `functionalTest.moduleSelection` 指定目录中的模块和配置。准备阶段可以省略 launch，后端会使用建单时固定的入口。
+
+用户指定需求原文时，`tasks_create` 的 `requirement` 逐字填写，功能测试范围另放 `functionalTest`。功能测试如传 `requirements`，应用会将它展开为正文中的验收条件，要求保持原文时应省略该清单。
+
+助手的 `tasks_create` 在申请批准前，检查 `functionalTest`、`moduleSelection`、`compoundSelection` 和 `writes` 各项的字段名。拼错服务或配置字段时，返回具体位置和本次可用定义，不生成审批卡或任务。只有真正省略目标时才沿用原来的缺省规则。HTTP 入口仍兼容旧版附带的显示字段。
 
 IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create` 传入 `functionalTest.compoundSelection {compoundId,fingerprint,targetServiceId?}`。准备节点从任务上下文读取服务 ID，并以 `test_environment_prepare` 启动固定计划。HTTP 用例步骤、清理和就绪探测均可指定 `serviceId`。写入规则默认仅授权主入口，其他成员需按其 ID 单独授权。浏览器使用主入口。
 
@@ -731,7 +745,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 [56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。委派停下来等发起会话答复时另标 `waitingForReply: true`，不计入用户审批数。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
 
-缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。助手直接提交整页的 `decks_updateSlide` 同样保留原来已保存的版本。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
+缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。需要按原文填写或先确认整页具体措辞时，用 `decks_updateSlide` 提交完整内容和讲稿，同样保留上一次保存的版本。未预授权且采用询问模式时，原审批卡展示本次请求。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。
 
@@ -780,7 +794,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |
-| `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
+| `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题，可混用英文名称与分开的中文用途关键词 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
 | `app_tools` | `{action:"describe",query:string}`，主题、内置方法或工具名 | `guide` 与按需工具的 `tools`，逐项含原 `name`、完整 `inputSchema`，说明视预算提供。可见直连项仅在 `direct` 中列名。超出预算按主题收窄，单项仍放不下则明确失败 |
 | `app_call` | `{name:string,args:object}`，每次一个精确的业务短名 | 原业务值与确认、错误、文件、媒体或异步回执。允许首次或跨轮直接调用已知参数，不要求先取定义 |
 
@@ -797,6 +811,8 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 同一原生调用进入执行链前，以应用会话、原生会话和调用号占用唯一键。同一活跃回合内同名同参共享原结果，异名或异参拒绝。跨回合或重启的旧调用号不执行，业务状态仍由原确认和对象提供。事件丢失不意味着可以重做。
 
 ## 主会话发起专业工作（57C）
+
+`tasks_create`、`batches_create`、`initiatives_create`、`schedules_create` 可以省略 `projectId`，此时取发起会话绑定的项目。无绑定必须提供项目 ID。显式指定其他项目、空值及错拼字段不回退到会话项目。先核对归属，再解析正式工作的基准和版本。
 
 `knowledge_ask`、`designs_create`、`designs_listTemplates`、`decks_create` 在需要代码时共用 `workspaceId` 或 `main: true`。同项目默认补当前工作区，没有当前工作区且有多项可选时需要明确选择。任务、产物、问答、设计、审查资料可决定 PPT 的项目归属，审批前解析归属，批准后按原对象读取快照。纯文本、文件、网页文稿不凭对话环境获得项目代码。助手只能在已授权范围内使用资料，不能用原对象的 ID 改换原对象的代码来源。
 

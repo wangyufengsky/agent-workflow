@@ -1,6 +1,7 @@
 import {
   COMPARISON_REPLAY_STEP,
   COMPARISON_STEPS,
+  keepsReviewSteps,
   type NodeStatus,
   type PlanGraph,
   planEditRules,
@@ -49,6 +50,8 @@ export function TaskPlanEditor({ task, base, lock, statuses, onDone }: Props) {
         }
       : lock;
   const problems = checkPlan(graph, rules, planLock);
+  if (task.codeReview?.requireDiff && !keepsReviewSteps(lock?.base ?? base.graph, graph))
+    problems.push({ key: undefined, message: C.keepVersionReview });
   return (
     <PlanEditor
       label={CANVAS_COPY.planLabel}

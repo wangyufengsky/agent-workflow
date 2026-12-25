@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { SystemWorkflowKey } from '@aw/builtin';
 import {
+  AssistantPage,
+  abortAssistantOp,
   closeAssistantTerminalOp,
   createAssistantTerminalOp,
   createProjectOp,
+  DevelopmentRole,
   DevelopmentWorkspaceKind,
   deliverTaskOp,
   ErrorCode,
@@ -29,6 +32,8 @@ import {
   listWorkflowsOp,
   openDevelopmentConversationOp,
   ServerEventType,
+  sendAssistantMessageOp,
+  TranscriptEntryKind,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -429,19 +434,58 @@ describe('Git 工作台与任务的边界（27 §5）', () => {
   });
 });
 
-it('正式任务合回也服从目录占用。占用消失后重试只能交付到确认的目标', async () => {
+const directoryOwners = ['terminal', 'assistant'] as const;
+
+async function holdMainDirectory(id: string, owner: (typeof directoryOwners)[number]) {
+  if (owner === 'terminal') {
+    const terminal = (await t.call(createAssistantTerminalOp, { id })).body;
+    return async () => {
+      await t.call(closeAssistantTerminalOp, { id, terminalId: terminal.id });
+    };
+  }
+  // C05 的父会话正在回答时，前端可能已经展示任务的合并卡。
+  const started = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantTranscript,
+    (e) => e.conversationId === id && e.entries.some((entry) => entry.kind === TranscriptEntryKind.Text),
+  );
+  t.fake.enqueue(script().text('核对待合并任务').hang());
+  const sent = await t.call(sendAssistantMessageOp, {
+    id,
+    text: '核对一下任务',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  expect(sent.status).toBe(200);
+  await started;
+  return async () => {
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    expect((await t.call(abortAssistantOp, { id })).status).toBe(200);
+    await idle;
+  };
+}
+
+it.each(directoryOwners)('正式任务合回也服从目录占用。%s 释放后重试只能交付到确认的目标', async (owner) => {
   const { repo, project } = await setUp({ 'task.txt': 'old\n' });
   const old = await repo.git('rev-parse', 'main');
   const task = await taskInReview(t, project.id, { 'task.txt': 'new\n' });
   const chat = (
-    await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: DevelopmentWorkspaceKind.Direct })
+    await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: DevelopmentWorkspaceKind.Direct,
+      agentId: DevelopmentRole.Build,
+    })
   ).body;
-  const terminal = (await t.call(createAssistantTerminalOp, { id: chat.id })).body;
+  const release = await holdMainDirectory(chat.id, owner);
   const deliver = () => t.call(deliverTaskOp, { id: task.id, strategy: 'merge' });
-  expect((await deliver()).body).toMatchObject({ status: 'review', lastDelivery: { status: 'failed' } });
+  expect((await deliver()).body).toMatchObject({
+    status: 'review',
+    lastDelivery: { status: 'failed', error: { code: ErrorCode.AssistantWorkspaceBusy } },
+  });
   expect(await repo.git('rev-parse', 'main')).toBe(old);
   expect(await readFile(join(repo.path, 'task.txt'), 'utf8')).toBe('old\n');
-  await t.call(closeAssistantTerminalOp, { id: chat.id, terminalId: terminal.id });
+  await release();
   expect((await deliver()).body).toMatchObject({ status: 'completed', lastDelivery: { status: 'succeeded' } });
   expect(await readFile(join(repo.path, 'task.txt'), 'utf8')).toBe('new\n');
+  expect(await repo.git('branch', '--show-current')).toBe('main');
+  expect(await repo.git('rev-parse', 'refs/remotes/origin/main')).toBe(old);
 });

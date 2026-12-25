@@ -19,7 +19,7 @@ export const submitResultTool = (
   defineMcpTool({
     name: McpToolName.SubmitResult,
     description:
-      'Submit the result of your step once the work is done and checked. A successful submission finishes the step.',
+      'Submit once checked. For ordinary development send summary and optionally changes, assumptions, notes, self_check and handoff. Omit all other keys, even empty arrays or objects. For specialized steps follow get_submission_guide. Success finishes the step.',
     allowedKinds: [AttemptKind.Execute],
     input: submitResultInputSchema,
     output: submitResultOutputSchema,

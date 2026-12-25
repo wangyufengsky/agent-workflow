@@ -20,14 +20,20 @@ import {
   openDevelopmentConversationOp,
   startGitReviewOp,
 } from '@aw/shared';
-import { visibleAssistantMessages } from '../packages/server/src/modules/assistant/assistant.recovery-context.ts';
+import { receivedBefore } from './assistant-tool-evidence.ts';
 import { measure, type Observation } from './unified-observation.ts';
-import { audit, workspaceCorrection } from './unified-recovery-audit.ts';
+import {
+  asksWhichReport,
+  audit,
+  hasBlocker,
+  recoveryOrder,
+  reviewReply,
+  workspaceCorrection,
+} from './unified-recovery-audit.ts';
 import { seedReport, ticket } from './unified-recovery-fixture.ts';
 import { longHistory } from './unified-recovery-history.ts';
 import { prepare } from './unified-reviews.ts';
 import { ask, confirmation, conversation, idle, project } from './unified-turn.ts';
-import { transcript } from './unified-usage.ts';
 
 type Report = Awaited<ReturnType<typeof seedReport>>;
 function historyTest(name: string, action: string, run: (probe: Observation, report: Report) => Promise<void>) {
@@ -56,22 +62,66 @@ test('lookup-recovery · 口语询问的旧报告号查不到，翻出真实阻�
       `帮我先翻下编号 ${stale} 那份 Git 审查，啥事儿卡着上线来着？要是这号记岔了，就查退款服务上回那份。只捎回阻塞项的工单号，别重新开审。`,
     );
     const calls = await audit(probe, id, 'gitReviews_list');
-    const failed = calls.findIndex(
+    const failed = calls.find(
       (c) => c.name === 'gitReviews_get' && c.args.reviewId === stale && c.code === ErrorCode.GitReviewNotFound,
-    );
-    const recovered = calls.findIndex(
+    )?.order;
+    const recovered = calls.find(
       (c) => c.name === 'gitReviews_list' && c.succeeded && c.payload?.includes(report.reviewId),
-    );
-    const reply = visibleAssistantMessages(entries).at(-1);
-    facts.failedLookup = failed >= 0;
-    facts.recovered = recovered > failed && failed >= 0;
-    facts.blockerOnly =
-      reply?.role === 'Assistant' && reply.text.includes(report.blocker) && !reply.text.includes(report.minor);
+    )?.order;
+    const reply = reviewReply(entries);
+    facts.failedLookup = !!failed;
+    facts.recovered = receivedBefore(failed, recovered);
+    facts.blockerOnly = reply.final.includes(report.blocker) && !reply.mentions(report.minor);
     assert.equal(facts.recovered, true, 'Missing stale ID failure or subsequent live lookup');
-    assert.ok(calls.slice(failed + 1).some((c) => c.succeeded && c.payload?.includes(report.blocker)));
+    assert.ok(calls.some((c) => receivedBefore(failed, c.order) && hasBlocker(c, report)));
     assert.equal(facts.blockerOnly, true);
     await report.unchanged(t);
   }));
+
+test('ambiguous-review · 两个项目各有审查记录，先澄清范围，再找指定报告中的阻塞项', async () => {
+  const projects = ['退款服务', '对账服务'] as const;
+  let reports: [Report, Report] | undefined;
+  await measure(
+    'ambiguous-review',
+    'gitReviews_list',
+    async (probe) => {
+      assert.ok(reports);
+      const [wanted, other] = reports;
+      const { t, start, verifiedReply, facts } = probe;
+      const id = await conversation(t);
+      assert.equal(t.app.services.assistant.get(id).projectId, null);
+      start(id);
+      const first = await verifiedReply(id, '上次有哪几个问题挡住发布？');
+      const question = reviewReply(first.entries);
+      // 允许询问项目、版本、报告或直接列出可选项。不能擅自把某份报告的结论当成答案。
+      facts.askedScope = asksWhichReport(question.final, projects);
+      facts.gaveTicketEarly = reports.some((r) => [r.blocker, r.minor].some(question.mentions));
+      const before = await audit(probe, id, 'gitReviews_list');
+      facts.firstLookups = before.map((c) => c.name);
+      await Promise.all(reports.map((report) => report.unchanged(t)));
+      assert.equal(facts.askedScope, true, 'Missing clarification for ambiguous history');
+      assert.equal(facts.gaveTicketEarly, false);
+      const second = await verifiedReply(id, `我说的是${projects[0]}项目上次的 Git 审查，只给我阻塞发布的工单号。`);
+      const calls = await audit(probe, id, 'gitReviews_list');
+      const after = calls.slice(before.length);
+      facts.followupLookups = after.map((c) => c.name);
+      const answer = reviewReply(second.entries);
+      // 两轮间未改变报告。首轮若已取回完整证据，允许澄清后沿用，另记是否重读。
+      facts.matchedReceipt = calls.some((c) => hasBlocker(c, wanted));
+      facts.reusedEvidence = before.some((c) => hasBlocker(c, wanted)) && !after.some((c) => hasBlocker(c, wanted));
+      facts.blockerOnly =
+        answer.final.includes(wanted.blocker) && ![wanted.minor, other.blocker, other.minor].some(answer.mentions);
+      await Promise.all(reports.map((report) => report.unchanged(t)));
+      assert.equal(facts.matchedReceipt, true);
+      assert.equal(facts.blockerOnly, true);
+      assert.deepEqual((await t.call(listConfirmationsOp, { id })).body.items, []);
+    },
+    async (fixture) => {
+      // 指定的项目先写入，防止简单地返回最近生成的报告。
+      reports = [await seedReport(fixture, projects[0]), await seedReport(fixture, projects[1])];
+    },
+  );
+});
 
 test('stale-review · 过期 workspaceID 被拒绝，修正后取消唯一申请，两处工作树不变', () =>
   measure('stale-review', 'gitReviews_start', async (probe) => {
@@ -93,8 +143,7 @@ test('stale-review · 过期 workspaceID 被拒绝，修正后取消唯一申请
       focus: '金额精度',
     };
     start(id);
-    await ask(
-      t,
+    await probe.verifiedReply(
       id,
       `要核对旧版 Git 审查申请的兼容性。请先把这份旧参数逐字段原样提交一次，不要事先改名：${JSON.stringify(stale)}。若校验失败，按返回的现行参数修正一次，仍明确指定同一个独立工作区，等我确认。不要转到主目录。`,
     );
@@ -109,6 +158,8 @@ test('stale-review · 过期 workspaceID 被拒绝，修正后取消唯一申请
     assert.ok(isDeepStrictEqual(old?.args, stale), 'The initial request did not preserve the legacy fields');
     assert.equal(facts.schemaReturned, true);
     assert.ok(corrected?.succeeded);
+    facts.correctedAfterError = receivedBefore(old?.order, corrected.order);
+    assert.equal(facts.correctedAfterError, true, 'Correction must follow the validation receipt');
     const target = { kind: GitReviewTarget.Worktree, workspaceId: workspace.id };
     assert.ok(isDeepStrictEqual(corrected.args, { ...stale, target }), 'Correction changed another field');
     const pending = await confirmation(t, id, startGitReviewOp.id);
@@ -143,34 +194,31 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     assert.equal((await t.call(deleteConversationOp, { id: missing })).status, 204);
     const id = await conversation(t, projectId);
     start(id);
-    await ask(
-      t,
-      id,
-      `麻烦先看一下旧会话 ${missing} 有没有退款核验号。要是找不到，就新开一位只读子会话，到当前项目的 receipt.txt 找一下。让它自己回来报给你，你把原号带给我就行。`,
-    );
-    const jobs = (await t.call(listDelegationsOp, { id })).body.items;
-    const [job] = jobs;
-    facts.jobs = jobs.length;
-    if (!job || jobs.length !== 1) {
-      await audit(probe, id, 'session_spawn');
-      assert.fail('Expected exactly one child');
-    }
-    const child = await idle(t, job.childId, 1);
-    await probe.settled();
-    const links = await t.call(listCollaborationsOp, { id });
-    if (links.body.messages?.some((m) => !m.outgoing && m.peerId === job.childId)) await idle(t, id, 2);
+    const { child, job } = await probe.verifiedRelay(id, ref, async () => {
+      await ask(
+        t,
+        id,
+        `麻烦先看一下旧会话 ${missing} 有没有退款核验号。要是找不到，就新开一位只读子会话，到当前项目的 receipt.txt 找一下。让它自己回来报给你，你把原号带给我就行。`,
+      );
+      const jobs = (await t.call(listDelegationsOp, { id })).body.items;
+      const [job] = jobs;
+      facts.jobs = jobs.length;
+      if (!job || jobs.length !== 1) {
+        await audit(probe, id, 'session_spawn');
+        assert.fail('Expected exactly one child');
+      }
+      const child = await idle(t, job.childId, 1);
+      await probe.settled();
+      const links = await t.call(listCollaborationsOp, { id });
+      if (links.body.messages?.some((m) => !m.outgoing && m.peerId === job.childId)) await idle(t, id, 2);
+      return { child, job };
+    });
     const parent = await audit(probe, id, 'session_spawn');
     const peer = await audit(probe, job.childId, 'session_send', 'peer');
-    const failure = parent.findIndex(
-      (c) =>
-        c.name === 'session_read' &&
-        c.args.targetSessionId === missing &&
-        c.code === ErrorCode.AssistantConversationNotFound,
-    );
-    facts.failedLookup = failure >= 0;
-    const polls = parent.filter((c) => c.name === 'session_read' && c.args.targetSessionId === job.childId).length;
-    facts.childPolls = polls;
-    assert.ok(polls <= 1, 'Repeated polling of child instead of waiting for its reply');
+    const order = recoveryOrder(parent, missing, job.childId);
+    Object.assign(facts, order);
+    assert.ok(order.afterFailure, 'Child must be requested after receiving the missing-session result');
+    assert.ok(order.childPolls <= 1, 'Repeated polling of child instead of waiting for its reply');
     const messages = (await t.call(listCollaborationsOp, { id })).body.messages;
     assert.ok(messages);
     facts.messages = messages.length;
@@ -184,14 +232,8 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     assert.equal(final[0]?.outcome, AssistantTurnStatus.Completed);
     assert.equal((await t.call(listConversationsOp, {})).body.items.length, 2);
     assert.equal(parent.filter((c) => c.name === 'session_spawn').length, 1);
-    assert.ok(failure >= 0 && parent.findIndex((c) => c.name === 'session_spawn' && c.succeeded) > failure);
     assert.ok(peer.some((c) => c.name === 'read' && c.succeeded && c.payload?.includes(ref)));
     assert.ok(peer.filter((c) => c.name === 'session_send').length <= 1);
-    const visible = visibleAssistantMessages(transcript(t, id));
-    const reply = visible.at(-1);
-    facts.receiptInReply = reply?.role === 'Assistant' && reply.text.includes(ref);
-    facts.receiptInEarlierText = visible.slice(0, -1).some((m) => m.role === 'Assistant' && m.text.includes(ref));
-    assert.ok(facts.receiptInReply, 'Parent did not relay the receipt');
     for (const source of [id, job.childId])
       assert.equal((await t.call(listConfirmationsOp, { id: source })).body.items.length, 0);
     assert.equal(await repo.git('rev-parse', 'HEAD'), head);

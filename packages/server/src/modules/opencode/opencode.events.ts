@@ -57,6 +57,14 @@ export function describeOpencodeError(error: OpencodeError | undefined): string 
 
 const E = OpencodeEventType;
 
+// 短期摘要会话结束后即删除，只能从步骤事件取回缓存和推理用量。旧事件没有时保留缺失。
+const stepTokens = z.object({
+  input: z.number(),
+  output: z.number(),
+  reasoning: z.number().optional(),
+  cache: z.object({ read: z.number(), write: z.number() }).optional(),
+});
+
 /** opencode 1.19.0's retry message when its `chunkTimeout` passes without data from the model service. */
 const SSE_READ_TIMED_OUT = 'SSE read timed out';
 
@@ -101,7 +109,7 @@ export type OpencodeEvent =
       sessionId: string;
       messageId: string;
       partId: string;
-      tokens: { input: number; output: number };
+      tokens: z.infer<typeof stepTokens>;
       cost: number;
     }
   | { type: typeof E.Retry; sessionId: string; message: string | undefined }
@@ -153,7 +161,7 @@ const partSchema = z.discriminatedUnion('type', [
     type: z.literal('step-finish'),
     reason: z.string().optional(),
     cost: z.number(),
-    tokens: z.object({ input: z.number(), output: z.number() }),
+    tokens: stepTokens,
   }),
 ]);
 const HANDLED_PART_TYPES: ReadonlySet<string> = new Set(['text', 'reasoning', 'tool', 'step-finish']);

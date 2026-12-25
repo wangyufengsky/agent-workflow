@@ -41,6 +41,38 @@ it.each([
   expect(guides.search(query, mixed).items[0]?.name).toBe(group);
 });
 
+it('发起指定 IDEA 组合的 HTTP 验收时能从模块和结果找到建单，缺少建单授权时不提示入口', () => {
+  expect(guides.search('run functional test case start execution target service', mixed).items[0]?.name).toBe(
+    'task-create',
+  );
+  const visible = new Set(mixed.visible);
+  visible.delete('tasks_create');
+  for (const query of ['java-modules', 'module-trial', 'functional-tests']) {
+    expect(guides.describe(query, mixed).guide, query).toMatch(/task-create.*tasks_create/);
+    expect(guides.describe(query, { ...mixed, visible }).guide, query).not.toMatch(/task-create|tasks_create/);
+  }
+});
+
+it('模块取证只引导有权限的会话按清单的 Git 版本读取文件', () => {
+  const visible = new Set(mixed.visible);
+  visible.delete('git_file');
+  for (const query of ['java-modules', 'projects_modules', SkillName.TaskRequirement]) {
+    const result = guides.describe(query, mixed);
+    expect(result.guide, query).toMatch(/git_file.*ref.*baseline.*path.*evidence/);
+    expect(
+      result.tools.map((tool) => tool.name),
+      query,
+    ).not.toContain('git_file');
+    expect(guides.describe(query, { ...mixed, visible }).guide, query).not.toContain('git_file');
+  }
+});
+
+it('核对固定版本的文件和目录时，分组与单项说明都标明按基准提交取证', () => {
+  for (const query of ['git-files', 'git_tree', 'git_file']) {
+    expect(guides.describe(query, mixed).guide, query).toMatch(/ref.*revision.*baseline.*commit SHA/i);
+  }
+});
+
 it('所有主会话内置方法使用当前注册定义，组外直连也有唯一入口', () => {
   for (const name of ASSISTANT_SKILLS) {
     const result = guides.describe(name, mixed);
@@ -96,6 +128,8 @@ it('去掉写权限后仍可读已有证据，不残留写操作、专员协议�
   expect(diagnosis.guide).not.toMatch(/tasks_(retry|timeline|list)|nodes_get|open_page/);
   const browser = guides.describe(SkillName.AssistantPreview, scope);
   expect(browser.guide).toContain('browser_read');
+  expect(browser.guide).toContain('logs.console');
+  expect(browser.guide).toMatch(/do not.*fetch/i);
   expect(JSON.stringify(browser)).not.toMatch(/assistant_actBrowser|browser_screenshot|previews_start|browser_open/);
   const sheet = guides.describe(SkillName.OfficeDocs, scope);
   expect(sheet.direct).toEqual([Tool.ReadAttachment]);
@@ -131,7 +165,9 @@ it('内置指南随试点开关切换，专业通道和用户包保持隔离', (
 
 it('业务方法聚焦版本、双栏、验证与待授权结果', () => {
   const check = (query: string) => guides.describe(query, mixed).guide;
+  expect(check('workbench_saveNote')).toMatch(/explicit.*note.*conversation/i);
   expect(check('decks_create')).toMatch(/artifact\.versions[\s\S]*artifactVersionId/);
+  for (const name of ['decks_get', 'decks_updateSlide']) expect(check(name)).toMatch(/earlier.*deck.*slide.*switch/i);
   expect(check('decks_updateSlide')).toMatch(/two_column.*left.*right.*heading.*bullets.*notes/);
   expect(check('tasks_create')).toMatch(/start=false.*own baseline/);
   expect(check('tasks_create')).toMatch(/attachmentIds.*functionalTest\.caseAttachmentIds.*writes=\[\]/);
@@ -140,6 +176,7 @@ it('业务方法聚焦版本、双栏、验证与待授权结果', () => {
   expect(check(SkillName.AssistantCharts)).not.toMatch(/three (or more )?figures/);
   expect(check('task-create')).toMatch(/compoundSelection.*targetServiceId/);
   expect(check('task-create')).toContain('name workflows_list and args {}');
+  expect(check('task-create')).toMatch(/tasks_create.*selected workflow ID.*planner inspects/);
   expect(check('open_form')).toContain('skills.create');
   expect(check('open_form')).toContain('values.source');
   expect(check('open_form')).toContain('browserTest.writes');

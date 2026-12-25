@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage } from 'node:http';
-import { MCP_APP_CALL, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
+import { AssistantToolName, MCP_APP_CALL, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import {
   answer,
   file,
@@ -33,7 +33,7 @@ export const question = '是否也启用部分退款？';
 export const decision = '包含部分退款';
 export const inspect = '请在浏览器的地区栏填入上海。';
 export const reply = '已按要求填写地区。';
-export const reviewNotice = '退款任务已验证，等待合并。';
+export const ready = '退款任务已通过验证，可以检查改动并合并。';
 export const receipt = (commit: string) => `退款任务已合并到 main，提交 ${commit.slice(0, 12)}。`;
 
 type Message = { role: string; content: unknown; tool_calls?: { function: { name: string; arguments: string } }[] };
@@ -42,8 +42,9 @@ export type PageAudit = { deckId: string; slideId: string; childId: string; know
 type Context = { projectId: string; workflowId: string; audit?: PageAudit };
 type Completion = string | { name: string; args: Record<string, unknown> };
 const assistant = (name: string) => MCP_ASSISTANT_TOOL_PREFIX + name;
-const appCall = assistant(MCP_APP_CALL);
-const deferred = (name: string, args: Record<string, unknown> = {}) => ({ name: appCall, args: { name, args } });
+const spawn = assistant(AssistantToolName.SessionSpawn);
+const call = assistant(MCP_APP_CALL);
+const operation = (name: string, args: Record<string, unknown>): Completion => ({ name: call, args: { name, args } });
 const submit = (name: string) => MCP_TOOL_PREFIX + name;
 
 async function readInput(req: IncomingMessage): Promise<Input> {
@@ -59,7 +60,7 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
   const text = JSON.stringify(messages[user]?.content ?? '');
   // 只有收到这次任务的已交付快照，才向原讨论回送其中的提交号。
   const snapshot = text.replaceAll('\\"', '"').split('Task snapshot:').at(-1);
-  if (snapshot?.includes(requirement) && snapshot.includes('"status": "review"')) return reviewNotice;
+  if (snapshot?.includes(requirement) && snapshot.includes('"status": "review"')) return ready;
   if (snapshot?.includes(requirement) && snapshot.includes('"status": "completed"')) {
     const delivery = snapshot.split('"delivery":')[1];
     if (delivery?.includes('"targetBranch": "main"')) {
@@ -86,17 +87,17 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
       args: { ...secondPage, content: { ...secondPage.content, title: corrected } },
     };
   if (audit && text.includes(comparePage) && text.includes(inaccurate) && text.includes(audit.slideId)) {
-    if (!step) return { name: assistant('list_related_work'), args: {} };
+    if (!step) return { name: assistant(AssistantToolName.ListRelatedWork), args: {} };
     if (step === 1 && response.includes(audit.childId) && response.includes(audit.knowledgeId))
-      return { name: assistant('session_read'), args: { targetSessionId: audit.childId } };
-    if (step === 2 && response.includes('CFG-47')) return deferred('knowledge_get', { id: audit.knowledgeId });
+      return { name: assistant(AssistantToolName.SessionRead), args: { targetSessionId: audit.childId } };
+    if (step === 2 && response.includes('CFG-47')) return operation('knowledge_get', { id: audit.knowledgeId });
     if (step === 3 && response.includes('R-204'))
       return `不一致。第 2 页写着“${inaccurate}”。[代码核查 CFG-47](/?conversation=${audit.childId}&original=true) 和[上线规范 R-204](/knowledge/${audit.knowledgeId}?turn=${audit.turnId}&cite=2) 都说明${corrected}。`;
     return '缺少两份核查依据。';
   }
-  if (audit && text.includes(correctPage) && available(appCall)) {
+  if (audit && text.includes(correctPage) && available(call)) {
     if (!step && JSON.stringify(messages).includes('R-204'))
-      return deferred('decks_reviseSlides', {
+      return operation('decks_reviseSlides', {
         id: audit.deckId,
         slideIds: [audit.slideId],
         instruction: `只将第 2 页标题改成“${corrected}”，保留其他文字。`,
@@ -104,7 +105,7 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
     return '请确认修订第 2 页。';
   }
   if (text.includes(checkProgress)) {
-    if (!step) return { name: assistant('list_related_work'), args: {} };
+    if (!step) return { name: assistant(AssistantToolName.ListRelatedWork), args: {} };
     if (response.includes(question) && response.includes('T-17')) return `T-17 正等待回答：${question}`;
   }
   if (text.includes('## Now: write the outline') && !step)
@@ -132,17 +133,17 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
         return { name: submit(McpToolName.SubmitResult), args: { summary: '已修改退款开关。' } };
     }
   }
-  if (text.includes(prompt) && available(assistant('session_spawn'))) {
+  if (text.includes(prompt) && available(spawn) && available(call)) {
     const goal = jobs[step]?.goal;
-    if (goal) return { name: assistant('session_spawn'), args: { goal, expectedOutput: '检查结论', role: 'readonly' } };
+    if (goal) return { name: spawn, args: { goal, expectedOutput: '检查结论', role: 'readonly' } };
     if (step === 2)
-      return deferred('knowledge_ask', {
+      return operation('knowledge_ask', {
         projectId,
         question: inquiry,
         sources: { code: true, docs: true, database: false, web: false },
       });
-    if (step === 3) return deferred('decks_create', { projectId, brief: briefing, materials: [] });
-    if (step === 4) return deferred('tasks_create', { projectId, workflowId, requirement, baseBranch: 'main' });
+    if (step === 3) return operation('decks_create', { projectId, brief: briefing, materials: [] });
+    if (step === 4) return operation('tasks_create', { projectId, workflowId, requirement, baseBranch: 'main' });
     return '已发起两项核查和知识问答，请确认 PPT 和任务。';
   }
   if (!available('edit')) {
@@ -150,11 +151,18 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
     if (child === jobs[0] && !step && available('read')) return { name: 'read', args: { filePath: setting } };
     if (child) return child.result;
   }
-  if (text.includes(inspect) && available(appCall)) {
-    if (!step) return deferred('browser_read');
+  if (text.includes(inspect) && available(call)) {
+    if (!step) return operation('browser_read', {});
     if (step === 1 && response.includes('地区'))
-      return deferred('assistant_actBrowser', { action: { kind: 'type', ref: 'e1', clear: true, text: '上海' } });
-    if (requested.some((call) => call.name === appCall && JSON.parse(call.arguments).name === 'assistant_actBrowser'))
+      return operation('assistant_actBrowser', { action: { kind: 'type', ref: 'e1', clear: true, text: '上海' } });
+    const [read, act] = requested;
+    if (
+      step === 2 &&
+      read?.name === call &&
+      act?.name === call &&
+      JSON.parse(read.arguments).name === 'browser_read' &&
+      JSON.parse(act.arguments).name === 'assistant_actBrowser'
+    )
       return reply;
   }
   return '已收到本项协作的结果。';

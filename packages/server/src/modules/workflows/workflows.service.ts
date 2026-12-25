@@ -87,8 +87,11 @@ export function createWorkflowsService({ db, unit, clock, log, roles }: Workflow
   /** Stores a new latest version; numbering continues after any earlier version of the key (13 §5). */
   function insertVersion(content: VersionContent & { key: string }): WorkflowDTO {
     const [newest] = repo.listVersions(content.key);
+    // 复制内置模板时也只保存用户可编辑的字段，不能把内置提交协议传给自定义流程。
+    const { reviewScope: _scope, ...definition } = content.definition;
     const workflow: WorkflowDTO = {
       ...content,
+      definition,
       id: randomUUID(),
       kind: WorkflowKind.Custom,
       version: (newest?.version ?? 0) + 1,

@@ -64,6 +64,8 @@ packages/builtin/
 
 ## 3. 内置流程
 
+新功能开发和重构中的 `final_verify` 与核验验收清单是不同节点。规划可以补充具体检查内容。整体验证在 `get_task_context.submission` 取得当前字段，提交摘要和实际自检结果。其他步骤的专用字段即使为空也会被拒绝。
+
 ### 3.1 `feature` · 新功能开发
 
 | 项 | 值 |
@@ -150,7 +152,7 @@ packages/builtin/
 | requiredSteps | `baseline`（position: first）·「建立基线」· tester ·「运行现有测试并记录结果；若重构范围缺少覆盖，先补特征测试」→ `final_verify`（position: last）·「整体验证」· developer · acceptance `[command $PROJECT_CHECK, browser, ai_review(focus: 外部行为是否保持不变)]` |
 | defaultAcceptance | `{ checks: [command $PROJECT_CHECK], manual: false }` |
 
-代码审查、版本比对审查和安全审查的任务页默认在首个标签展示审查文件。成功读取定位到文件和行，点击问题固定到报告记录的提交；版本差异分别使用删除侧与新增侧行号。每次 `report_progress.code_review` 都提交截至当前的完整发现，沿用终稿的 Git 定位校验。
+代码审查、版本比对审查和安全审查的任务页默认在首个标签展示审查文件。成功读取定位到文件和行，点击问题固定到报告记录的提交；版本差异分别使用删除侧与新增侧行号。每次 `report_progress.code_review` 都提交截至当前的完整发现，沿用终稿的 Git 定位校验。任务结果和主会话回传摘要同时保留最近完成的审查或返工结论，以及末尾的验收意见。即使跳过了首轮审查后面的清单核验，已撤回的意见也只留在步骤历史。
 
 方案设计在 `report_progress.proposal` 分段更新完整 Markdown 正文，终稿由只读步骤的 `submit_result.summary` 提交。这四种任务都可在第二个标签查看流程画布和节点详情。
 
@@ -160,11 +162,12 @@ packages/builtin/
 | --- | --- |
 | planning | `fixed` |
 | deliverable | `report` |
-| template | `review`「版本比对审查」reviewer：对比任务基础分支的当前版本（HEAD）与需求中写的起点（日期、提交、标签或分支），只审查这段时间新增与修改的代码。起点是日期时用 `git log --first-parent --before="<日期> 00:00" -1 --format=%H HEAD`（那天开始前分支上的最后一个提交）；用 `git diff <起点> HEAD` 阅读改动，只用 `git log` / `git diff` / `git show`、一次一条（其他命令会请求许可）；summary 开头写明比对范围（起点、终点、提交数、文件数），然后是问题清单；起点之前就存在的问题不报 |
+| template | `review`「版本比对审查」由 reviewer 按需求核实起点，终点固定为任务启动时的 `workspace.baseCommit`。用 `git diff <起点> <终点>` 阅读改动，summary 开头写明起点、终点、提交数和文件数。只报告本次差异引入的问题，优先定位到改动行 |
+| reviewScope | `diff`。草稿和终稿提交已核实的两个完整 SHA。终稿及按反馈修订都要带 `code_review`。无该声明的旧版任务沿用旧规则。计划可修改审查说明或增删辅助步骤，主审查和历次返工保持原标识、类型及顺序且不能跳过 |
 | acceptance | 无 |
 | 交付 | 同 §3.4（「据此修复」） |
 
-用到的 git 子命令（`log` / `diff`）都在只读白名单里（D63），不需要新权限。「同分支」即任务的基础分支（在开始任务的更多选项里选择）。
+日期起点用 `git log --first-parent --before="<日期> 00:00" -1 --format=%H <终点>` 取当天开始前的最后一次提交。指定提交、标签或分支时，用 `git log -1 --format=%H <指定版本>` 核实，不要求该提交在终点的祖先链上。起点无法确定时请用户明确。只读命令 `git log`、`git diff`、`git show` 每次执行一条（D63）。
 
 ### 3.7 `security_review` · 安全审查（只读，D126）
 
@@ -219,6 +222,8 @@ packages/builtin/
 拆解文档合并后，用户按阶段照文档手动开任务：需求填工作包的需求切片，附件选这份文档（项目文件，30 §2.1），验收要求填进验收清单（31）。之后的需求计划（34 N2；N2a 的决策已确认，N2b 待确认）把这一步自动化。
 
 详细设计和需求拆解默认集中编写一份文档。需求明确指定多个文件时，编写步骤逐项提交仓库相对路径，用户可在任务页切换文档。详细设计、需求拆解和代码审查的产物工作台见 [39 §8.5](39-office-files.md#85-仓库文档与代码审查)。
+
+前三种产出代码审查报告的流程共用 `reviewReading`。读取任务上下文后，步骤直接指明原生 `skill` 和 `aw-code-review`，不在主会话追加这份指南。版本比对的报告按 `diff` 填写实际起止提交，发现定位到差异行，范围外文件只能作佐证。同步内置定义时生成新版本，原有任务继续使用冻结的版本。
 
 四个只读流程（代码审查、版本比对审查、安全审查、方案设计）共用 `reportOnly(key, title, instructions)`：只有一个 reviewer 步骤，没有检查。新流程都是固定流程，因此也能用于批量任务与定时任务（D85、D92），例如每周一次的安全审查或「审查上周新增的代码」。
 

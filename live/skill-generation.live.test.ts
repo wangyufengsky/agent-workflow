@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { generateSkillOp, listSkillsOp } from '@aw/shared';
+import { generateSkillOp, listSkillsOp, previewSkillOp } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { startAssistantEvaluation, TURN_TIMEOUT_MS } from './assistant-evaluation.ts';
 
@@ -20,15 +20,24 @@ it(
       });
       facts.status = result.status;
       expect(result.status).toBe(200);
-      const files = result.body.files.map(({ path }) => path);
+      const { name, source, files: resources } = result.body;
+      const files = resources.map(({ path }) => path);
       facts.files = files;
       expect(result.body.source).toContain('description:');
       for (const dir of ['references/', 'templates/', 'scripts/']) {
         expect(
-          files.some((file) => file.startsWith(dir)),
+          resources.some(
+            ({ path, data }) => path.startsWith(dir) && Buffer.from(data, 'base64').toString().trim().length > 0,
+          ),
           dir,
         ).toBe(true);
       }
+      // 只按文件预览，不落库，也不执行生成的脚本。
+      const entry = { path: 'SKILL.md', data: Buffer.from(source).toString('base64') };
+      const preview = await t.call(previewSkillOp, { input: { files: [entry, ...resources] } });
+      facts.previewStatus = preview.status;
+      expect(preview.status).toBe(200);
+      expect(preview.body.items).toMatchObject([{ name, source, files: resources }]);
       expect((await t.call(listSkillsOp, {})).body).toEqual(before.body);
     } finally {
       await evaluation.close();

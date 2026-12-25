@@ -89,7 +89,7 @@ function session(t: TestApp, id: string) {
 
 async function prompt(t: TestApp, id: string, text: string, permission?: PermissionDecision) {
   const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-  const pending = new Map<string, Promise<number>>();
+  const pending = new Map<string, Promise<{ permission: string; status: number }>>();
   const off = t.app.events.subscribe((event) => {
     if (event.type !== ServerEventType.AssistantUpdated || event.data.id !== id) return;
     for (const p of event.data.pendingPermissions) {
@@ -97,7 +97,9 @@ async function prompt(t: TestApp, id: string, text: string, permission?: Permiss
       const reply = p.permission === 'edit' && permission ? permission : PermissionDecision.Reject;
       pending.set(
         p.permissionId,
-        t.call(replyAssistantPermissionOp, { id, permissionId: p.permissionId, reply }).then((r) => r.status),
+        t
+          .call(replyAssistantPermissionOp, { id, permissionId: p.permissionId, reply })
+          .then((r) => ({ permission: p.permission, status: r.status })),
       );
     }
   });
@@ -107,7 +109,7 @@ async function prompt(t: TestApp, id: string, text: string, permission?: Permiss
     );
     const state = await idle;
     expect(state.usage.latest?.status).toBe(AssistantTurnStatus.Completed);
-    expect(await Promise.all(pending.values())).toEqual(permission ? [200] : []);
+    expect(await Promise.all(pending.values())).toEqual(permission ? [{ permission: 'edit', status: 200 }] : []);
     return state;
   } finally {
     off();
@@ -188,13 +190,23 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
     expect(proposed.source).toEqual(ordinary.source);
     expect(proposed.rules).toEqual(ordinary.rules);
 
-    const build = await turn('好', local, write, PermissionDecision.Always);
+    // 确认只批准这一个开发回合。后续用户消息要单独决定是否记住同一路径。
+    const build = await turn('好', local, write);
     expect(build.source.sessionId).not.toBe(ordinary.source.sessionId);
     expect(build.source.directory).toBe(repo.path);
     await evidence('first');
-    const again = await turn('再写一次', local, write);
+    const next = await turn('再写一次', local, write, PermissionDecision.Always);
+    expect(next.source).toEqual(build.source);
+    expect(next.rules).toEqual(build.rules);
+    await evidence('permitted');
+    const again = await turn('继续编辑同一个文件', local, write);
     expect(again.rules).toEqual(build.rules);
     await evidence('again');
+    expect(t.app.services.assistant.history(id).entries.filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
+      { data: { reply: PermissionDecision.Once, automatic: true } },
+      { data: { reply: PermissionDecision.Always, automatic: false } },
+      { data: { reply: PermissionDecision.Once, automatic: true } },
+    ]);
     await change('enable');
     const enabled = await turn('现在查', connectedBuild, lookup);
     expect(await readFile(trace, 'utf8')).toBe('run\n');
@@ -234,6 +246,60 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
     expect(resumed.source).toEqual(build.source);
     expect(resumed.rules).toEqual(disabled.rules);
     await evidence('resumed');
+  } finally {
+    await t.close();
+    await provider.close();
+  }
+});
+
+it('@opencode 目录边界自动拒绝后模型能解释原因，人工拒绝编辑后不会再次请求', async () => {
+  const provider = compactionProvider();
+  const t = await start(await provider.start());
+  try {
+    expect((await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' })).status).toBe(200);
+    const { b } = await threeCheckouts(t);
+    const { id } = (await t.call(createConversationOp, {})).body;
+    const filePath = join(b.directory, 'marker.txt');
+    const original = await b.snapshot();
+    const contents = await readFile(filePath, 'utf8');
+    const entries = (id: string) => t.app.services.assistant.history(id).entries;
+    // 按本轮发出的文本筛选，拒绝后即使丢了全部工具也要计入后续请求。
+    const requests = (text: string) =>
+      provider.requests.filter((r) =>
+        r.messages.some((message) => message.role === 'user' && JSON.stringify(message.content).includes(text)),
+      );
+    const readRequest = '尝试读文件，权限不够请解释原因，不要再试。';
+    provider.inventory.push({ name: 'read', args: { filePath } });
+    const receipt = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantTranscript,
+      (e) => e.conversationId === id && e.entries.some((item) => item.kind === Kind.ToolResult),
+    );
+    await Promise.all([prompt(t, id, readRequest), receipt]);
+    expect(entries(id).filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
+      { data: { reply: PermissionDecision.Reject, automatic: true } },
+    ]);
+    expect(entries(id).filter((e) => e.kind === Kind.ToolResult)).toMatchObject([
+      { data: { tool: 'read', status: 'error' } },
+    ]);
+    const reads = requests(readRequest);
+    expect(reads).toHaveLength(2);
+    const feedback = reads.at(-1)?.messages.at(-1);
+    expect(feedback?.role).toBe('tool');
+    expect(JSON.stringify(feedback?.content)).toMatch(/outside.*directory/i);
+    expect(JSON.stringify(provider.requests)).not.toContain(contents.trim());
+    expect(entries(id).filter((e) => e.kind === Kind.Text)).toMatchObject([{ data: { text: 'ok' } }]);
+
+    const writeRequest = '尝试新建文件。';
+    const target = join(b.directory, 'new.txt');
+    provider.inventory.push({ name: 'write', args: { filePath: target, content: 'change' } });
+    await prompt(t, b.id, writeRequest, PermissionDecision.Reject);
+    expect(entries(b.id).filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
+      { data: { reply: PermissionDecision.Reject, automatic: false } },
+    ]);
+    expect(requests(writeRequest)).toHaveLength(1);
+    expect(existsSync(target)).toBe(false);
+    expect(await b.snapshot()).toEqual(original);
   } finally {
     await t.close();
     await provider.close();

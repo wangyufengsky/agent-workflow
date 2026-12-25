@@ -44,6 +44,8 @@ import {
 } from '@aw/shared';
 import type { GuideDefinition } from './assistant.tool-guides.types.ts';
 
+const SLIDE_REFERENCE =
+  'For an earlier page, reuse its deck ID and slideId even after a tab switch. Titles and page numbers alone are ambiguous.';
 const RESEARCH =
   'On researching, tell the user briefly and end the turn. The answer and citations arrive as a new message.';
 
@@ -143,7 +145,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         AssistantToolName.RunExcelScript,
-        'Keep the entire transform in one inline function. Preserve row positions. Verify coverage and known labels with checks.counts, then publish a verified copy. Respect structure-only inputs. Never expose their values through messages, charts, sessions, native tools or another script. The verified receipt suffices.',
+        'Reference uploads by attachment_id. For generated workbooks, pass the returned file. The app runs approved Skill actions and their CLI commands. Do not use a shell to find inputs or run those commands. Keep the entire transform in one inline function. Preserve row positions. Verify coverage and known labels with checks.counts, then publish a verified copy. Respect structure-only inputs. Never expose their values through messages, charts, sessions, native tools or another script. The verified receipt suffices.',
       ],
     ],
     skill: [SkillName.OfficeDocs, 'Batch workbooks with'],
@@ -183,7 +185,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         getDeckOp,
-        'For an existing presentation, resolve the requested page by its recorded seq and ID. Check its current content, notes and latest run. Preserve frozen materials and the original code source.',
+        `Resolve the requested page by its recorded seq and ID. ${SLIDE_REFERENCE} Check its content, notes and latest run. Preserve frozen materials and the original code source.`,
       ],
       [
         createDeckOp,
@@ -211,11 +213,11 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         updateSlideOp,
-        `Use the selected deck ID and the actual slideId from the current deck. Preserve untouched content and notes. For ${SlideLayout.TwoColumn}, send title and both left and right objects with their own heading and bullets in content. Send notes alongside content. Read back the same slide to verify the edit.`,
+        `${SLIDE_REFERENCE} To request approval of exact wording, submit the complete page via app_call. In ask mode this opens a confirmation card unless already authorized. Preserve untouched content and notes. For ${SlideLayout.TwoColumn}, send title and both left and right objects with their own heading and bullets in content. Send notes alongside content. Read back the same slide to verify the edit.`,
       ],
       [
         reviseSlidesOp,
-        'Use the selected slideIds. For a correction, quote only the contradicted phrase and its replacement. Preserve other text and notes verbatim. The editor shows asynchronous progress. Verify the saved page before describing it.',
+        'Omit model to use the app default. Only pass null for an explicit request to use the OpenCode default. For a correction, quote only the contradicted phrase and its replacement. Preserve other text and notes verbatim. Verify the saved page before describing it.',
       ],
       [restoreSlideOp, 'Restore only the named slide after confirming a previous version exists.'],
     ],
@@ -251,9 +253,9 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'browser',
-    description: 'Inspect and operate the selected browser or preview tab',
+    description: 'Read the selected browser or preview tab, inspect its console errors or interact with it',
     aliases:
-      '操作网页 点击 输入框 浏览器标签 切换标签 查看页面 页面内容 控制台 截屏 网页截图 选中元素 browser tabs screenshot click',
+      '操作网页 点击 输入框 浏览器标签 切换标签 当前页面 当前标签页 选中标签页 查看页面 页面内容 控制台 截屏 网页截图 选中元素 browser tabs screenshot click',
     tools: [
       AssistantToolName.OpenBrowser,
       AssistantToolName.BrowserTabs,
@@ -273,8 +275,8 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'website',
-    description: 'Read a web page by URL',
-    aliases: '网页阅读 打开链接 读网站 访问网址 网页内容 查看链接 website url webpage',
+    description: 'Read a rendered web page by URL in a read-only browser, including title, text and console errors',
+    aliases: '网页阅读 打开链接 读网站 访问网址 网址 网页内容 网页标题 标题 控制台错误 查看链接 website url webpage',
     tools: [readWebsiteOp],
     skill: [SkillName.AssistantPreview, 'Reading a website'],
   },

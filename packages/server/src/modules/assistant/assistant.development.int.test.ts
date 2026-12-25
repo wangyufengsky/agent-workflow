@@ -695,6 +695,30 @@ it.each(['local', 'commit'] as const)('确认 %s 交付只覆盖本轮工作区�
   await app.call(replyAssistantPermissionOp, { id, permissionId: pending.permissionId, reply: 'reject' });
 });
 
+it.each(['../other.ts', '.git/config'])('本地交付不替代含 %s 的整组编辑确认', async (other) => {
+  const { project, repo } = await addProject(app);
+  const {
+    body: { id },
+  } = await app.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: Kind.Direct,
+    agentId: Role.Build,
+  });
+  const paths = ['README.md', other];
+  app.fake.enqueue(script().requestPermission('edit', paths, { filePath: 'README.md' }));
+  const decision = waitForEvent(
+    app.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && (!c.busy || !!c.pendingPermissions.length),
+  );
+  await app.call(sendAssistantMessageOp, { ...message(id), delivery: { mode: 'local' } });
+  const [pending] = (await decision).pendingPermissions;
+  expect(pending).toMatchObject({ permission: 'edit', patterns: paths });
+  if (!pending) throw new Error('Expected edit permission request');
+  await app.call(replyAssistantPermissionOp, { id, permissionId: pending.permissionId, reply: 'reject' });
+  expect(await repo.git('status', '--porcelain')).toBe('');
+});
+
 it('一次确认允许本轮工作区编辑、合并并推送本地测试目标，其他分支仍需确认', async () => {
   const { project, repo } = await addProject(app);
   const origin = join(app.dataDir, 'test-origin.git');
@@ -870,6 +894,7 @@ it('主会话在确认后首次绑定，重启后保留上下文和原会话，�
   const { id } = (await app.call(createConversationOp, { projectId })).body;
   propose();
   await send(id, requestTitle);
+  expect(app.fake.prompts.at(-1)?.system).toMatch(/project files.*suggest_development before file or shell tools/);
   expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
   await app.close();
   app = await createTestApp({ dataDir: app.dataDir });

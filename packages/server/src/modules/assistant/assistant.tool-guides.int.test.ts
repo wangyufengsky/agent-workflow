@@ -102,9 +102,16 @@ it('审查试点只取复合指南的审查部分，主工作区、隔离工作�
   const review = guides.describe('git-review', pilot);
   expect(review.tools.map((tool) => tool.name)).toEqual(REVIEW);
   expect(review.guide).toContain('previous review');
+  // 备用查询只能在指定编号确实失败后进行。
+  expect(guides.describe('gitReviews_get', pilot).guide).toMatch(/wait.*result.*fallback/i);
+  expect(guides.describe('gitReviews_start', pilot).guide).toMatch(/several.*branch.*ask/i);
   expect(review.guide).toContain('project ID');
   expect(review.guide).toContain('reviewId');
   expect(review.guide).toContain('merge base');
+  expect(review.guide).toContain('The reviewer gathers the diff');
+  expect(review.guide).toMatch(/pending changes.*focus/i);
+  expect(guides.describe('worktrees_list', all).guide).toMatch(/dirty.*branches.*ask.*shell/i);
+  expect(guides.describe('gitReviews_get', pilot).guide).not.toContain('submit the target');
   expect(review.guide).not.toMatch(/designs_|decks_create|Look up potential impact/);
   expect(guides.describe(SkillName.DesignGitReview, pilot)).toEqual(review);
   expect(guides.describe('design-impact', pilot).guide).not.toContain('freshness');
@@ -127,10 +134,77 @@ it.each([
   ['给 S17 发原话并要求回复', 'session-followup'],
   ['每周跑一次', 'schedules'],
   ['按任务画个流程图', 'flowchart'],
+  ['git commit statistics log contributors', 'team'],
+  ['统计每个成员的提交数', 'team'],
+  ['git log', 'git-history'],
+  ['git commit history', 'git-history'],
+  ['只读这个网址，看标题和控制台错误', 'website'],
+  ['看看当前标签页的控制台', 'browser'],
+  ['selected preview tab console errors', 'browser'],
   ['整理今天的日报', 'workbench-reports'],
   ['查以前的排查笔记', 'workbench-daily'],
 ])('支持口语用途 %s', (query, name) => {
   expect(guides.search(query, all).items[0]?.name).toBe(name);
+});
+
+it('单查批量操作时区分附件与生成文件，由应用运行获批动作，不用命令行定位输入', () => {
+  const excel = guides.describe(AssistantToolName.RunExcelScript, all);
+  expect(excel.guide).toMatch(/attachment_id.*generated.*file/);
+  expect(excel.guide).toMatch(/app runs approved.*actions/i);
+  expect(excel.guide).toMatch(/not.*shell/i);
+  expect(excel.guide).toContain('checks.counts');
+});
+
+it('查看提交历史时可找到项目成员统计，但不会向无权读取团队数据的角色推荐', () => {
+  const full = guides.describe('git-history', all);
+  expect(full.guide).toContain('team_summary');
+  const counts = guides.search('team commits members contribution last 30 days', all).items[0];
+  expect(counts).toMatchObject({ name: 'team', description: expect.stringMatching(/team_summary.*project ID/i) });
+  expect(guides.describe('team_summary', all).guide).toContain('show_chart');
+  const stats = { ...all, visible: new Set(['team_summary']) };
+  expect(guides.describe('team_summary', stats).guide).not.toContain('show_chart');
+  const partial = { ...all, visible: new Set(['git_log']) };
+  expect(guides.describe('git-history', partial).guide).not.toContain('team_summary');
+  expect(guides.search('contributors', partial).items.map((item) => item.name)).not.toContain('team');
+});
+
+it('查工作流版本后可以直接发现画流程图的方法，获取步骤不主动绘图', () => {
+  expect(guides.describe('workflows', all).guide).toContain('show_flowchart');
+  const limited = { ...all, visible: new Set(['workflows_get']) };
+  expect(guides.describe('workflows', limited).guide).not.toContain('show_flowchart');
+});
+
+it('按网址取证与操作选中标签页可从搜索摘要区分，受限角色看不到未授权的入口', () => {
+  const search = 'browser open page read console errors';
+  const top = guides.search(search, all).items[0];
+  expect(top?.name).toBe('website');
+  expect(top?.description).toMatch(/read-only/i);
+  expect(top?.description).toMatch(/title/i);
+  expect(top?.description).toMatch(/console errors/i);
+  const website = guides.describe('website', all);
+  expect(website.tools.map((tool) => tool.name)).toEqual(['browser_readUrl']);
+  expect(website.guide).toContain('read-only');
+  expect(website.guide).not.toContain('browser_open');
+  const tab = { ...all, visible: new Set(['browser_read']) };
+  expect(guides.search(search, tab).items.map((item) => item.name)).not.toContain('website');
+  const selected = guides.describe('browser', tab);
+  expect(selected.tools.map((tool) => tool.name)).toEqual(['browser_read']);
+  expect(selected.guide).toContain('logs.console');
+  expect(selected.guide).toContain('logs.requests');
+  expect(selected.guide).toMatch(/do not.*fetch/i);
+});
+
+it('项目名、服务名和中文用途混搜可找到模块清单与验收入口，受限范围只返回可用能力', () => {
+  const partial = { ...all, visible: new Set(['projects_modules']) };
+  const hidden = { ...all, visible: new Set<string>() };
+  for (const query of ['运费 CatalogProbe 测试 验收 模块', 'CatalogProbe 运费 默认运费查询 只读验收']) {
+    const names = guides.search(query, all).items.map((item) => item.name);
+    expect(names).toEqual(expect.arrayContaining(['java-modules', 'task-create']));
+    expect(guides.search(query, partial).items.map((item) => item.name)).toEqual(['java-modules']);
+    expect(guides.search(query, hidden).items).toEqual([]);
+  }
+  const modules = guides.search('发票 / BillingGateway 模块', partial).items;
+  expect(modules.map((item) => item.name)).toEqual(['java-modules']);
 });
 
 it('精确查原直连名只返回可达短名，不接受执行端、控制入口和其他服务命名', () => {

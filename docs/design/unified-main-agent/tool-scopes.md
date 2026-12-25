@@ -2,11 +2,11 @@
 
 [主设计](../../57-unified-main-agent.md) · [工作区解析与迁移](workspaces.md) · [运行时](runtime.md) · [验收](verification.md)
 
-基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。[56](../../56-session-collaboration.md) 在基线上增加一项会话只读查询。后续新增项与实际注册表的对应关系由[清单测试](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)核对。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。**表格给出拟定规则**，实测现状、代码走查和待开发能力见 [57C](workspaces.md)。注册核对覆盖全部，真实调用仅覆盖列明样本。专业执行 MCP、原生工具、外部连接和两个拟议入口均不计入应用工具清单。
+基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。表格按[工作区语义](workspaces.md)列出业务目标。注册核对覆盖全部，真实模型只抽取了代表任务。专业执行 MCP、原生工具、外部连接和两个通用入口均不占这 254 项。
 
-`#334` 的个人工作台增加 17 项。合入会话协作后共 272 项业务短名，含 259 项按需、12 项直连和 1 项旧委派兼容入口。`app_tools` 和 `app_call` 另计。直连清单与按角色裁剪见 [12](../../12-mcp-tools.md#主会话按需发现和执行57-u2bu3)。
+**迁移核对。** 加上 [#334](https://github.com/wangyufengsky/agent-workflow/pull/334) 的个人工作台 17 项和 [56](../../56-session-collaboration.md) 的关联工作查询，共 272 个业务短名。[工具目录](../../../packages/server/src/modules/assistant/assistant.tool-guides.ts)保留 12 项直连，259 项通过 `app_call` 调用，旧 `delegate_work` 只供在途请求兼容。另有 `app_tools` 和 `app_call` 两个通用入口。物理请求还要按角色和环境裁剪。逐名验证见[注册表对照](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)，授权分类见[委派范围对照](../../../packages/server/src/modules/assistant/assistant.delegated-catalog.int.test.ts)。
 
-工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。实现时在现有注册定义旁声明策略并复用业务服务，不能靠名字前缀、表格顺序或模型推断授权。
+工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。注册定义关联策略和业务服务，不能靠名字前缀、表格顺序或模型推断授权。
 
 ## D1. 工作树、版本和仓库
 
@@ -35,7 +35,7 @@
 | `previews_get`、`previews_start`、`previews_stop`、`tasks_previewSessions` | 任务实例 | 按 taskId 或任务 id 查预览及相关会话。由预览服务决定启动目录、端口和生命周期，不切换为调用方目录。 | [previews](../../../packages/server/src/modules/previews/previews.service.ts) |
 | `projects_agentsMd`、`projects_startAgentsMdTask` | 默认分支与正式任务 | 读取默认分支已提交的 AGENTS.md 或创建维护任务。当前树生效规则由工作区运行时读取。 | [tasks](../../../packages/server/src/modules/tasks/tasks.agents-md.ts) |
 | `tasks_list`、`tasks_archiveFinished` | 项目集合 | 任务筛选与批量归档按实际项目、筛选条件及匹配对象数。 | [tasks](../../../packages/server/src/modules/tasks/tasks.service.ts) |
-| `tasks_create` | 新任务 | 保留显式 baseBranch 和默认分支补全。若要承接当前开发，用转任务预览。必须展示创建后是否启动。 | [assistant](../../../packages/server/src/modules/assistant/index.ts) |
+| `tasks_create` | 新任务 | 对话发起的任务、批次、拆解及定时任务可缺省到已绑定项目。保留显式 baseBranch 和默认分支补全。若要承接当前开发，用转任务预览。必须展示创建后是否启动。 | [assistant](../../../packages/server/src/modules/assistant/index.ts) |
 | `tasks_get`、`tasks_reviseArtifact`、`tasks_reverifyRequirements`、`tasks_timeline`、`tasks_start`、`tasks_retry`、`tasks_skipCheck`、`tasks_cancel`、`tasks_archive`、`tasks_unarchive`、`tasks_delete`、`tasks_confirmPlan`、`tasks_replan`、`tasks_pause`、`tasks_resume`、`tasks_requestChanges`、`tasks_finishFrontend`、`tasks_reviewComments`、`tasks_reviseFromReview`、`tasks_checkEvidence`、`tasks_designImpact` | 任务 | 按任务、版本和证据 ID 定位。文件路径相对于任务或它的产物。权限及状态转换由任务服务执行。 | [tasks](../../../packages/server/src/modules/tasks/tasks.service.ts) |
 | `tasks_updateCheckCommand`、`tasks_deliver` | 任务＋项目 | 更新检查命令时区分 updateProject。交付按任务分支与指定目标，分别展示项目级副作用。 | [tasks](../../../packages/server/src/modules/tasks/tasks.operations.ts) |
 | `requirements_get`、`requirements_history`、`requirements_replace`、`plans_saveDraft`、`nodes_get`、`nodes_accept`、`nodes_reject`、`nodes_skip`、`nodes_retry`、`plans_list`、`plans_get` | 需求、计划或节点 | 从需求版本、计划或节点回查所属任务和项目，保留修订与审批语义。 | [tasks](../../../packages/server/src/modules/tasks/tasks.operations.ts) |

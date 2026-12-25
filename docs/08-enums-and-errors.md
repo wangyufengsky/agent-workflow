@@ -524,7 +524,7 @@ class AppError extends Error {
 | `BROWSER_CASE_CHANGED` | 409 | 编辑或启动基于的用例版本已变更 |
 | `PLAN_INVALID` | 400 | 计划图校验失败；`details.problems[]`，每项 `{ code, nodeKey?, message }`，子码见 5.3 |
 | `NODE_NOT_FOUND` | 404 | |
-| `NODE_NOT_EDITABLE` | 409 | 调整计划时修改了已开始的节点 |
+| `NODE_NOT_EDITABLE` | 409 | 调整已开始节点或受保护步骤，含新版版本比对中破坏审查和返工的身份、顺序或尝试跳过这些步骤 |
 | `NODE_ATTEMPTS_EXHAUSTED` | — | 节点用完重试预算仍未通过（记录在任务的 `failure` 上，不作为 HTTP 错误）；`details: { nodeKey, nodeTitle, feedback, command }`，`command` 为最近一次已提交结果未通过的命令检查（可「修改检查命令」，D116），失败在尝试本身或 AI 评审时为 `null` |
 | `BROWSER_CHECK_UNRUNNABLE` | — | 节点的页面体检在应用环境里无法运行（预览从没启动过或配置已删除，29 §7.4；同 `CHECK_COMMAND_UNRUNNABLE` 记录在任务的 `failure` 上，不消耗预算）；`details: { nodeKey, nodeTitle, reason, logTail }`，`reason` 为 `PageCheckUnrunnable` |
 | `CHECK_COMMAND_UNRUNNABLE` | — | 节点的检查命令在应用环境里无法运行（D116，记录在任务的 `failure` 上，不作为 HTTP 错误，不消耗预算）；`details: { nodeKey, nodeTitle, command, program, reason }`，`reason` 为 `CheckUnrunnableReason` |
@@ -595,7 +595,7 @@ class AppError extends Error {
 | `BRANCH_DIVERGED` | 409 | 本地分支与远端分支各有对方没有的提交（PR 审查意见回流、Git 工作台的拉取），不做任何改动；`details: { branch }` |
 | `GIT_REVIEW_NOT_FOUND` | 404 | Git 工作台的审查不存在（27 §7.1） |
 | `GIT_REVIEW_RUNNING` | 409 | 同一项目已有进行中的审查；删除项目时也会因此拒绝 |
-| `GIT_REVIEW_FINDINGS_INVALID` | — | `submit_findings` 的问题与审查的 diff 不符；`details.problems[]`（§5.6）与 `files` |
+| `GIT_REVIEW_FINDINGS_INVALID` | — | `submit_findings` 的问题与审查的 diff 不符，见 `details.problems[]`（§5.6）与 `files`。任务审查草稿或终稿的范围或定位无效时也返回此码，版本比对缺报告、范围类型错误、终点不符或提交不存在时用 `details.issues[].path` 标明字段 |
 | `COMMIT_DRAFT_FAILED` | 502 | AI 没有草拟出提交信息（会话失败、超时或没有调用 `submit_commit_message`） |
 | **数据库** | | |
 | `DB_CONNECTION_NOT_FOUND` | 404 | 不存在，或（MCP 工具）不是任务项目关联的连接 |

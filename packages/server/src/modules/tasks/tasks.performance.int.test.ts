@@ -62,7 +62,9 @@ async function start(projectId: string, attachmentIds?: string[]) {
 
 function submitDiagnosis() {
   app.fake.enqueue(
-    script().callTool(McpToolName.SubmitResult, { summary: 'Investigate saturation', performanceDiagnosis }),
+    script()
+      .callTool(McpToolName.GetSubmissionGuide)
+      .callTool(McpToolName.SubmitResult, { summary: 'Investigate saturation', performanceDiagnosis }),
     {
       title: '诊断性能瓶颈',
     },
@@ -151,16 +153,25 @@ describe('性能诊断', () => {
       ],
     });
     expect(checklist.status).toBe(200);
-    app.fake.enqueue(script().callTool(McpToolName.SubmitResult, { summary: 'Node checked.' }), {
-      title: '核验验收清单',
-    });
+    app.fake.enqueue(
+      script()
+        .callTool(McpToolName.GetSubmissionGuide)
+        .callTool(McpToolName.SubmitResult, { summary: 'Node checked.' }),
+      {
+        title: '核验验收清单',
+      },
+    );
 
     const revisedDiagnosis = { ...performanceDiagnosis, additionalData: ['Recent GC and CPU measurements'] };
     app.fake.enqueue(
-      script().callTool(McpToolName.SubmitResult, {
-        summary: 'Add a GC hypothesis',
-        performanceDiagnosis: revisedDiagnosis,
-      }),
+      script()
+        .callTool(McpToolName.GetTaskContext)
+        .callTool(McpToolName.SubmitResult, { summary: 'Missing diagnosis' })
+        .callTool(McpToolName.GetSubmissionGuide)
+        .callTool(McpToolName.SubmitResult, {
+          summary: 'Add a GC hypothesis',
+          performanceDiagnosis: revisedDiagnosis,
+        }),
       { title: '按反馈修改' },
     );
     const revised = taskReaches(app, TaskStatus.Review);
@@ -170,6 +181,22 @@ describe('性能诊断', () => {
     await revised;
     expect(app.fake.sessions.find(({ title }) => title.includes('按反馈修改'))?.agent).toBe('aw-reviewer');
     expect((await expectReport(id, repo.path, revisedDiagnosis)).result?.summary).toBe('Add a GC hypothesis');
+    const calls = app.fake.toolCalls;
+    expect(calls.find((call) => call.name === McpToolName.GetTaskContext)?.result).toMatchObject({
+      submission: { tool: McpToolName.SubmitResult, allowed: expect.arrayContaining(['performanceDiagnosis']) },
+    });
+    const required = ['summary', 'performanceDiagnosis'];
+    expect(calls.find((call) => call.name === McpToolName.SubmitResult && call.isError)?.result).toMatchObject({
+      code: ErrorCode.ValidationFailed,
+      guide: { required },
+    });
+    expect(
+      calls.filter((call) => call.name === McpToolName.GetSubmissionGuide).map((call) => call.result),
+    ).toMatchObject([
+      { required },
+      { required, lastRejection: { code: ErrorCode.ValidationFailed } },
+      { required: ['summary'], omit: expect.arrayContaining(['performanceDiagnosis']) },
+    ]);
     const requirements = (await app.call(getRequirementsOp, { id })).body;
     expect(requirements.items[0]?.status).toBe('passed');
 

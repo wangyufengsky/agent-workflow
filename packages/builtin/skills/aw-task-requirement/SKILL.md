@@ -14,7 +14,7 @@ The requirement is all the task's AI sessions know about what the user wants: th
 3. **Acceptance**: results someone can observe or a test can check ("searching an order number shows only that order", "`GET /orders?status=paid` returns only paid orders"). Not "works well" or "is faster" without a number.
 4. **Context**: links to specifications or issues (the AI can open them), the files the user attached in this conversation (`attachmentIds`), constraints the user gave (compatibility, a deadline for performance, a library to use).
 
-Keep it to a few lines or a few short paragraphs. Do not invent details the user did not give, and do not write the implementation plan: the planner reads the code and decides. When the user lists several concrete results, also pass them to `tasks_create` as `requirements`, the checklist the task is verified against (one item per result: `title`, `expected`).
+For a clear request to create a task, call `tasks_create` with the selected workflow ID and the user's stated goal. Leave code inspection to the task: its planner inspects the repository and decides how to implement the change. Keep the requirement short and avoid invented details. When the user lists several concrete results, also pass them to `tasks_create` as `requirements`, the checklist the task is verified against (one item per result: `title`, `expected`).
 
 For a bug, write how to reproduce it, what happens and what should happen instead; quote the error message when there is one.
 

@@ -19,6 +19,7 @@ import {
   getTaskOp,
   MCP_SESSION_ARG,
   McpToolName,
+  NODE_HANDOFF_ITEMS_MAX,
   openAssistantSourceOp,
   ServerEventType,
   startTaskOp,
@@ -159,7 +160,41 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
         },
       ],
     };
-    const first = await must(author, McpToolName.TestCaseSave, definition);
+    // 新用例由应用分配 ID。把自拟编号当成旧草稿时拒绝，防止误建或覆盖。
+    const invented = await call(author, McpToolName.TestCaseSave, { ...definition, id: 'TODO-01' });
+    expect(invented.body).toMatchObject({
+      code: ErrorCode.NotFound,
+      message: expect.stringMatching(/omit id.*new case.*test_run_read/i),
+    });
+    expect((await must(author, McpToolName.TestRunRead)).cases).toEqual([]);
+    const first = await must(author, McpToolName.TestCaseSave, { ...definition, title: '待办初稿' });
+    const amended = await must(author, McpToolName.TestCaseSave, { ...definition, id: first.id });
+    expect(amended).toMatchObject({ id: first.id, number: first.number, version: 1, title: definition.title });
+    const saved = await must(author, McpToolName.TestRunRead, {});
+    expect(saved).toMatchObject({
+      cases: [{ id: first.id, version: 1, title: definition.title }],
+      runs: [],
+      executions: [],
+    });
+    const directory = await mcp.listTools();
+    const save = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestCaseSave));
+    expect(save?.inputSchema.properties?.id).toMatchObject({
+      description: expect.stringMatching(/omit.*new.*returned.*draft.*source\.originalId/i),
+    });
+    const reader = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestRunRead));
+    expect(reader?.description).toContain('{}');
+    expect(reader?.description).toMatch(/omit.*runId/i);
+    const preparation = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestEnvironmentPrepare));
+    expect(preparation?.inputSchema.properties?.launch).toMatchObject({
+      description: expect.stringMatching(/omit.*module.*compound.*URL/i),
+    });
+    const submit = directory.tools.find((entry) => entry.name.endsWith(McpToolName.SubmitResult));
+    expect(submit?.inputSchema.properties?.requirement_results).toMatchObject({
+      description: expect.stringMatching(/omit.*empty.*核验验收清单/i),
+    });
+    const authorGuide = await must(author, McpToolName.GetSubmissionGuide);
+    expect(authorGuide.instructions).toMatch(/test_case_save.*omit id.*new case.*submit_result/i);
+    expect(authorGuide.instructions).toMatch(/omit requirement_results.*empty/i);
     const probe = { key: 'GET', path: '/health', expectedStatus: 200 };
     const failedCase = await must(author, McpToolName.TestCaseSave, {
       ...definition,
@@ -248,10 +283,23 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     const environment = next(FUNCTIONAL_TEST_NODE.Environment);
     await must(author, McpToolName.SubmitResult, { summary: '已保存用例' });
     expect((await call(environment, McpToolName.TestIdeConfigurations)).body.code).toBe(ErrorCode.McpToolNotAllowed);
+    const guide = await must(environment, McpToolName.GetSubmissionGuide);
+    expect(guide.instructions).toMatch(/test_run_read.*\{\}/);
+    expect(guide.instructions).toMatch(/test_environment_prepare\(\{\}\).*omit launch/i);
+    expect(guide.instructions).not.toContain('test_ide_configurations');
+    const readyToPrepare = await must(environment, McpToolName.TestRunRead, {});
+    expect(readyToPrepare).toMatchObject({
+      cases: expect.arrayContaining([expect.objectContaining({ id: failedCase.id, requires: ['GET'] })]),
+      runs: [],
+    });
     const refused = await call(environment, McpToolName.TestEnvironmentPrepare, {
       launch: { directory: '.', source: 'package.json', script: 'dev', readyPath: '/' },
     });
-    expect(refused.body).toMatchObject({ code: ErrorCode.ValidationFailed });
+    expect(refused.body).toMatchObject({
+      code: ErrorCode.ValidationFailed,
+      message: expect.stringMatching(/URL.*omit launch/i),
+      details: { issues: [{ path: ['launch'], message: expect.stringMatching(/\{\}.*checks/i) }] },
+    });
     expect((await t.call(functionalTestReadOp, { taskId })).body.runs).toEqual([]);
     const run = await must(environment, McpToolName.TestEnvironmentPrepare, { checks: [probe] });
     expect(run.environment).toMatchObject({ verified: false, readyStatus: 200 });
@@ -331,8 +379,28 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     expect(outsideCalls).toBe(0);
     expect(requests).not.toContain('POST /private');
     expect(requests).toContain('GET /items/item-1');
+    // 即使只回传空清单，功能步骤也必须拒绝。修正提交不得重新执行已完成的 HTTP 操作。
+    const requestsBeforeSubmission = [...requests];
+    const summary = '执行完成';
+    const rejected = await call(execute, McpToolName.SubmitResult, { summary, requirement_results: [] });
+    expect(rejected.body).toMatchObject({
+      code: ErrorCode.RequirementResultsInvalid,
+      message: expect.stringMatching(/remove requirement_results.*empty/i),
+      details: { issues: [{ path: ['requirement_results'] }] },
+      guide: { remove: ['requirement_results'], example: { summary } },
+    });
+    const correction = await must(execute, McpToolName.GetSubmissionGuide);
+    expect(correction.lastRejection).toMatchObject({ fields: ['requirement_results'] });
+    expect(correction.allowed).not.toContain('requirement_results');
+    expect(correction.example).not.toHaveProperty('requirement_results');
+    expect(correction.example).toEqual({ summary });
+    expect(correction.parameters).toMatchObject({
+      handoff: expect.stringContaining(`at most ${NODE_HANDOFF_ITEMS_MAX}`),
+    });
+    expect(correction.instructions).toMatch(/test_case_run.*omit requirement_results.*empty/i);
     const report = next(FUNCTIONAL_TEST_NODE.Report);
-    await must(execute, McpToolName.SubmitResult, { summary: '执行完成' });
+    await must(execute, McpToolName.SubmitResult, { summary });
+    expect(requests).toEqual(requestsBeforeSubmission);
     const input = {
       runId: run.id,
       executionIds: ['v1', 'v2', 'defect', 'scope', 'redirect', 'reset', 'redirect-write'],
@@ -576,6 +644,8 @@ createServer((req, res) => {
     const environment = stage(FUNCTIONAL_TEST_NODE.Environment);
     await must(authorId, McpToolName.SubmitResult, { summary: '已保存用例' });
     const prepId = (await environment).attempt.id;
+    const startup = await must(prepId, McpToolName.GetSubmissionGuide);
+    expect(startup.instructions).toMatch(/test_ide_configurations.*launch/i);
     await mkdir(join(repo.path, '.idea'), { recursive: true });
     await writeFile(
       join(repo.path, '.idea/workspace.xml'),

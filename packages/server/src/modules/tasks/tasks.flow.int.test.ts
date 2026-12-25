@@ -200,7 +200,13 @@ describe('任务主链路（新功能开发）', () => {
     t.fake.enqueue(script().edit('GREET.md', '# greet\n').callTool('submit_result', { summary: 'Documented' }), {
       title: '· docs',
     });
-    t.fake.enqueue(script().callTool('submit_result', { summary: 'All checks pass' }), { title: '· 整体验证' });
+    t.fake.enqueue(
+      script()
+        .callTool('get_task_context')
+        .callTool('get_submission_guide')
+        .callTool('submit_result', { summary: 'All checks pass' }),
+      { title: '· 整体验证' },
+    );
     t.fake.enqueue(script().callTool('submit_review', { verdict: 'pass', summary: 'Complete' }), {
       agent: 'aw-reviewer',
     });
@@ -210,6 +216,13 @@ describe('任务主链路（新功能开发）', () => {
     expect(created).toMatchObject({ key: 'T-1', title: 'Add a greeting module', status: 'preparing' });
     await review;
     await t.fake.settled();
+    const context = t.fake.toolCalls.findLast((call) => call.name === 'get_task_context')?.result;
+    const submission = {
+      tool: 'submit_result',
+      allowed: ['summary', 'changes', 'assumptions', 'notes', 'handoff', 'self_check'],
+    };
+    expect(context).toMatchObject({ node: { key: 'final_verify' }, submission });
+    expect(t.fake.toolCalls.find((call) => call.name === 'get_submission_guide')?.result).toMatchObject(submission);
     expect(command).not.toHaveBeenCalled();
     expect(t.fake.prompts.every((prompt) => prompt.text.trim() !== '')).toBe(true);
 

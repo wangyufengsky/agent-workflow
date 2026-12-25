@@ -16,7 +16,7 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | --- | --- | --- | --- | --- | --- |
 | 单元 | Vitest | 纯逻辑：状态机表、计划校验、调度决策函数、git 输出解析器、配置生成、检查点解析、错误映射、主题对比度 | 无 IO | 被测文件旁 `*.test.ts` | `pnpm test` |
 | 集成 | Vitest | 模块 service 与 HTTP/MCP 接口：从 API 或 MCP 调用到数据库与 Git 结果 | 真实 SQLite（临时文件）、真实 git（临时仓库）、Docker 中的真实 MySQL（项目数据库，需本机 Docker；PostgreSQL、openGauss、SQL Server 可选，24 §7）、FakeOpencode、假 Hosting 服务 | `*.int.test.ts` | `pnpm test:int` |
-| opencode 集成 | Vitest，标记 `@opencode` | runtime 托管、配置注入、插件、事件解析 | 本机真实 opencode 1.19.0，**不调用模型**（只启动、读配置、建会话、发 `noReply` 消息）；唯一例外是 bridge 插件测试（只有模型能让 opencode 调用工具），用免费模型 `TEST_MODEL`（默认 `opencode-go/deepseek-v4.1-flash`，D62）。需要 opencode 运行工具但不必调用模型的测试（如 `opencode.permissions.oc.test.ts` 检查 bash 规则在真实 opencode 上的判定，`opencode.ripgrep.oc.test.ts` 在离线环境分别检查执行者的原生 skill 与主会话的目录、指南和业务操作定义），用测试内的本地 OpenAI 兼容服务按脚本返回工具调用（opencode 内置 `@ai-sdk/openai-compatible`，经 `OPENCODE_CONFIG` 指向的临时配置注册）。测试文件串行运行（`fileParallelism: false`）：每个文件托管自己的 opencode，共用用户的 opencode 数据库，同时启动时会因「database is locked」退出 | `*.oc.test.ts` | `pnpm test:oc`（先构建插件） |
+| opencode 集成 | Vitest，标记 `@opencode` | runtime 托管、配置注入、插件、事件解析 | 本机真实 opencode 1.19.0。运行时用例可只启动、读配置、建会话、发 `noReply` 消息。`mcp.bridge.oc.test.ts` 会使用真实 `TEST_MODEL`（默认 `opencode-go/deepseek-v4.1-flash`，可用 `AW_OC_TEST_MODEL` 指定），需有相应登录和可用额度。需要 opencode 运行工具但不必调用模型的测试（如 `opencode.permissions.oc.test.ts` 检查 bash 规则在真实 opencode 上的判定，`opencode.ripgrep.oc.test.ts` 在离线环境分别检查执行者的原生 skill 与主会话的目录、指南和业务操作定义），用测试内的本地 OpenAI 兼容服务按脚本返回工具调用（opencode 内置 `@ai-sdk/openai-compatible`，经 `OPENCODE_CONFIG` 指向的临时配置注册）。测试文件串行运行（`fileParallelism: false`）。每个文件托管自己的 opencode。共用数据库并发启动可能报 `database is locked`。应用临时目录与原生会话库分别隔离，运行前可将 `OPENCODE_DB` 指向专用临时文件 | `*.oc.test.ts` | `pnpm test:oc`（先构建插件） |
 | E2E | Playwright | 关键用户旅程（§5） | 浏览器模式：后端 + FakeOpencode，后端托管构建出的前端（不经 Vite 开发服务器，17 §4.1）；后端由 global setup（`e2e/global-setup.ts`）启动，监听系统分配的端口并回报，多个 worktree 可同时运行（`AW_DEV_API_PORT` 可指定端口，D78）；Electron 模式：打包产物 | `e2e/` | `pnpm e2e` / `pnpm e2e:electron` |
 | live | Vitest，标记 `@live` | 真实模型跑内置流程 | 真实 opencode + 模型 + 示例仓库 | `live/` | `pnpm test:live`（手动，不进 CI） |
 | 性能 | Playwright（`playwright.perf.config.ts`） | M6-02 的三项实测：20 节点计划画布的帧率、5 MB 会话流的首屏时间、10 个并发任务时的帧率与长任务；只输出数字到 `perf-results/`（不提交），不作通过/失败门槛 | 生产构建的前端 + 开发模式后端（FakeOpencode） | `e2e/*.perf.spec.ts` | `pnpm perf`（手动） |
@@ -87,7 +87,7 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | J40 | 自定义组合模板（34 §15.6，N-11，`initiative-templates.browser.spec.ts`）：需求计划页「存为模板」打开预填的新建页，缺 `{{requirement}}` 时列出问题、不能保存，改出占位符后保存 → 列表里是「自定义」、阶段链正确；复制内置「设计后开发」→ 名称带「（副本）」→ 保存 → 删除；主页「直接开始」面板的「自定义」下有自定义模板，选中切到「开始 · 模板名」 | 浏览器 |
 | J39 | 在复制的「修 Bug」里插入「清理告警」的步骤（对话框不列自己与 AI 规划的流程；`fix` 重名成 `fix_2`）→ 保存后模板为 locate → fix → inventory → fix_2 → 用它跑通四个步骤（34 §15.7，N-12，`pro-workflow.browser.spec.ts`） | 浏览器 |
 | J9 | 统一界面切换全部主题（含主页的「开始任务」模式与主页对话（28）、新建批量任务、批量视图与其确认对话框、批量任务列表，新建定时任务、定时任务页与删除对话框、定时任务列表、修改页，会话流的「正在思考」、上翻后「回到最新」、步骤结束后收起与展开，25），全部页面（含 Git 工作台的提交详情、AI 审查、改动、分支、合并与推送对话框，添加项目时为没有 Git 的目录初始化的确认 `projects-git-init`，D153）可打开无报错、无对比度（axe `color-contrast`）与横向溢出问题（1280 宽）；每套主题一个用例（标签 `@walkthrough`，CI 按主题分片），截图写到 `screenshots/walkthrough/<主题>/`（不提交，`AW_WALKTHROUGH_DIR` 可改）供人工走查（`walkthrough.browser.spec.ts`，M6-01） | 浏览器 |
-| J10 | 打包应用：引导页 → 添加项目 → J1 精简版（修 Bug，示例仓库 `ts-stats`）；运行中退出重开 → 任务继续完成，被打断的尝试为 `interrupted` 且步骤重跑。真实 opencode 与免费模型 `TEST_MODEL`（生产包里没有 FakeOpencode），每次用全新的用户数据目录；`AW_E2E_EXECUTABLE` 指向打包后的可执行文件（如 dmg 挂载副本） | Electron |
+| J10 | 打包应用：引导页 → 添加项目 → J1 精简版（修 Bug，示例仓库 `ts-stats`）；运行中退出重开 → 任务继续完成，被打断的尝试为 `interrupted` 且步骤重跑。真实 opencode 与测试模型 `TEST_MODEL`（生产包里没有 FakeOpencode），每次用全新的用户数据目录；`AW_E2E_EXECUTABLE` 指向打包后的可执行文件（如 dmg 挂载副本） | Electron |
 | OF-08 至 OF-10 | [Excel 脚本](39-office-files.md#18-excel-批量脚本)。上传、切换可见性、试算、下载宽表、保存并重绑模板。另用独立 Electron 用户目录、真实模型、示例 Skill 和 Java CLI 核验审批和回填 | 浏览器与 Electron |
 | J11 | 对助手说开始任务 → 确认卡片 → 任务运行（v1.1，`shell-assistant.browser.spec.ts`；同文件另有主页建议 → 对话显示在主页、`open_page` 带用户离开时面板接着显示对话（D112）、「总是允许」→ 设置页撤销、确认卡片参数为名称与中文标签、面板浮层不改变页面宽度、reduced-motion 下开合的冒烟；J9 另截助手的对话、工作中、欢迎与操作详情展开状态，D84；助手画图见 J36） | 浏览器 |
 | J12 | 知识问答：提问 → 研究过程（检索、读取）→ 带引用的回答 → 点击引用看原文（高亮、下一处、Esc）→ 续问 → 对话记录中回到对话（v1.1，`project-knowledge.browser.spec.ts`；FakeOpencode 的 `tool` 步骤报告只读的原生工具调用） | 浏览器 |
@@ -159,9 +159,13 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - 在 `pnpm build` 后运行 `AW_COLLABORATION_LIVE=1 pnpm exec playwright test collaboration-journey.electron --project electron`。依照 J10 使用本机 OpenCode 登录与 `TEST_MODEL`，可通过 `AW_OC_TEST_MODEL` 指定可用模型。桌面使用临时数据。先用受控模型建立两份调查材料、两页文稿与 T-17，再让真实模型在主助手侧栏核对、修订，回到主会话把两项调查整理成验收清单，最后查询进度。核查实际消息、来源链接、审批、修订目标、保存结果、未改页面和待答 ID。将 Playwright 的 `journey.json` 和截图留作本地证据。
 - 用 `pnpm test:live live/assistant-related-work.live.test.ts live/assistant-delegation.live.test.ts` 在独立会话核对按需查询、原子会话追问、原知识问答引用，以及两个草稿同样符合时只问一次并按用户补充的目标申请启动。
 
+桌面连续旅程按真实可见工具执行。只读委派用 `session_spawn` 与 `expectedOutput`，知识、文稿、任务及浏览器走 `app_call`。日常工作台核对父会话实际收到的下级消息和原文。C05 在直接开发目录合并前，先核对原讨论收到待合并通知并结束该轮，避免与主目录的写入占用竞争。交付后按提交号核对另一条回执。浏览器新委派沿用同一入口，旧 `delegate_work` 单独验证授权记录兼容。
+
 - `daily-workbench.electron.spec.ts` 用模型请求里真实的网页附件复验只读子会话、汇总和转任务。检查用户原件、工作目录和任务验证结果。
 - `collaboration-journey.electron.spec.ts` 用空数据目录、真实 OpenCode、脚本模型、临时 Git 项目及本机网站。由用户输入发起两项委派、一次知识问答、一份 PPT 和一个任务。核对完整旅程中的协作数、待处理、来源、任务回跳、网页交还、重启和另一副本删除来源后的业务数据。
 - 旧库用实施前代码在临时目录生成，停机后成套复制数据库、会话和附件。在升级副本检查来源跨页、浏览排除、归档、委派和设置，核对原文件与附件摘要。结构不兼容时，用原版本和同一时点的完整副本验证恢复，单独保留新版本的增量。
+
+版本审查用两个真实起点验证即时纠错、重新读取指引与后续草稿一致。待验收的报告与已完成结论分开，驳回后新草稿不显示旧版。带清单返工时主会话回传摘要须有最新结论和核验意见。功能测试用双服务夹具区分合法缺省、指定非默认目标和拼错目标，检查落库服务、写入规则及拒绝时零副作用。
 
 ## 6. live 测试
 
@@ -175,15 +179,20 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - 示例仓库：`live/fixtures/` 下的小项目，各带一个已知缺陷和一个功能需求：`ts-stats`（TypeScript + `node --test`，M3-12）；`java-inventory`（Java 17 + Maven + JUnit 5，M6-05）。说明见 `live/fixtures/README.md`。
 - M3-12 冒烟 `live/smoke.live.test.ts`：`bugfix` 与 `feature` 各跑一次，报告写到 `live/reports/smoke-<时间>.json`（尝试、提醒次数、用量、`submit_*` 调用成败）。
 - 用例（M6-05 `live/workflows.live.test.ts`，与冒烟合起来）：内置流程各一次（Java 项目上的修 Bug、代码审查、重构、方案设计、详细设计，TypeScript 项目上的新功能、补单测、修 Bug、版本比对审查、清理告警、需求拆解，`todo-web` 上的安全审查；版本比对审查与清理告警用 `runTask` 的 `history` 选项预置带日期的提交）；统计 `submit_*` 调用成功率、尝试次数、耗时、成本，输出报告到 `live/reports/`。另有 `mcp-errors.live.test.ts`（工具错误码让模型改正计划，01 §5 第 7 条）与 `permissions.live.test.ts`（只读会话的 bash 规则在真实 opencode 上的效果，D63）。辅助代码在 `live/live-app.ts`；各套件依次运行（`fileParallelism: false`）。
-- 浏览器 `live/browser.live.test.ts`（v1.3 B1 的完成标准，29 §13）：示例仓库 `todo-web`（零依赖的 Node 静态服务器），新功能流程给页面加「清空」按钮并在页面预览里验证；默认免费模型（能看图）与一个没有图片输入的模型（`AW_LIVE_TEXT_MODEL`，默认 `opencode-go/glm-5.3`）各跑一次，断言任务到待合并、会话里有成功的 `browser_open` 与 `browser_click`。浏览器用开发宿主（playwright-core 的 Chromium）。
-- 浏览器读取 `live/browser-reading.live.test.ts`（v1.3 B3 的完成标准，29 §13）：默认免费模型。知识问答打开网络开关，研究员用浏览器读一个要执行脚本才显示正文的本地网页并引用它，断言回答通过且 `web` 引用的摘录含页面正文；助手在任务页启动预览（确认卡片）并打开预览页签，测试扮演界面打开用户的预览并关联、把预览导航到报错的 `/broken`（`/` 保持干净，任务的页面体检才能通过），再问「这个页面为什么报错」，断言调用了 `browser_read` 且回复含控制台错误。报告写到 `live/reports/assistant-browser-reading-<时间>/`。
+- 浏览器 `live/browser.live.test.ts`（v1.3 B1 的完成标准，29 §13）：示例仓库 `todo-web`（零依赖的 Node 静态服务器），新功能流程给页面加「清空」按钮并在页面预览里验证；默认测试模型（能看图）与一个没有图片输入的模型（`AW_LIVE_TEXT_MODEL`，默认 `opencode-go/glm-5.3`）各跑一次，断言任务到待合并、会话里有成功的 `browser_open` 与 `browser_click`。浏览器用开发宿主（playwright-core 的 Chromium）。
+- 浏览器读取 `live/browser-reading.live.test.ts`（v1.3 B3 的完成标准，29 §13）：默认测试模型。知识问答打开网络开关，研究员用浏览器读一个要执行脚本才显示正文的本地网页并引用它，断言回答通过且 `web` 引用的摘录含页面正文；助手在任务页启动预览（确认卡片）并打开预览页签，测试扮演界面打开用户的预览并关联、把预览导航到报错的 `/broken`（`/` 保持干净，任务的页面体检才能通过），再问「这个页面为什么报错」，断言调用了 `browser_read` 且回复含控制台错误。报告写到 `live/reports/assistant-browser-reading-<时间>/`。
 - 团队 `live/team.live.test.ts`（T-04、T-06）：`ts-stats` 上一位成员的两个提交，真实模型生成成员分析，断言分析完成、报告引用的都是这位成员的提交并通过校验；助手在团队页被问「近 30 天谁提交最多？谁表现最好？」，断言调用了 `team_summary`、回复含成员名，回复写到 `live/reports/team-assistant-<时间>.json` 供人看是否打分排名；再让助手分析一位成员、确认卡片后真实模型分析，结束后断言助手转述了报告并附成员页链接（`team-assistant-analysis-<时间>.json`）。
 - 应用助手 `live/assistant.live.test.ts`（A-09）：让助手查明天的日期并列出项目，断言调用了 `get_current_time` 与 `projects_list`、回复含明天的日期与项目名，报告写到 `live/reports/assistant-<时间>.json`。
-- 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再让它把内置「修 Bug」流程画成流程图，断言调用了 `show_flowchart` 且至少 3 个节点、2 条连线。报告写到 `live/reports/assistant-charts-<时间>.json`。
+- 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再把内置「修 Bug」流程画成流程图。先取得目标版本的 `workflows_get` 回执，随后用 `show_flowchart` 展示定位根因到修复的有向依赖。允许拆分复现和核验步骤，缺步、缺边、反向均不合格。报告写到 `live/reports/assistant-charts-<时间>.json`。
+- 双服务验收 `live/assistant-project-compound.live.test.ts` 检查指定 IDEA 组合的配置指纹与目标服务，批准前仅有一个请求。两项服务均就绪后验证真实 HTTP 状态、返回字段及报告。`assistant.tool-guides.methods.int.test.ts` 同时检查有无创建权限时的引导。
 - 功能测试 `live/functional-testing.live.test.ts`：导入原用例，用已提交的 OpenAPI 契约纠正转写字段后复测，保留另一个真实失败，核对 Skill、各阶段工具、报告计数和版本。
 - 文档处理 `live/document-processing.live.test.ts`：应用助手和任务评审员分别委派对原附件的条款提取，两端都检查工具回执和结果中的随机条款编号。
 - 识图（U-04，`live/image-analysis.live.test.ts`）：把随机错误码写进 Chromium 生成的 PNG，用纯文本模型提问，断言通过图像处理员返回同一错误码。默认使用 `opencode-go/glm-5.3` 发起，由 `opencode-go/deepseek-v4.1-flash` 读图；可用 `AW_LIVE_TEXT_MODEL`、`AW_LIVE_IMAGE_MODEL` 指定其他模型。
 - 不作为通过/失败的硬门槛（模型有随机性），但内置提示词改动的 PR 必须附 live 报告对比。
+
+真实模型的工具取证按当轮消息与调用号配对。日期要有时钟回执，绘图要核对来源、时间范围和最终系列，文稿要读回文件并核对生成前使用的数据。并行发出的工具不能算作拿到数据后才生成。团队分析逐项核对请求成员、真实提交、报告引用与最终答复。调查按同一个调查 ID、两轮新查询和保存的证据核对，额外失败调用也要计数。用户限制权限时不得批准额外的终端或目录请求来完成测试。
+
+先核对验收脚本自身。可用 `node --test --test-concurrency=1 live/assistant-tool-evidence.test.ts live/assistant-chart-evidence.test.ts live/team-evidence.test.ts live/unified-usage.test.ts live/unified-recovery-audit.test.ts live/unified-presentation-fixture.test.ts` 运行离线反例。只有业务明确依赖前一步结果时，才要求回执早于使用它的请求且两次调用来自不同模型消息。已知正确参数可直接调用。清单查询按读操作计分，拒绝的写请求计入尝试。
 
 ## 7. 编写规则
 
@@ -235,13 +244,25 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - `daily-workbench.electron.spec.ts` 在同一空库走通 50 §1 三段。模型和网站使用测试 HTTP 服务，OpenCode、审批、独立目录、终端、Git 与任务验证命令实际执行。先确认开发对话已打开再选择模型。脚本模型按提示里的执行步骤、评审步骤选择提交工具。
 - `browser-evidence.electron.spec.ts` 和 `browser.evidence.int.test.ts` 核对原生点选、遮罩、失效与接管。`image-analysis.oc.test.ts` 核对截图字节。`task-transfer.browser.spec.ts` 与 `assistant.tasks.int.test.ts` 覆盖取消、重复确认、旧快照、版本漂移和删除来源。
 - `assistant.collaboration.int.test.ts` 覆盖额度、停止、结果、权限与恢复。`opencode.collaboration.oc.test.ts` 验证真实外部服务调用和凭据隔离。`assistant-collaboration.browser.spec.ts` 验证结果汇总、诊断跳转和清除。
-- `opencode.skills.oc.test.ts` 验证生成后导出、另库导入与批准执行。`live/skill-generation.live.test.ts` 另用真实模型生成订单核对包，检查多文件及保存前的库状态，不执行模型生成的代码。`assistant.workspace-activity.int.test.ts` 和 `assistant-workspace-activity.browser.spec.ts` 验证同目录、独立目录和跨项目并行。
+- `opencode.skills.oc.test.ts` 验证生成后导出、另库导入与批准执行。`live/skill-generation.live.test.ts` 另用真实模型生成订单核对包，检查参考、模板与脚本均非空，按文件重新预览并核对保存前的库状态，不执行模型生成的代码。该用例也纳入 `pnpm exec tsc --noEmit -p live/tsconfig.assistant.json`。`assistant.workspace-activity.int.test.ts` 和 `assistant-workspace-activity.browser.spec.ts` 验证同目录、独立目录和跨项目并行。
 
 ## 统一主 Agent 的回归检查
 
-[57B](design/unified-main-agent/verification.md) 的 P1–P6 按已接入范围执行，命令和各阶段结果见[实施记录](design/unified-main-agent/implementation.md)。用 `threeCheckouts` 对比三个真实目录的分支、HEAD、索引、文件与差异。用 `assistant.inventory` 对照注册表与 57D，并在真实 OpenCode 提供方边界量取工具定义。真实模型的流式证据沿用 `startAssistantEvaluation`，核实本轮原生终态、应用事件和 JSONL，额外核对业务效果。
+[57B](design/unified-main-agent/verification.md) 的 P1–P6 按已接入范围执行，各阶段结果见[实施记录](design/unified-main-agent/implementation.md)，同一版的实测与复跑命令见[联合验收](design/unified-main-agent/acceptance.md)。用 `threeCheckouts` 对比三个真实目录的分支、HEAD、索引、文件与差异。用 `assistant.inventory` 对照注册表与 57D，并在真实 OpenCode 提供方边界量取工具定义。真实模型的流式证据沿用 `startAssistantEvaluation`，核实本轮原生终态、应用事件和 JSONL，额外核对业务效果。
+
+`assistant.int.test.ts` 对照普通会话、另一项目页面和同仓三份检出，核对实际系统提示。页面和会话应保留项目名和 ID，隔离开发只带当前检出的路径和分支。`assistant.tool-guides.int.test.ts` 覆盖项目名与中文分词混搜及部分可见范围。
+
+用 `assistant.review-guide.oc.test.ts` 检查项目与 Build 第一次按需加载审查方法和下一轮真实请求里的正文份数。T04 用同一句口语分别走 Flash。项目只有主目录时，确认前再建两棵工作树，原卡保持指向。项目有多份待审改动时，须先列分支询问用户，不运行 Shell。Build 默认使用当前工作区。三种情况下都要核对批准前的目标、审批后实际检出、专员证据和其他目录未变。T05 在 `assistant.review-approval.int.test.ts` 核对换分支、重试、换目标与释放后的证据。P4 区分按旧名调用失败和使用当前入口、有效参数却被角色规则拒绝。T06 让只读下级在完全访问下实际尝试原生写入、编辑和 Shell，并检查磁盘。T16 的 `opencode.compaction.oc.test.ts` 用回传固定计量的脚本端点，在同一会话增减真实 stdio 工具，对照每次请求与上下文详情，检查只有超过可用窗口才交接。
 
 `assistant.turn-context.int.test.ts` 要同时验证用户轮与真实出站队列唤醒、计划/委派、模型额度排队、用户 Skill 版本和撤权。检查发送给 OpenCode 的实际目录、会话、角色、回合来源与本轮授权。项目删除后，普通对话保留旧归属并可继续，已绑定工作区的历史仍可读，新的开发请求须返回工作区不可用。`assistant-context.live.test.ts` 另核对跨会话文件、附件、拒绝访问与停止后立即续聊。
+
+T03 用 `node --test live/unified-recovery-audit.test.ts` 核对计分，再以相同的插件构建运行 `node --test live/unified-recovery.test.ts`。用两个项目各一份真实历史和独立随机的阻塞、次要工单号。核对首轮澄清、次轮指定的项目、报告及阻塞项，不能凭空报号。允许沿用首轮已读的完整回执。两轮之间新增报告的六题查询仍须重新读取。逐轮以首次对外发布的空闲状态区分迟到事件，最后核对原生回复与应用回执。
+
+单槽委派的真实模型验收由子会话读取临时仓库随机编号。发起用户轮前订阅，按父会话最后一个应用回合的原生消息、文字片段、操作和步骤核对用户所见答复。空闲事件和内容可能先后到达，分别记录空闲时是否收到编号、后续条数和最终结果。错误仅记代码，不在报告中复制正文或随机编号。
+
+运行 `pnpm build:plugin` 后，六题用 `node --test --test-concurrency=1 live/unified-agent.test.ts`。检查原生尝试、业务回执、真实任务和审批数量，清单查询按读操作记录，六题结束无遗留等待。草稿题不能多建知识线程。业务断言提前失败仍收集下级回传。按物理会话核对专员消耗，重复尝试分别判定结果。若 `accounting.complete` 为假，单列未被原生消息覆盖的步骤和压缩，未知项不能作零处理。
+
+T14 先运行 `node --test live/unified-presentation-fixture.test.ts`，再单独运行 `node --test live/unified-presentation.test.ts`。重启后从原页面提问，核对来自子会话与关联问答的两个独立编号，首轮只查。切换到同名文稿后再说“按刚才的结论改”，审批前后都核对原文稿、原页、第三页和待办。
 
 ## 57C 旧目录与重启
 
@@ -263,6 +284,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 真实后端重启时，进程报告监听端口早于 OpenCode 就绪。先订阅 SSE，再读运行时快照，需要时等 `runtime.updated`，最后用实际 API 和子进程观察验证。不能用默认轮询窗口推断启动成败。
 
 专员队列和发出第一条提示之间还有跨进程等待。在原生会话创建期间撤销信任，或将工作树同路径完整替换，均需验证创建已发生、提示 0 条、尝试失败且释放模型名额。复用原会话需在权限恢复后核验。
+
+用真实 OpenCode 和脚本化提供方区分目录访问的自动拒绝和用户拒绝编辑。前者要保留工具失败和自动拒绝的记录，下一次请求包含拒绝原因且不含目标文件正文，最终回复可见。后者拒绝后不再发起推理。核对目标文件、索引、分支和未跟踪文件不变。
 
 同一主会话的 `assistant.role-permissions.oc.test.ts` 核对建议开发、同目录复用、只读与自定义角色切换、外部 MCP 授权撤销、原生规则尾部变化和重启。逐轮核对实际提供方工具、磁盘写入、提权请求和物理权限数量。
 
@@ -290,6 +313,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 
 ### 正式任务检出回归
 
+`assistant.project-starts.int.test.ts` 在通用、项目和独立开发会话中核对正式任务、批量、拆解、定时任务的项目。无绑定、页面与会话不一致、空值、错名和显式越界分别验收。检查批准对象、独立基准及三份真实检出。子会话另检跨项目委派。
+
 交付到另一棵检出时，用含相同提交和分支的独立克隆分别在预检前、进入合并后替换原路径。验证两仓库的分支、文件、索引和任务状态，另测合法链接检出、工作台复核期间切换分支和临时目标被替换后的清理。
 
 在同一 SHA 换分支、旧侧游离到另一提交、修改 Git 回链、抢占保留分支和恢复路径。验证拒绝放行、可拒绝原审批、其他任务继续。交付等待期间分别更换来源提交、写未跟踪文件、切换目标分支与修改索引。检查实际提交、目录、索引及错误状态。变基正例还要核对工作树移除和分支清理。
@@ -316,6 +341,8 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 ### 子会话与回执
 
+会话栏待办计数用 `personal-workbench-badge.browser.spec.ts` 固定浏览器本地日期，从接口写入不同日期和状态的待办，断言另一入口更新后实时增减及清零。进入会话不请求完整工作日或活动，打开工作台后核对昨日未完与完成记录。
+
 个人工作台用已选择项目的主会话实际追加并读取临时工作志。用同一父级发出的隔离 Build 委派依次搜索、描述、按已知名称读写。核对无越界结果、无审批卡、工作志不变。57D 同时与工作台公开操作和委派规则逐项对照。子会话结束后验证详情、列表与手选权限一致，受限方法在发出新消息前被拒，已授权方法仍可手选。助手笔记校验缺失追加标记时的错误、明确追加前后的正文、确认次数和页面编辑。
 
 用真实 Git 与 SQLite 验证共享写队列、单槽两项委派和一次追问。原目录失效、目标推进、冲突和活动后代须同时核对父树、子树和无关检出。合回后另测清理失败、忽略文件及未应用的暂存内容。模拟断线时保留数据目录并重建服务。分别核对请求、消息的收发者、业务副作用、待办、子会话与结果个数，覆盖回执事件丢失、旧版已完结回合缺委派终态以及同毫秒相邻两轮。
@@ -340,7 +367,7 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 自然确认和高级入口都从真实输入区操作。用同仓库另一工作区的 `post-checkout` 持有锁，页面停止后才放行，检查提示、原草稿、分支和后续发送。在主页和侧栏保存与修改自定义角色，检查草稿不变、消息零发送，再用快捷键发送一次。验证刷新、旧链接、切换工作方式、保留草稿与项目间选择隔离。另开同目录对话和独立工作区，核对占用、切分支及游离提交后的交付选项。检查明暗主题、键盘返回焦点、窗口最小尺寸和长路径。
 
-交付验证用本地裸仓库和实际分支。先换主目录分支后批准，再分别保持位置、排队期间切回原分支、推进来源、推进合并目标、换远端。核对两份远端引用、目标提交、模型输入、工作区和模型名额。保留旧客户端不带来源的请求。
+交付验证用本地裸仓库和实际分支。仅本地修改和仅提交都验证本轮目录内文件可编辑，混入目录外路径或 Git 元数据时仍须询问，额外推送保持待确认，下一轮恢复原权限。先换主目录分支后批准，再分别保持位置、排队期间切回原分支、推进来源、推进合并目标、换远端。核对两份远端引用、目标提交、模型输入、工作区和模型名额。保留旧客户端不带来源的请求。
 
 交付核对尚未结束时停止，或在收到独立应用通知后发现交付来源过期，检查停止结果、下一轮可用性和模型名额。订阅会话事件，核对准备时已忙碌、上一条写入仍在收尾而无法入队时恢复空闲。
 
@@ -351,3 +378,15 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 工作区阅读与分屏回归使用 `workspace-acceptance.browser.spec.ts` 和 `workspace-results.browser.spec.ts`。保留与新建入口同名的历史，展开长列表后分别确认两者。最小窗口以键盘打开 PPT 封面编辑器，标题与保存按钮完整可见。切页、保存与全屏切换按原页分别核对草稿。
 
 外部 MCP 用隔离 SQLite、临时目录、真实 stdio 与本机 HTTP 清单检查旧库绑定、父级撤权、同名服务换目录或目标、清单竞争与分支间的独立授权。原生会话创建时暂停，改变授权，核对请求送达时的真实权限。用 OpenCode 本机端点逐轮比较工具定义字节与插件预算，同时检查连接身份、取消、媒体的会话归属和退出后的模型槽。真实 Electron 在工具页切换角色，验证停用与保留其他授权。
+
+正式任务的审查流程用 `tasks.code-review.int.test.ts` 核对实际交给评审员的步骤含有方法名称、错误位置被拒和有效发现落库。用临时 Git 仓库核对指定其他分支、任务启动后基础分支推进、草稿纠错与按反馈修订。用冻结的旧版定义和自定义副本检查提交方式不变。
+
+用 `tasks.version-review.int.test.ts` 验证编辑计划可保留审查并增补工作，替换审查和跳过首审、返工均被拒，重试后提交新的报告。`pro-plan.browser.spec.ts` 检查撤销删除和两种主题下的校验反馈，失败的审查只能重跑。普通步骤保留跳过能力。版本审查提交漏填摘要时，不得把仅通过格式校验的 SHA 记作已验证起点。
+
+真实版本审查另在 `live/workflows.live.test.ts` 核对成功的原生 Skill 回执，与任务检出上的 Git 起点和终点逐一比对，只报告修改过的文件。
+
+项目设计的单章生成覆盖普通与内置交易模板。通过 MCP 传错章节后，核对新查询与拒绝结果中的示例仍指向原目标。临时源码与示例对应，提交后读回章节、源码、图和引用。退款样例按手选与 AI 大纲两条路径检查档案有证据、关联自己章节的非空独立业务流程图，不能把调用外部网关推断成已实现资源事务。
+
+多章交易大纲另覆盖自定章重复认领文件的拒绝、重查指引和后续改写。移除重复归属后，交易、关联图和引用必须保留。生成中项目失效时检验原业务错误码。
+
+需求计划的真实附文档入口用独立临时仓库，显示名称须与用户点名一致。比对发送前后的计划和任务记录，确认恰好一张待批准卡引用目标项目和本轮附件。对额外的原生命令或目录审批立即报告失败，不能自动放行。
