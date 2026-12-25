@@ -142,6 +142,7 @@ import {
   type TasksService,
 } from './modules/tasks/index.ts';
 import { createTeamModule } from './modules/team/index.ts';
+import { createWorkbenchModule, type WorkbenchService } from './modules/workbench/index.ts';
 import { createWorkflowsModule, type WorkflowsService } from './modules/workflows/index.ts';
 import { createWorktreesModule, type WorktreesService } from './modules/worktrees/index.ts';
 
@@ -202,6 +203,7 @@ export type App = {
     schedules: SchedulesService & { settled(): Promise<void> };
     initiatives: InitiativesService;
     search: SearchService;
+    workbench: WorkbenchService & { settled(): Promise<void> };
     mcpServers: McpServersService;
   };
   /** Bearer token of the execution MCP at `/mcp/exec`. */
@@ -1029,6 +1031,20 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   browser.registerRoutes(server);
   attachments.registerRoutes(server);
   decks.registerRoutes(server);
+  const workbench = createWorkbenchModule({
+    db: database.db,
+    unit,
+    clock,
+    log,
+    timeZone,
+    projects: projects.service,
+    settings: settings.service,
+    events,
+  });
+  server.addHook('preClose', async () => {
+    workbench.scheduler.stop();
+    await workbench.scheduler.settled();
+  });
   const operations: OperationImpl[] = [
     implement(getAssistantContextOp, ({ id }) => inspectContext(assistant.service.contextSource(id))),
     implement(getAttemptContextOp, ({ id }) => inspectContext(attempts.service.contextSource(id))),
@@ -1039,6 +1055,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...credentials.operations,
     ...mcpServers.operations,
     ...search.operations,
+    ...workbench.operations,
     ...storage.operations,
     ...projects.operations,
     ...projectModules.operations,
@@ -1166,6 +1183,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       schedules: { ...schedules.service, settled: schedules.timer.settled },
       initiatives: initiatives.service,
       search: search.service,
+      workbench: { ...workbench.service, settled: workbench.scheduler.settled },
       mcpServers: mcpServers.service,
     },
     mcpToken,
@@ -1177,6 +1195,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       scheduler.start();
       // Schedules missed while the app was closed are due now and run once (22 §4).
       schedules.timer.start();
+      workbench.scheduler.start();
       await attachments.service.startCleanup();
       await startHostedRuntime();
       await databaseInvestigations.cleanup();

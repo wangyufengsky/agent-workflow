@@ -1,0 +1,340 @@
+import { existsSync } from 'node:fs';
+import {
+  WORKBENCH_ACTIVITY_MAX_ITEMS,
+  type WorkbenchActivityItemDTO,
+  WorkbenchActivityKind,
+  type WorkbenchActivityResponse,
+} from '@aw/shared';
+import { sql } from 'drizzle-orm';
+import type { Db } from '../../core/db/database.ts';
+import type { Logger } from '../../core/logger.ts';
+import { runGit } from '../git/index.ts';
+import type { ProjectsService } from '../projects/index.ts';
+import type { SettingsService } from '../settings/index.ts';
+import { formatDateInTz, formatTimeInTz, periodBoundsMs } from './workbench.date.ts';
+import type { WorkbenchRepo } from './workbench.repo.ts';
+
+type ActivityDeps = {
+  db: Db;
+  repo: WorkbenchRepo;
+  projects: ProjectsService;
+  settings: SettingsService;
+  timeZone: string;
+  log: Logger;
+};
+
+async function readRepoOwnEmail(repoPath: string, fallback: string | null): Promise<string | null> {
+  if (fallback) return fallback.toLowerCase();
+  try {
+    const res = await runGit(['config', '--get', 'user.email'], { cwd: repoPath, okExitCodes: [0, 1] });
+    const email = res.stdout.trim();
+    return email ? email.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readProjectCommits(
+  repoPath: string,
+  projectId: string,
+  projectName: string,
+  startMs: number,
+  endMs: number,
+  ownEmail: string | null,
+  timeZone: string,
+  log: Logger,
+): Promise<WorkbenchActivityItemDTO[]> {
+  if (!existsSync(repoPath)) return [];
+  try {
+    const since = new Date(startMs).toISOString();
+    const until = new Date(endMs).toISOString();
+    const res = await runGit(
+      [
+        'log',
+        `--since=${since}`,
+        `--until=${until}`,
+        '--no-merges',
+        '--format=%H%x1f%ae%x1f%at%x1f%s',
+        '--shortstat',
+        '-n',
+        '100',
+      ],
+      { cwd: repoPath, okExitCodes: [0, 128] },
+    );
+    if (res.exitCode !== 0 || !res.stdout.trim()) return [];
+    const lines = res.stdout.split('\n');
+    const items: WorkbenchActivityItemDTO[] = [];
+    let pending: { sha: string; email: string; at: number; subject: string } | null = null;
+    const flush = (stat: string) => {
+      if (!pending) return;
+      if (ownEmail && pending.email.toLowerCase() !== ownEmail) {
+        pending = null;
+        return;
+      }
+      const shortSha = pending.sha.slice(0, 7);
+      items.push({
+        key: `commit:${projectId}:${shortSha}`,
+        kind: WorkbenchActivityKind.Commit,
+        at: pending.at,
+        date: formatDateInTz(pending.at, timeZone),
+        time: formatTimeInTz(pending.at, timeZone),
+        projectId,
+        projectName,
+        ref: shortSha,
+        title: pending.subject,
+        summary: stat ? `提交 ${shortSha} · ${stat.trim()}` : `提交 ${shortSha}`,
+        excluded: false,
+      });
+      pending = null;
+    };
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.includes('\x1f')) {
+        flush('');
+        const [sha, email, atSec, subject] = line.split('\x1f');
+        if (!sha || !atSec) continue;
+        pending = {
+          sha,
+          email: email ?? '',
+          at: Number(atSec) * 1000,
+          subject: subject ?? '(no message)',
+        };
+      } else if (pending) {
+        flush(line);
+      }
+    }
+    flush('');
+    return items;
+  } catch (err) {
+    log.warn({ err, projectId }, 'workbench git log skipped');
+    return [];
+  }
+}
+
+export function createWorkbenchActivity(deps: ActivityDeps) {
+  return async function aggregateActivity(input: {
+    from: string;
+    to: string;
+    projectIds?: string[];
+    includeExcluded?: boolean;
+  }): Promise<WorkbenchActivityResponse> {
+    const { from, to, includeExcluded = true } = input;
+    const { startMs, endMs } = periodBoundsMs(from, to, deps.timeZone);
+    const projectFilter = input.projectIds?.length ? new Set(input.projectIds) : null;
+    const projectList = deps.projects.list().filter((p) => !projectFilter || projectFilter.has(p.id));
+    const projectNames = new Map(projectList.map((p) => [p.id, p.name]));
+
+    const excluded = new Set<string>();
+    for (const j of deps.repo.listJournalsInRange(from, to)) {
+      for (const k of j.excludedActivityKeys) excluded.add(k);
+    }
+
+    const items: WorkbenchActivityItemDTO[] = [];
+    const pushItem = (item: Omit<WorkbenchActivityItemDTO, 'excluded'>) => {
+      if (projectFilter && item.projectId && !projectFilter.has(item.projectId)) return;
+      if (projectFilter && !item.projectId) return;
+      const isEx = excluded.has(item.key);
+      if (isEx && !includeExcluded) return;
+      items.push({ ...item, excluded: isEx });
+    };
+
+    // 1. Tasks
+    const taskRows = deps.db.all<{
+      id: string;
+      key: string;
+      projectId: string;
+      title: string;
+      status: string;
+      updatedAt: number;
+    }>(sql`
+      SELECT id, key, project_id AS projectId, title, status, updated_at AS updatedAt
+      FROM tasks
+      WHERE archived_at IS NULL AND updated_at >= ${startMs} AND updated_at <= ${endMs}
+      ORDER BY updated_at DESC
+      LIMIT 100
+    `);
+    for (const t of taskRows) {
+      pushItem({
+        key: `task:${t.id}`,
+        kind: WorkbenchActivityKind.Task,
+        at: t.updatedAt,
+        date: formatDateInTz(t.updatedAt, deps.timeZone),
+        time: formatTimeInTz(t.updatedAt, deps.timeZone),
+        projectId: t.projectId,
+        projectName: projectNames.get(t.projectId) ?? null,
+        ref: t.key,
+        title: `${t.key} ${t.title}`,
+        summary: `状态：${t.status}`,
+      });
+    }
+
+    // 2. Git reviews
+    const reviewRows = deps.db.all<{
+      id: string;
+      projectId: string;
+      label: string;
+      target: string;
+      summary: string | null;
+      createdAt: number;
+      finishedAt: number | null;
+    }>(sql`
+      SELECT id, project_id AS projectId, label, target, summary, created_at AS createdAt, finished_at AS finishedAt
+      FROM git_reviews
+      WHERE created_at >= ${startMs} AND created_at <= ${endMs}
+      ORDER BY created_at DESC
+      LIMIT 50
+    `);
+    for (const r of reviewRows) {
+      const at = r.finishedAt ?? r.createdAt;
+      pushItem({
+        key: `review:${r.id}`,
+        kind: WorkbenchActivityKind.Review,
+        at,
+        date: formatDateInTz(at, deps.timeZone),
+        time: formatTimeInTz(at, deps.timeZone),
+        projectId: r.projectId,
+        projectName: projectNames.get(r.projectId) ?? null,
+        ref: r.label,
+        title: `Git 审查 · ${r.label}`,
+        summary: r.summary ? r.summary.replace(/\s+/g, ' ').slice(0, 90) : `范围：${r.target}`,
+      });
+    }
+
+    // 3. Knowledge Q&A
+    const knowledgeRows = deps.db.all<{ id: string; projectId: string; title: string; updatedAt: number }>(sql`
+      SELECT id, project_id AS projectId, title, updated_at AS updatedAt
+      FROM knowledge_conversations
+      WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}
+      ORDER BY updated_at DESC
+      LIMIT 50
+    `);
+    for (const k of knowledgeRows) {
+      pushItem({
+        key: `knowledge:${k.id}`,
+        kind: WorkbenchActivityKind.Knowledge,
+        at: k.updatedAt,
+        date: formatDateInTz(k.updatedAt, deps.timeZone),
+        time: formatTimeInTz(k.updatedAt, deps.timeZone),
+        projectId: k.projectId,
+        projectName: projectNames.get(k.projectId) ?? null,
+        ref: '知识问答',
+        title: k.title,
+        summary: '项目知识调研',
+      });
+    }
+
+    // 4. Assistant conversations (excluding archived short-lived scheduled runs)
+    const chatRows = deps.db.all<{ id: string; projectId: string | null; title: string; updatedAt: number }>(sql`
+      SELECT id, project_id AS projectId, title, updated_at AS updatedAt
+      FROM assistant_conversations
+      WHERE archived = 0 AND updated_at >= ${startMs} AND updated_at <= ${endMs}
+      ORDER BY updated_at DESC
+      LIMIT 50
+    `);
+    for (const c of chatRows) {
+      pushItem({
+        key: `chat:${c.id}`,
+        kind: WorkbenchActivityKind.Chat,
+        at: c.updatedAt,
+        date: formatDateInTz(c.updatedAt, deps.timeZone),
+        time: formatTimeInTz(c.updatedAt, deps.timeZone),
+        projectId: c.projectId,
+        projectName: c.projectId ? (projectNames.get(c.projectId) ?? null) : null,
+        ref: '会话',
+        title: c.title,
+        summary: '主会话协作',
+      });
+    }
+
+    // 5. Decks (PPT)
+    const deckRows = deps.db.all<{ id: string; projectId: string | null; title: string; updatedAt: number }>(sql`
+      SELECT id, project_id AS projectId, title, updated_at AS updatedAt
+      FROM decks
+      WHERE updated_at >= ${startMs} AND updated_at <= ${endMs}
+      ORDER BY updated_at DESC
+      LIMIT 30
+    `);
+    for (const d of deckRows) {
+      pushItem({
+        key: `deck:${d.id}`,
+        kind: WorkbenchActivityKind.Deck,
+        at: d.updatedAt,
+        date: formatDateInTz(d.updatedAt, deps.timeZone),
+        time: formatTimeInTz(d.updatedAt, deps.timeZone),
+        projectId: d.projectId,
+        projectName: d.projectId ? (projectNames.get(d.projectId) ?? null) : null,
+        ref: 'PPT',
+        title: d.title,
+        summary: '演示文稿更新',
+      });
+    }
+
+    // 6. Own git commits across selected projects (read-only metadata only)
+    const configuredEmail = deps.settings.get('git.commitIdentity')?.email ?? null;
+    const commitLists = await Promise.all(
+      projectList.map(async (p) => {
+        const ownEmail = await readRepoOwnEmail(p.repoPath, configuredEmail);
+        return readProjectCommits(p.repoPath, p.id, p.name, startMs, endMs, ownEmail, deps.timeZone, deps.log);
+      }),
+    );
+    for (const list of commitLists) {
+      for (const c of list) pushItem(c);
+    }
+
+    // 7. Completed todos in range
+    const doneTodos = deps.repo.listTodos({ from, to, status: 'done' });
+    for (const t of doneTodos) {
+      const at = t.completedAt ?? t.updatedAt;
+      pushItem({
+        key: `todo:${t.id}`,
+        kind: WorkbenchActivityKind.Todo,
+        at,
+        date: t.date,
+        time: formatTimeInTz(at, deps.timeZone),
+        projectId: t.projectId,
+        projectName: t.projectId ? (projectNames.get(t.projectId) ?? null) : null,
+        ref: '待办',
+        title: t.title,
+        summary: '已完成待办',
+      });
+    }
+
+    // 8. Notes updated in range
+    const noteList = deps.repo
+      .listNotes()
+      .filter((n) => n.updatedAt >= startMs && n.updatedAt <= endMs)
+      .slice(0, 30);
+    for (const n of noteList) {
+      pushItem({
+        key: `note:${n.id}`,
+        kind: WorkbenchActivityKind.Note,
+        at: n.updatedAt,
+        date: formatDateInTz(n.updatedAt, deps.timeZone),
+        time: formatTimeInTz(n.updatedAt, deps.timeZone),
+        projectId: n.projectId,
+        projectName: n.projectId ? (projectNames.get(n.projectId) ?? null) : null,
+        ref: '笔记',
+        title: n.title,
+        summary: n.content.replace(/\s+/g, ' ').slice(0, 80) || '专题笔记',
+      });
+    }
+
+    items.sort((a, b) => b.at - a.at);
+    const countsByKind: Record<string, number> = {};
+    for (const item of items) {
+      countsByKind[item.kind] = (countsByKind[item.kind] ?? 0) + 1;
+    }
+
+    const total = items.length;
+    const truncated = total > WORKBENCH_ACTIVITY_MAX_ITEMS;
+    return {
+      from,
+      to,
+      total,
+      truncated,
+      items: items.slice(0, WORKBENCH_ACTIVITY_MAX_ITEMS),
+      countsByKind,
+    };
+  };
+}

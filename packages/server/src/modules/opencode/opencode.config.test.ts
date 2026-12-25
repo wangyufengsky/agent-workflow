@@ -131,6 +131,7 @@ describe('opencode 配置生成', () => {
       [SkillName.DbReadonly]: 'allow',
       [SkillName.TaskDelivery]: 'allow',
       [SkillName.DesignGitReview]: 'allow',
+      [SkillName.Workbench]: 'allow',
     });
   });
 

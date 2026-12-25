@@ -4,6 +4,15 @@ import { SiteAccess } from '../enums/browser.ts';
 import { DeliveryStrategy, localMergeStrategySchema } from '../enums/git.ts';
 import { BashPolicy, bashPolicySchema } from '../enums/system.ts';
 import { CompanionAppearance, companionAppearanceSchema, ThemePreference, themePreferenceSchema } from '../enums/ui.ts';
+import { BUILTIN_DAILY_STANDARD_TEMPLATE_ID, BUILTIN_WEEKLY_TECH_TEMPLATE_ID, WORKBENCH_TIME_RE } from './workbench.ts';
+
+const workbenchScheduleSchema = z.strictObject({
+  enabled: z.boolean(),
+  time: z.string().regex(WORKBENCH_TIME_RE, 'Expected HH:MM'),
+  templateId: z.string().min(1),
+  weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+});
+export type WorkbenchScheduleSetting = z.infer<typeof workbenchScheduleSchema>;
 
 /** One or more PEM certificates (D164); the backend parses each before saving (Node's X509 is not here). */
 const pemCertificatesSchema = z
@@ -123,6 +132,10 @@ export const settingsSchema = z.strictObject({
   'network.proxy': proxyUrlSchema.nullable(),
   /** Hosts reached directly while `network.proxy` is set; `.corp.example` also matches its subdomains. */
   'network.noProxy': z.array(z.string().regex(/^[^\s,]+$/)),
+  'workbench.defaultDailyTemplateId': z.string().min(1),
+  'workbench.defaultWeeklyTemplateId': z.string().min(1),
+  'workbench.scheduleDaily': workbenchScheduleSchema,
+  'workbench.scheduleWeekly': workbenchScheduleSchema,
 });
 export type Settings = z.infer<typeof settingsSchema>;
 export type SettingKey = keyof Settings;
@@ -172,4 +185,18 @@ export const SETTING_DEFAULTS: Settings = {
   'network.extraCaCerts': null,
   'network.proxy': null,
   'network.noProxy': [],
+  'workbench.defaultDailyTemplateId': BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+  'workbench.defaultWeeklyTemplateId': BUILTIN_WEEKLY_TECH_TEMPLATE_ID,
+  'workbench.scheduleDaily': {
+    enabled: false,
+    time: '18:30',
+    templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+    weekdays: [1, 2, 3, 4, 5],
+  },
+  'workbench.scheduleWeekly': {
+    enabled: false,
+    time: '17:00',
+    templateId: BUILTIN_WEEKLY_TECH_TEMPLATE_ID,
+    weekdays: [5],
+  },
 };

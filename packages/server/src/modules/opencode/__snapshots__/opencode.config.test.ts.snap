@@ -9982,6 +9982,7 @@ exports[`opencode 配置生成 > 注入两套 MCP、基础与临时 agent 与 br
           "aw-task-delivery": "allow",
           "aw-task-diagnosis": "allow",
           "aw-task-requirement": "allow",
+          "aw-workbench": "allow",
         },
         "task": "deny",
         "webfetch": "ask",

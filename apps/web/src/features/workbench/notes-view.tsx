@@ -1,0 +1,259 @@
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { Icon } from '../../components/icon.tsx';
+import { IconButton } from '../../components/icon-button.tsx';
+import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
+import { projectsQuery } from '../projects/projects.queries.ts';
+import { ActionMenu } from './action-menu.tsx';
+import styles from './workbench.module.css';
+import { useDeleteNote, useSaveNote, workbenchNotesQuery, workbenchSearchQuery } from './workbench.queries.ts';
+
+type Props = {
+  selectedNoteId: string | null;
+  onSelectNote(id: string | null): void;
+  onJumpToday(date?: string): void;
+  onJumpReport(reportId: string): void;
+  onExtractMemory(title: string, content: string): void;
+};
+
+export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpReport, onExtractMemory }: Props) {
+  const [query, setQuery] = useState('');
+  const [titleDraft, setTitleDraft] = useState('');
+  const [bodyDraft, setBodyDraft] = useState('');
+  const [tagInput, setTagInput] = useState('');
+  const saveTimer = useRef<number | undefined>(undefined);
+  const loadedId = useRef('');
+
+  const { data: notes = [] } = useQuery(workbenchNotesQuery());
+  const { data: projects = [] } = useQuery(projectsQuery);
+  const { data: searchRes } = useQuery(workbenchSearchQuery(query));
+  const saveNote = useSaveNote();
+  const deleteNote = useDeleteNote();
+
+  const shownNotes =
+    query.trim().length > 0 && searchRes ? notes.filter((n) => searchRes.notes.some((hit) => hit.id === n.id)) : notes;
+
+  const current = notes.find((n) => n.id === selectedNoteId) ?? shownNotes[0] ?? null;
+
+  useEffect(() => {
+    if (current && current.id !== loadedId.current) {
+      loadedId.current = current.id;
+      setTitleDraft(current.title);
+      setBodyDraft(current.content);
+      if (current.id !== selectedNoteId) onSelectNote(current.id);
+    }
+  }, [current, selectedNoteId, onSelectNote]);
+
+  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
+
+  function scheduleSave(nextTitle: string, nextBody: string) {
+    if (!current) return;
+    setTitleDraft(nextTitle);
+    setBodyDraft(nextBody);
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      if (!nextTitle.trim()) return;
+      saveNote.mutate({ id: current.id, title: nextTitle.trim(), content: nextBody });
+    }, 450);
+  }
+
+  const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+  const hasCrossHits =
+    query.trim().length > 0 &&
+    searchRes &&
+    (searchRes.journals.length > 0 || searchRes.todos.length > 0 || searchRes.reports.length > 0);
+
+  return (
+    <div className={styles.splitPane}>
+      <div className={styles.listCol}>
+        <div className={styles.listHead}>
+          <div className={styles.searchWrap}>
+            <Icon name="search" size="sm" />
+            <input
+              className={styles.searchInput}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={C.searchNotesPlaceholder}
+            />
+            {query && <IconButton icon="x" label={C.cancel} onClick={() => setQuery('')} />}
+          </div>
+        </div>
+        {hasCrossHits && searchRes && (
+          <div className={styles.crossHits}>
+            <span>{C.otherHits}</span>
+            {searchRes.journals.length > 0 && (
+              <button
+                type="button"
+                className={styles.crossLink}
+                onClick={() => onJumpToday(searchRes.journals[0]?.date ?? undefined)}
+              >
+                {C.hitJournal(searchRes.journals.length)}
+              </button>
+            )}
+            {searchRes.todos.length > 0 && (
+              <button
+                type="button"
+                className={styles.crossLink}
+                onClick={() => onJumpToday(searchRes.todos[0]?.date ?? undefined)}
+              >
+                {C.hitTodo(searchRes.todos.length)}
+              </button>
+            )}
+            {searchRes.reports.length > 0 && (
+              <button
+                type="button"
+                className={styles.crossLink}
+                onClick={() => {
+                  const first = searchRes.reports[0];
+                  if (first) onJumpReport(first.id);
+                }}
+              >
+                {C.hitReport(searchRes.reports.length)}
+              </button>
+            )}
+          </div>
+        )}
+        <div className={styles.listScroll}>
+          {shownNotes.length === 0 ? (
+            <p className="hint" style={{ padding: '20px 14px' }}>
+              {C.noNotes}
+            </p>
+          ) : (
+            shownNotes.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                className={`${styles.listRow} ${current?.id === n.id ? styles.listRowActive : ''}`}
+                onClick={() => onSelectNote(n.id)}
+              >
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <span className={styles.listRowTitle}>{n.title}</span>
+                  {n.pinned && <span className={`${styles.badge} ${styles.badgeAccent}`}>{C.pinned}</span>}
+                </div>
+                <span className={styles.listRowSub}>{n.content.replace(/[#`*]/g, '').slice(0, 64)}</span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+
+      <div className={styles.detailCol}>
+        {current ? (
+          <>
+            <div className={styles.detailBar}>
+              <span className="hint">
+                {current.projectId ? (projectMap.get(current.projectId) ?? C.noProject) : C.noProject}
+              </span>
+              <ActionMenu
+                label={C.moreActions}
+                items={[
+                  {
+                    kind: 'item',
+                    label: C.extractMemory,
+                    onSelect: () => onExtractMemory(titleDraft || current.title, bodyDraft || current.content),
+                  },
+                  {
+                    kind: 'item',
+                    label: current.pinned ? C.unpinNote : C.pinNote,
+                    onSelect: () =>
+                      saveNote.mutate({
+                        id: current.id,
+                        title: titleDraft || current.title,
+                        content: bodyDraft,
+                        pinned: !current.pinned,
+                      }),
+                  },
+                  { kind: 'separator' },
+                  {
+                    kind: 'item',
+                    label: `${C.projectOwner}：${C.noProject}`,
+                    ...(current.projectId === null ? { hint: '✓' } : {}),
+                    onSelect: () =>
+                      saveNote.mutate({
+                        id: current.id,
+                        title: titleDraft || current.title,
+                        content: bodyDraft,
+                        projectId: null,
+                      }),
+                  },
+                  ...projects.map((p) => ({
+                    kind: 'item' as const,
+                    label: `${C.projectOwner}：${p.name}`,
+                    ...(current.projectId === p.id ? { hint: '✓' } : {}),
+                    onSelect: () =>
+                      saveNote.mutate({
+                        id: current.id,
+                        title: titleDraft || current.title,
+                        content: bodyDraft,
+                        projectId: p.id,
+                      }),
+                  })),
+                  { kind: 'separator' },
+                  {
+                    kind: 'item',
+                    label: C.deleteNote,
+                    danger: true,
+                    onSelect: () => {
+                      deleteNote.mutate(current.id);
+                      loadedId.current = '';
+                      onSelectNote(null);
+                    },
+                  },
+                ]}
+              />
+            </div>
+            <div className={styles.detailScroll}>
+              <div className={styles.docSheet}>
+                <input
+                  className={styles.docTitleInput}
+                  value={titleDraft}
+                  onChange={(e) => scheduleSave(e.target.value, bodyDraft)}
+                  placeholder={C.noteTitlePlaceholder}
+                />
+                <div className="row wrap">
+                  {current.tags.map((t) => (
+                    <span key={t} className={styles.badge}>
+                      # {t}
+                    </span>
+                  ))}
+                  <input
+                    className={styles.todoAddInput}
+                    style={{ maxWidth: 130, fontSize: 12 }}
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    placeholder={C.addTagPlaceholder}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && tagInput.trim()) {
+                        e.preventDefault();
+                        const next = tagInput.trim();
+                        setTagInput('');
+                        if (!current.tags.includes(next)) {
+                          saveNote.mutate({
+                            id: current.id,
+                            title: titleDraft || current.title,
+                            content: bodyDraft,
+                            tags: [...current.tags, next],
+                          });
+                        }
+                      }
+                    }}
+                  />
+                </div>
+                <textarea
+                  className={styles.docBodyInput}
+                  value={bodyDraft}
+                  onChange={(e) => scheduleSave(titleDraft, e.target.value)}
+                  placeholder={C.noteBodyPlaceholder}
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className={styles.detailScroll}>
+            <p className="hint">{C.noNotes}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

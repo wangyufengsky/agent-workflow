@@ -62,6 +62,7 @@ const PAGE_ROUTE = {
  */
 type Unreported =
   | typeof ROUTES.workflowNew
+  | typeof ROUTES.workbench
   | typeof ROUTES.onboarding
   | typeof ROUTES.browser
   | typeof ROUTES.teamIndex

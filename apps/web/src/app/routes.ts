@@ -5,6 +5,7 @@ export const ROUTES = {
   /** The same environment checks inside the shell (14 §3.1a). */
   environment: '/environment',
   home: '/',
+  workbench: '/workbench',
   browser: '/browser',
   tasks: '/tasks',
   task: '/tasks/$taskId',
@@ -68,6 +69,7 @@ export type RoutePath = (typeof ROUTES)[keyof typeof ROUTES];
 /** Route ids for `getRouteApi`: pages inside the sidebar layout live under the pathless `_shell` route. */
 export const ROUTE_IDS = {
   home: '/_shell/',
+  workbench: '/_shell/workbench',
   tasks: '/_shell/tasks',
   task: '/_shell/tasks/$taskId',
   node: '/_shell/tasks/$taskId/nodes/$nodeId',
