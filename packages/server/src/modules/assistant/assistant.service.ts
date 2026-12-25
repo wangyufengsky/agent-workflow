@@ -182,6 +182,8 @@ type TurnSelection = { model: string | null; efforts: ModelEffort[] };
 export type PeerTurn = {
   firstSeq: number;
   autoHop: number;
+  /** 已收到本轮的同步答复，空串表明没有可回传的正文。 */
+  finalReply?: string;
   sentToParent?: { expectReply: boolean; content: string };
 };
 type Turn = PeerTurn &
@@ -488,7 +490,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return dto;
   }
 
-  function record(c: Conversation, entries: readonly NewTranscriptEntry[]): void {
+  function record(c: Conversation, entries: readonly NewTranscriptEntry[], messageId?: string): void {
+    // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
+    if (messageId !== undefined) {
+      for (const entry of entries) if (!('partId' in entry) || entry.data.offset === 0) entry.messageId = messageId;
+    }
     transcripts.append(c, entries);
   }
 
@@ -1053,6 +1059,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       publish(c.id);
       return;
     }
+    // 确认本轮终态后，先让历史和自动回信读到同一份完整正文，再释放名额。
+    if (turn.confirmedStop === null && 'error' in outcome && !outcome.error && outcome.reply) {
+      const { messageId, parentMessageId, parts } = outcome.reply;
+      usage.message(c.id, messageId, parentMessageId);
+      record(c, state.view.finishText(parts), messageId);
+      turn.finalReply = parts.map((p) => p.text).join('\n\n');
+    }
     finishTurn(c.id, turn.confirmedStop ?? (failed ? AssistantTurnEvent.Error : AssistantTurnEvent.Idle));
     state.turn?.delegation.abort();
     state.turn = null;
@@ -1413,18 +1426,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   ) {
     const { id } = c;
     const entries = state.view.toEntries(event);
-    // 流式正文只在首个片段保存原生消息 ID，翻页和 SSE 合并时沿用。
-    if ('messageId' in event) {
-      for (const entry of entries)
-        if (!('partId' in entry) || entry.data.offset === 0) entry.messageId = event.messageId;
-    }
-    record(c, entries);
+    record(c, entries, 'messageId' in event ? event.messageId : undefined);
+    if (event.type === OpencodeEventType.Message && event.role === 'assistant')
+      usage.message(id, event.messageId, event.parentMessageId);
     if (event.type === OpencodeEventType.Retry) usage.waitForModel(id);
-    else usage.modelAnswering(id);
+    else usage.modelAnswering(id, 'messageId' in event ? event.messageId : undefined);
     switch (event.type) {
-      case OpencodeEventType.Message:
-        if (event.role === 'assistant') usage.message(id, event.messageId, event.parentMessageId);
-        return;
       case OpencodeEventType.StepFinished:
         if (usage.step(id, event.messageId, event.partId, event.tokens)) publish(id);
         return;
