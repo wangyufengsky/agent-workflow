@@ -1,9 +1,9 @@
 import {
   type AssistantCommand,
   type AssistantConversationDTO,
-  type DevelopmentDelivery,
   type ModelEffort,
   PermissionMode,
+  type SendAssistantMessageRequest,
 } from '@aw/shared';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useRef } from 'react';
@@ -54,7 +54,7 @@ export function useAsk() {
     skillIds: readonly string[],
     onSent?: () => void,
     command?: AssistantCommand,
-    delivery?: DevelopmentDelivery,
+    delivery?: Pick<SendAssistantMessageRequest, 'delivery' | 'deliverySource'>,
   ) => {
     const refs = workspaceFiles(target.id);
     const message = {
@@ -63,7 +63,7 @@ export function useAsk() {
       context: page,
       ...(refs.length ? { workspaceFiles: refs } : {}),
       ...(command ? { command } : {}),
-      ...(delivery && { delivery }),
+      ...delivery,
       ...(skillIds.length === 0 ? {} : { skillIds: [...skillIds] }),
       ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
     };

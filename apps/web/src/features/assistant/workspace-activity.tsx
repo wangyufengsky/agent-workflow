@@ -7,7 +7,7 @@ import {
   type TaskTransferDTO,
   type WorkspaceActivity,
 } from '@aw/shared';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { callOperation } from '../../api/client.ts';
@@ -33,6 +33,18 @@ import { locateMessage, originalSession, waitingFor } from './reading-position.t
 import { transfersQuery } from './task-transfer.queries.ts';
 import s from './workspace-activity.module.css';
 import { openPanel } from './workspace-state.ts';
+
+export function workspaceActivityQuery(id: string | null | undefined, chats: readonly AssistantConversationDTO[]) {
+  return queryOptions({
+    queryKey: [
+      'workspace-activity',
+      id ?? '',
+      chats.filter((c) => c.workspace).map((c) => [c.workspace?.id, c.busy, c.writeOwnerId, c.workspace?.status]),
+    ],
+    enabled: id !== null,
+    queryFn: () => callOperation(listWorkspaceActivityOp, { projectId: id ?? undefined }),
+  });
+}
 
 export function waitingToWrite(c: AssistantConversationDTO) {
   return !!c.writeOwnerId && c.writeOwnerId !== c.id;
@@ -213,15 +225,7 @@ function ActivityDialog({
   const all = conversations.data ?? [];
   const chats = all.filter((c) => !scope || c.projectId === scope.id);
   const id = scope?.id;
-  const activity = useQuery({
-    queryKey: [
-      'workspace-activity',
-      id ?? '',
-      chats.filter((c) => c.workspace).map((c) => [c.workspace?.id, c.busy, c.writeOwnerId, c.workspace?.status]),
-    ],
-    enabled: id !== null,
-    queryFn: () => callOperation(listWorkspaceActivityOp, { projectId: id ?? undefined }),
-  });
+  const activity = useQuery(workspaceActivityQuery(id, chats));
   const [manage, setManage] = useState<WorkspaceActivity>();
   const [create, setCreate] = useState<AssistantConversationDTO>();
   const items = activity.data?.items ?? [];

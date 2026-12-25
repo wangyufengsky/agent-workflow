@@ -1,4 +1,4 @@
-import { PermissionMode } from '@aw/shared';
+import { DevelopmentRole, PermissionMode } from '@aw/shared';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../components/icon.tsx';
@@ -10,11 +10,13 @@ export function PermissionPicker({
   onChange,
   scope = 'conversation',
   disabled = false,
+  agentRole,
 }: {
   value: PermissionMode;
   onChange(mode: PermissionMode): void;
   scope?: 'conversation' | 'task' | 'knowledge' | 'design';
   disabled?: boolean;
+  agentRole?: DevelopmentRole | undefined;
 }) {
   const [open, setOpen] = useState(false),
     [position, setPosition] = useState({ left: 0, top: 0 });
@@ -55,6 +57,8 @@ export function PermissionPicker({
       window.removeEventListener('scroll', place, true);
     };
   }, [open]);
+  const limited =
+    scope === 'conversation' && (agentRole === DevelopmentRole.Plan || agentRole === DevelopmentRole.Readonly);
   const readonlyCopy = scope === 'knowledge' || scope === 'design' ? C[scope] : undefined;
   const label = scope === 'task' || scope === 'conversation' ? C[scope] : C[scope].label;
   return (
@@ -77,7 +81,7 @@ export function PermissionPicker({
       {open &&
         createPortal(
           <fieldset id={id} ref={panel} className={styles.panel} style={position} aria-label={label}>
-            <span className="hint">{scope === 'design' ? C.design.hint : C.question}</span>
+            <span className="hint">{limited ? C.limited.hint : scope === 'design' ? C.design.hint : C.question}</span>
             {Object.values(PermissionMode).map((m) => (
               <button
                 key={m}
@@ -94,7 +98,13 @@ export function PermissionPicker({
                 <Icon name={m === PermissionMode.Full ? 'alert' : 'shield'} size="sm" />
                 <span>
                   <strong>{C[m].name}</strong>
-                  <small>{m !== PermissionMode.Full && readonlyCopy ? readonlyCopy[m] : C[m].description}</small>
+                  <small>
+                    {limited
+                      ? C.limited[m]
+                      : m !== PermissionMode.Full && readonlyCopy
+                        ? readonlyCopy[m]
+                        : C[m].description}
+                  </small>
                 </span>
                 {m === value && <Icon name="check" size="sm" />}
               </button>

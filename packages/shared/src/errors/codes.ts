@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** ASSISTANT_BUSY 的补充原因。工作区准备已中止，本次消息没有发出。 */
+export const ASSISTANT_DELIVERY_STOPPED = 'delivery_stopped';
+
 export const ErrorCode = {
   // 通用
   ValidationFailed: 'VALIDATION_FAILED',
