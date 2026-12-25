@@ -162,7 +162,7 @@ export function createContextRenderer(deps: ContextDeps) {
           [AssistantPage.GitProject]: 'the Git console',
           [AssistantPage.Team]: "the team page (each member's commits, no scores)",
         }[page];
-        return `${where} of project "${project.name}" (project id ${project.id}, repository ${project.repoPath})`;
+        return `${where} of project "${project.name}" (project id ${project.id})`;
       }
       case AssistantPage.TeamMember: {
         const project = projects.getRecord(param(ref, 'projectId'));
@@ -235,7 +235,7 @@ export function createContextRenderer(deps: ContextDeps) {
     if (id === null) return 'General conversation (no bound project).';
     try {
       const project = projects.getRecord(id);
-      return `Project "${project.name}" (project id ${project.id}, repository ${project.repoPath}).`;
+      return `Project "${project.name}" (project id ${project.id}).`;
     } catch (err) {
       if (err instanceof AppError && err.code === ErrorCode.ProjectNotFound)
         return `Deleted project (project id ${id}); do not substitute the current page project.`;

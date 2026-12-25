@@ -782,7 +782,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |
-| `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
+| `app_tools` | 严格对象 `{action:"search",query:string}`，空查询列主题，可混用英文名称与分开的中文用途关键词 | 当前范围的 `items`，每项有名称和说明。需要缩小范围时有 `narrow:true` |
 | `app_tools` | `{action:"describe",query:string}`，主题、内置方法或工具名 | `guide` 与按需工具的 `tools`，逐项含原 `name`、完整 `inputSchema`，说明视预算提供。可见直连项仅在 `direct` 中列名。超出预算按主题收窄，单项仍放不下则明确失败 |
 | `app_call` | `{name:string,args:object}`，每次一个精确的业务短名 | 原业务值与确认、错误、文件、媒体或异步回执。允许首次或跨轮直接调用已知参数，不要求先取定义 |
 

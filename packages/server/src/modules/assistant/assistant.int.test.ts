@@ -25,6 +25,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
@@ -58,9 +59,21 @@ async function say(id: string, text: string, context: AssistantPageRef = HOME) {
 }
 
 describe('助手对话（A-02、A-03）', () => {
+  it('隔离开发回合只把实际检出标为工作目录，会话和项目页面仍可按项目标识定位', async () => {
+    const { project, main, a, b } = await threeCheckouts(t);
+    await say(b.id, '看下这里的修改', { page: 'project', params: { projectId: project.id } });
+    const prompt = t.fake.prompts[0]?.system;
+    expect(prompt).toContain(`Session project: Project "${project.name}" (project id ${project.id}`);
+    expect(prompt).toContain(`the page of project "${project.name}" (project id ${project.id}`);
+    expect(prompt).toContain(b.directory);
+    expect(prompt).toContain(b.initial.branch);
+    expect(prompt).not.toContain(main.directory);
+    expect(prompt).not.toContain(a.directory);
+  });
+
   it('会话项目独立于当前页面，删除后保留归属，通用对话保持无项目', async () => {
-    const a = (await addProject(t)).project;
-    const b = (await addProject(t)).project;
+    const { project: a, repo: first } = await addProject(t);
+    const { project: b, repo: second } = await addProject(t);
     const c = (await t.call(createConversationOp, { projectId: a.id })).body;
     const general = (await t.call(createConversationOp, {})).body;
     expect(c.projectId).toBe(a.id);
@@ -69,6 +82,8 @@ describe('助手对话（A-02、A-03）', () => {
     await say(c.id, '在这个项目建任务', { page: 'project', params: { projectId: b.id } });
     expect(t.fake.prompts[0]?.system).toContain(`Session project: Project "${a.name}" (project id ${a.id}`);
     expect(t.fake.prompts[0]?.system).toContain(`the page of project "${b.name}" (project id ${b.id}`);
+    expect(t.fake.prompts[0]?.system).not.toContain(first.path);
+    expect(t.fake.prompts[0]?.system).not.toContain(second.path);
     expect((await t.call(deleteProjectOp, { id: a.id })).status).toBe(204);
     expect((await t.call(getConversationOp, { id: c.id })).body.projectId).toBe(a.id);
     await say(c.id, '继续', HOME);

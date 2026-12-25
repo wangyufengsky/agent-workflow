@@ -189,6 +189,16 @@ it('按网址取证与操作选中标签页可从搜索摘要区分，受限角�
   expect(selected.guide).toMatch(/do not.*fetch/i);
 });
 
+it('项目名、服务名和中文用途混搜可找到模块清单与验收入口，受限范围只返回可用能力', () => {
+  const query = '运费 CatalogProbe 测试 验收 模块';
+  const names = guides.search(query, all).items.map((item) => item.name);
+  expect(names).toEqual(expect.arrayContaining(['java-modules', 'task-create']));
+  const partial = { ...all, visible: new Set(['projects_modules']) };
+  const modules = guides.search('发票 / BillingGateway 模块', partial).items;
+  expect(modules.map((item) => item.name)).toEqual(['java-modules']);
+  expect(guides.search(query, { ...all, visible: new Set<string>() }).items).toEqual([]);
+});
+
 it('精确查原直连名只返回可达短名，不接受执行端、控制入口和其他服务命名', () => {
   const partial = {
     ...all,

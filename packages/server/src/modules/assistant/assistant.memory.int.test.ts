@@ -48,7 +48,7 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
   const { project: b } = await addProject(t);
   const source = (await t.call(createConversationOp, { projectId: a.id })).body;
   const prompt = await say(t, source.id, '记住，客户验收文档用中文', projectPage(b.id));
-  expect(prompt.system).toContain(`Session project: Project "${a.name}" (project id ${a.id},`);
+  expect(prompt.system).toContain(`Session project: Project "${a.name}" (project id ${a.id}).`);
   expect(prompt.system).toContain(`The user is on: the page of project "${b.name}"`);
   const inProject = (name: string, input: Record<string, unknown>) =>
     runDeferredTool(t, source.id, name, input, { context: projectPage(b.id) });
