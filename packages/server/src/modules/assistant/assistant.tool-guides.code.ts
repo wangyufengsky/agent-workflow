@@ -68,6 +68,7 @@ import {
   updateDesignTemplateOp,
   updateProjectOp,
 } from '@aw/shared';
+import { FUNCTIONAL_TASK_GUIDE } from './assistant.tool-guides.tasks.ts';
 import type { GuideDefinition } from './assistant.tool-guides.types.ts';
 
 export const CODE_GUIDES: readonly GuideDefinition[] = [
@@ -121,7 +122,7 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         getProjectModulesOp,
-        'For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.',
+        `For a named module or IDEA service group, use the current runnable configuration IDs and fingerprint. For a compound use the selected target service. Report blocked or ambiguous configurations before starting anything.\n${FUNCTIONAL_TASK_GUIDE}`,
       ],
     ],
     fields: { id: 'project ID', fingerprint: 'current configuration fingerprint from the catalog' },
@@ -131,6 +132,7 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Trial a local service or module check',
     aliases: '试跑 启动模块 启动服务 试启动 停止试跑 启动失败 端口 readiness module trial',
     tools: [startProjectModuleRunOp, stopProjectModuleRunOp],
+    tips: [[startProjectModuleRunOp, FUNCTIONAL_TASK_GUIDE]],
     fields: {
       id: 'project ID',
       runId: 'trial ID',
