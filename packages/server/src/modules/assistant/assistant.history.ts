@@ -17,7 +17,7 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import type { Db } from '../../core/db/database.ts';
-import { type RepoLocks, readStatus } from '../git/index.ts';
+import { type RepoLocks, type ResolvedCheckout, readStatus } from '../git/index.ts';
 import type { OpencodeClient } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import { type ContinuationDeps, createContinuations } from './assistant.continuations.ts';
@@ -57,8 +57,8 @@ type Deps = ContinuationDeps & {
   projects: ProjectsService;
 };
 
-function baseline(directory: string) {
-  return readStatus(directory, { readOnly: true }).then(({ branch, commit }) => JSON.stringify([branch, commit]));
+function baseline(branch: string | null, commit: string | null) {
+  return JSON.stringify([branch, commit]);
 }
 
 export function createAssistantHistory(deps: Deps) {
@@ -125,12 +125,12 @@ export function createAssistantHistory(deps: Deps) {
   }
 
   // 用户消息可能先入队，外部消息也可独立唤醒。由发起轮次给出边界，不假定最后一条是用户消息。
-  async function start(id: string, turnId: number, sessionId: string, startSeq: number) {
-    const snapshot = await baseline(workspaceOf(id).directory);
+  function start(id: string, turnId: number, sessionId: string, startSeq: number, checkout: ResolvedCheckout) {
+    // 与首次执行共用刚复核的检出，避免在确认输入和建立撤销边界之间再次等待 Git。
     if (get(id).opencodeSessionId !== sessionId) throw conflict([]);
     unit.transact(() => {
       store.close(id, clock.now());
-      store.start(turnId, sessionId, startSeq, snapshot);
+      store.start(turnId, sessionId, startSeq, baseline(checkout.branch, checkout.head));
     });
   }
 
@@ -312,7 +312,8 @@ export function createAssistantHistory(deps: Deps) {
       throw conflict([]);
     const workspace = workspaceOf(id);
     const root = runDirectory(id);
-    const head = await baseline(root);
+    const { branch, commit } = await readStatus(root, { readOnly: true });
+    const head = baseline(branch, commit);
     const ids = new Set(selected.map((t) => t.turnId));
     const range = store.range(id, turnId, last.turnId).filter((t) => ids.has(t.turnId));
     const conflicts = new Set(range.flatMap((t) => t.conflicts));
@@ -467,9 +468,9 @@ export function createAssistantHistory(deps: Deps) {
     tail(source: Conversation) {
       return transcripts.tail(source, ASSISTANT_RECOVERY_ENTRIES, effective(source));
     },
-    async command<T>(id: string, execute: () => Promise<T>) {
+    async watchCommand(id: string) {
       const c = get(id);
-      if (!c.workspaceId || !c.opencodeSessionId) return execute();
+      if (!c.workspaceId || !c.opencodeSessionId) return;
       const call = {
         sessionId: c.opencodeSessionId,
         directory: workspaceOf(id).directory,
@@ -477,11 +478,7 @@ export function createAssistantHistory(deps: Deps) {
         paths: [],
       };
       await edit(id, { ...call, phase: 'before' });
-      try {
-        return await execute();
-      } finally {
-        await edit(id, { ...call, phase: 'after' });
-      }
+      return () => edit(id, { ...call, phase: 'after' });
     },
     async removeSessions(id: string, directory: string) {
       for (const action of store.restores(id)) {

@@ -548,7 +548,7 @@ class AppError extends Error {
 | `ASSISTANT_CONVERSATION_NOT_FOUND` | 404 | |
 | `ASSISTANT_SOURCE_WRITE_FAILED` | 500 | 来源对话记录无法写入，本次问答或文稿未创建。检查空间与写入权限后再提交 |
 | `ASSISTANT_CONFIRMATION_NOT_FOUND` | 404 | |
-| `ASSISTANT_BUSY` | 409 | 助手正在回复时又发来消息（先等它结束或停止它） |
+| `ASSISTANT_BUSY` | 409 | 助手忙碌时再次发送。若 `details.reason` 为 `delivery_stopped`，表示开发或交付准备已经中止，消息未发出 |
 | `MODEL_SLOTS_FULL` | 409 | 模型额度用满或有请求在排队时，可有可无的模型调用（桌宠碎碎念）这次跳过，不排队（D186） |
 | `ASSISTANT_CONTEXT_CHANGED` | 409 | 关联等待期间当前预览或对话已切换；该消息尚未发送，保留草稿供用户确认后重试 |
 | **批量任务（v1.1）** | | |

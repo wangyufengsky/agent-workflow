@@ -436,6 +436,89 @@ it('交付准备时停止，返回时已可再发，原请求从未进入模型'
   expect(t.fake.prompts).toHaveLength(1);
 });
 
+it('交付准备后上一条写入仍在收尾，界面收到失败后的空闲状态', async () => {
+  const { project } = await addProject(t);
+  const { id, workspace } = await open(project.id);
+  // 用户已停止上一轮，但最后一个 Git 进程还持有写入权。
+  const development = t.app.services.assistant.development;
+  development.writes.claim(id, workspace.directory);
+  const release = development.acquireWrite(workspace.directory, id);
+  development.writes.release(id);
+  const busy: boolean[] = [];
+  const unsubscribe = t.app.events.subscribe((event) => {
+    if (event.type === ServerEventType.AssistantUpdated && event.data.id === id) busy.push(event.data.busy);
+  });
+  try {
+    const request = await t.call(sendAssistantMessageOp, { ...message(id), delivery: { mode: 'commit' } });
+    expect(request.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceBusy } });
+    expect(busy[0]).toBe(true);
+    expect(busy.at(-1)).toBe(false);
+    expect(t.fake.prompts).toHaveLength(0);
+    expect(await slots()).toMatchObject({ inUse: 0, queued: 0 });
+  } finally {
+    unsubscribe();
+    release();
+  }
+});
+
+it.each(['模型排队后提交变化', '等待同目录时取消'])('交付%s，独立提醒和回执仍投递一次', async (scenario) => {
+  const { project, repo } = await addProject(t);
+  const remote = join(t.dataDir, 'origin.git');
+  await repo.git('init', '--bare', remote);
+  await repo.git('remote', 'add', 'origin', remote);
+  const { id, workspace } = await open(project.id);
+  const cancel = scenario === '等待同目录时取消';
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  const active = cancel ? await open(project.id) : (await t.call(createConversationOp, {})).body;
+  await hold(active.id);
+  const queued = await t.call(sendAssistantMessageOp, {
+    ...message(id),
+    text: '根据原方案提交并推送本轮修改',
+    delivery: { mode: 'push' },
+    deliverySource: {
+      workspaceId: workspace.id,
+      branch: workspace.branch,
+      commit: await repo.git('rev-parse', 'HEAD'),
+    },
+  });
+  expect(queued.body).toMatchObject(cancel ? { writeOwnerId: active.id } : { queuePosition: 1 });
+  const assistant = t.app.services.assistant;
+  assistant.deliverInternalMessage(id, '检查报表进度', { kind: 'schedule', sourceId: 'daily' });
+  await assistant.deliver(id, '关联任务已结束');
+  if (cancel) {
+    await t.call(abortAssistantOp, { id });
+    expect(await state(id)).toMatchObject({ busy: true, writeOwnerId: active.id });
+  } else {
+    await repo.git('commit', '--allow-empty', '-m', 'advanced');
+  }
+  const done = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && !c.busy && c.usage.latest?.source === 'app',
+  );
+  // 新一轮即使申请推送同一分支，也必须另行确认。
+  t.fake.enqueue(script().callDeferredTool('git_push', { branch: workspace.branch }).text('已处理独立提醒'));
+  await t.call(abortAssistantOp, { id: active.id });
+  await done;
+  await t.fake.settled();
+  expect(t.fake.prompts).toHaveLength(2);
+  const notification = t.fake.prompts.at(-1);
+  expect(notification?.text).toContain('检查报表进度');
+  expect(notification?.text).toContain('关联任务已结束');
+  expect(notification?.text).not.toContain('根据原方案提交并推送本轮修改');
+  expect(notification?.system).toContain('Source: app');
+  expect(notification?.system).not.toContain('Commit only');
+  const current = await state(id);
+  expect(current.writeOwnerId).toBeUndefined();
+  expect(current.pendingConfirmationIds).toHaveLength(1);
+  expect(await repo.git('--git-dir', remote, 'for-each-ref', 'refs/heads')).toBe('');
+  expect(await slots()).toMatchObject({ inUse: 0, queued: 0 });
+  const next = idle(id);
+  await send(id);
+  await next;
+  expect(t.fake.prompts.at(-1)?.text).toBe(message(id).text);
+});
+
 it('交付来源失效时接到的独立通知只处理一次，不携带交付授权', async () => {
   const { project, repo } = await addProject(t);
   const { id, workspace } = await open(project.id);
