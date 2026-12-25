@@ -1,15 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   ASSISTANT_CONVERSATIONS_DIR,
-  ASSISTANT_DIR,
-  ASSISTANT_FILES_DIR,
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
-  type AssistantFileDTO,
   type AssistantPageRef,
   AssistantTurnEvent,
   AssistantTurnStatus,
@@ -29,8 +26,6 @@ import {
   type ExcelReceipt,
   type ExternalMcpServerDTO,
   DevelopmentWorkspaceKind as Kind,
-  LOCAL_EXCEL_DIR,
-  LOCAL_EXCEL_PREFIX,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
@@ -83,7 +78,6 @@ import {
   recallPage,
   type SessionDispatcher,
   SessionPurpose,
-  ToolCallStatus,
   type VerifiedAppCall,
 } from '../opencode/index.ts';
 import { decidePermission, type PermissionReviewer } from '../permissions/index.ts';
@@ -113,6 +107,7 @@ import { deliveryApproval } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
+import { createConversationFiles } from './assistant.output-files.ts';
 import { AssistantPermissions, type PermissionTurn } from './assistant.permissions.ts';
 import { renderTurnPrompt } from './assistant.prompt.ts';
 import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
@@ -218,9 +213,6 @@ type Live = {
   page: AssistantPageRef | undefined;
 };
 
-/** opencode tools that write a file given as `filePath` (opencode 1.19). */
-const FILE_WRITING_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
-
 /** The first line of the first message names the conversation. */
 const titleOf = (text: string) =>
   text
@@ -234,8 +226,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const repo = createAssistantRepo(db);
   const timers = new AssistantTimers(deps, deliverInternalMessage);
   const sources = createSourceRepo(db);
-  // opencode 使用真实路径判断目录边界，macOS 的 /var 等别名也必须先规范化。
-  const directory = join(realpathSync(deps.dataDir), ASSISTANT_DIR);
+  const conversationFiles = createConversationFiles(deps.dataDir, get);
+  const { directory, filesDir } = conversationFiles;
   const live = new Map<string, Live>();
   const usage = createAssistantUsage({
     ...deps,
@@ -259,15 +251,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     },
     clock,
   });
-
-  // 受限表格与原生工具的工作目录分开，只有会话文件 API 和同权限脚本能解析这个虚拟前缀。
-  const localDir = (id: string) => join(realpathSync(deps.dataDir), LOCAL_EXCEL_DIR, id);
-  const filesDir = (id: string) => join(directory, ASSISTANT_FILES_DIR, id);
-  /** A real path (links followed) that is the conversation's files directory or inside it; `directory` is real. */
-  const within = (dir: string, real: string) => {
-    const inside = relative(dir, real);
-    return !inside.startsWith('..') && !isAbsolute(inside);
-  };
 
   const permissionSession = { usage, transcripts, get, publish, verifyWriteDirectory };
   function liveOf(id: string): Live {
@@ -316,12 +299,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = get(id);
     return c.workspaceId === null ? filesDir(id) : development.runtime(c);
   }
-  function filesIdentity(directory: string) {
-    const dir = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
-    if (!dir?.isDirectory() || relative(directory, realpathSync(directory)) !== '')
-      throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Assistant files directory unavailable');
-    return `${dir.dev}:${dir.ino}`;
-  }
   /** 只在执行或授权前校验本轮写入位置。用户切换检出后仍能查看当前状态。 */
   function verifyWriteDirectory(id: string, turn: PermissionTurn) {
     const directory = runDirectory(id);
@@ -334,7 +311,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             directory,
             checkout.branch === null ? { detached: checkout.head } : { branch: checkout.branch },
           )
-        : turn.filesIdentity !== filesIdentity(directory))
+        : turn.filesIdentity !== conversationFiles.outputIdentity(id))
     )
       throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'The working directory or branch changed');
   }
@@ -665,7 +642,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       // 不论是否绑定项目，通用助手和模型目录查询都在这个会话实际运行的目录下。
       if (!c.isolated || c.opencodeSessionId === null) mkdirSync(filesDir(c.id), { recursive: true });
       turn.directory = runDirectory(c.id);
-      if (!c.workspaceId) turn.filesIdentity = filesIdentity(turn.directory);
+      if (!c.workspaceId) turn.filesIdentity = conversationFiles.outputIdentity(c.id);
       if (started.model !== null) {
         const catalog = await opencode.listModels(turn.directory, turn.delegation.signal);
         turn.delegation.signal.throwIfAborted();
@@ -1069,34 +1046,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     ]);
   }
 
-  function files(id: string): AssistantFileDTO[] {
-    get(id);
-    return [...listFiles(filesDir(id), ''), ...listFiles(localDir(id), LOCAL_EXCEL_PREFIX)].sort((a, b) =>
-      a.path.localeCompare(b.path),
-    );
-  }
-  function listFiles(dir: string, prefix: string): AssistantFileDTO[] {
-    if (!existsSync(dir) || !within(dir, realpathSync(dir))) return [];
-    return readdirSync(dir, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => {
-        const absolutePath = join(entry.parentPath, entry.name);
-        const stat = statSync(absolutePath);
-        return { path: prefix + relative(dir, absolutePath), absolutePath, size: stat.size, modifiedAt: stat.mtimeMs };
-      });
-  }
-
   function onToolEvent(
     c: Conversation,
     state: Live,
     event: Extract<OpencodeEvent, { type: typeof OpencodeEventType.Tool }>,
   ): void {
-    if (c.workspaceId !== null || event.status !== ToolCallStatus.Completed || !FILE_WRITING_TOOLS.has(event.tool))
-      return;
-    const { filePath } = event.input;
-    if (typeof filePath !== 'string') return;
-    const path = relative(filesDir(c.id), resolve(filesDir(c.id), filePath));
-    if (path.startsWith('..') || isAbsolute(path) || state.attached.has(path)) return;
+    if (c.workspaceId !== null) return;
+    const path = conversationFiles.nativeOutput(c.id, event);
+    if (path === undefined || state.attached.has(path)) return;
     state.attached.add(path);
     record(c, [{ kind: TranscriptEntryKind.Attachment, data: { path } }]);
   }
@@ -1379,7 +1336,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       throw new AppError(ErrorCode.McpToolNotAllowed, 'This agent cannot execute scripts');
     if (!turn?.skills) throw new AppError(ErrorCode.McpToolNotAllowed, 'No active user turn');
     const outputDirectory = filesDir(c.id);
-    const outputIdentity = execute ? filesIdentity(outputDirectory) : undefined;
+    const outputIdentity = execute ? conversationFiles.outputIdentity(c.id) : undefined;
     const context: Parameters<typeof turn.skills.use>[1] = {
       directory: turn.directory,
       outputDirectory,
@@ -1409,7 +1366,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           if (
             current.workspaceId !== c.workspaceId ||
             current.projectId !== c.projectId ||
-            outputIdentity !== filesIdentity(outputDirectory)
+            outputIdentity !== conversationFiles.outputIdentity(c.id)
           )
             throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script input or output directory changed');
           verifyWriteDirectory(c.id, turn);
@@ -1418,13 +1375,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         },
         // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
         watchOutputs() {
-          const before = new Map(files(c.id).map((file) => [file.path, file]));
+          const changes = conversationFiles.watchOutputs(c.id);
           return () => {
-            for (const { path, size, modifiedAt } of files(c.id)) {
-              const old = before.get(path);
-              if (old && old.size === size && old.modifiedAt === modifiedAt) continue;
-              if (!state.attached.has(path)) recordFile(c.id, path, []);
-            }
+            for (const path of changes()) if (!state.attached.has(path)) recordFile(c.id, path, []);
           };
         },
       },
@@ -1519,9 +1472,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     workspaceOf,
     runDirectory,
     isWorkspaceDirectory: development.hasDirectory,
-    isFilesDirectory(path: string) {
-      return dirname(path) === join(directory, ASSISTANT_FILES_DIR);
-    },
+    isFilesDirectory: conversationFiles.isFilesDirectory,
     contextOwner(sessionId: string, path: string) {
       const id = sessions.get(sessionId);
       if (!id || live.get(id)?.turn?.directory !== path) return undefined;
@@ -2032,8 +1983,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         live.delete(id);
         transcripts.forget(c);
         rmSync(join(directory, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`), { force: true });
-        rmSync(filesDir(id), { recursive: true, force: true });
-        rmSync(localDir(id), { recursive: true, force: true });
+        conversationFiles.remove(id);
         log.info({ conversationId: id }, 'assistant conversation deleted');
       } finally {
         state.aborting = false;
@@ -2185,63 +2135,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return transcripts.read(get(id), afterSeq, false);
     },
 
-    /**
-     * A file of this conversation by its path relative to the files directory: paths come from the model and the
-     * user (06 §11), so anything outside it, through a symbolic link too, or not a file is `VALIDATION_FAILED`.
-     */
-    isLocalExcel: (path: string) => path.startsWith(LOCAL_EXCEL_PREFIX),
-    fileOf(id: string, path: string): string {
-      get(id);
-      const local = path.startsWith(LOCAL_EXCEL_PREFIX);
-      const dir = local ? localDir(id) : filesDir(id);
-      const absolutePath = resolve(dir, local ? path.slice(LOCAL_EXCEL_PREFIX.length) : path);
-      if (!existsSync(absolutePath) || !within(dir, realpathSync(absolutePath)) || !statSync(absolutePath).isFile()) {
-        throw new AppError(ErrorCode.ValidationFailed, `${path} is not a file of this conversation`, {
-          issues: [{ path: ['path'], message: 'not a file of this conversation; call list_files' }],
-        });
-      }
-      return absolutePath;
-    },
-
-    /**
-     * Where a new file asked for at `path` goes (39 §7.2): inside the files directory, its folders made; a taken name
-     * gets a number before the extension (「周报 (2).docx」), so nothing is overwritten. The folder it lands in must be
-     * inside the directory once symbolic links are followed: the worker writes through them.
-     */
-    newFile(id: string, path: string, local = false): { path: string; absolutePath: string } {
-      get(id);
-      const dir = local ? localDir(id) : filesDir(id);
-      if (local) mkdirSync(dir, { recursive: true });
-      const wanted = resolve(dir, path);
-      const outside = () =>
-        new AppError(ErrorCode.ValidationFailed, `${path} is outside this conversation's files directory`, {
-          issues: [{ path: ['file'], message: 'a path inside the files directory, such as report.docx' }],
-        });
-      const inside = relative(dir, wanted);
-      if (
-        inside === '' ||
-        inside.startsWith('..') ||
-        isAbsolute(inside) ||
-        inside.replaceAll('\\', '/').startsWith(LOCAL_EXCEL_PREFIX)
-      )
-        throw outside();
-      // The nearest folder that exists decides where the missing ones are made.
-      let existing = dirname(wanted);
-      while (!existsSync(existing)) existing = dirname(existing);
-      if (!within(dir, realpathSync(existing))) throw outside();
-      mkdirSync(dirname(wanted), { recursive: true });
-      const extension = extname(wanted);
-      const stem = wanted.slice(0, wanted.length - extension.length);
-      let absolutePath = wanted;
-      // lstat: a link that points nowhere still takes the name (the worker's `wx` would fail on it).
-      for (let n = 2; lstatSync(absolutePath, { throwIfNoEntry: false }) !== undefined; n++) {
-        absolutePath = `${stem} (${n})${extension}`;
-      }
-      return { path: (local ? LOCAL_EXCEL_PREFIX : '') + relative(dir, absolutePath), absolutePath };
-    },
-
+    isLocalExcel: conversationFiles.isLocalExcel,
+    fileOf: conversationFiles.fileOf,
+    newFile: conversationFiles.newFile,
     recordFile,
-    files,
+    files: conversationFiles.files,
     excelProgress(id: string, progress: ExcelProgress | undefined) {
       const state = live.get(id);
       if (!state || state.deleting) return;
