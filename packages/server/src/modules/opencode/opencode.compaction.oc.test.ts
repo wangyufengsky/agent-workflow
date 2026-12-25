@@ -5,12 +5,16 @@ import { join } from 'node:path';
 import {
   AssistantTurnStatus,
   CONTEXT_MANAGER_ROLE_KEY,
+  changeWorkspaceMcpOp,
   compactAssistantOp,
   createConversationOp,
+  DevelopmentRole,
   getAssistantContextOp,
   listCompactionsOp,
+  openDevelopmentConversationOp,
   ServerEventType,
   sendAssistantMessageOp,
+  trustDevelopmentProjectOp,
   updateRoleOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -18,6 +22,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { addProject } from '../../../test/helpers/tasks.ts';
 
 const wire = z.object({
   model: z.string(),
@@ -116,6 +121,7 @@ beforeAll(async () => {
           models: {
             wide: spec(128000),
             tight: spec(11000),
+            budget: spec(14000),
             metered: spec(32000),
             rolling: { ...spec(128000), limit: { context: 128000, input: 30976, output: 1024 } },
             overflow: spec(32000),
@@ -148,24 +154,27 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+async function send(id: string, text: string) {
+  const previous = t.app.services.assistant.get(id).usage.latest?.id;
+  const idle = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && !c.busy && c.usage.latest !== null && c.usage.latest.id !== previous,
+    30000,
+  );
+  const response = await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
+  const result = (await idle).usage.latest;
+  expect(result?.status, JSON.stringify(result)).toBe(AssistantTurnStatus.Completed);
+  return result;
+}
+
 async function run(model: string, inputs = turns) {
   const start = requests.length;
   const {
     body: { id },
   } = await t.call(createConversationOp, { modelPreference: { model: `fixture/${model}`, variant: null } });
-  for (const text of inputs) {
-    const previous = t.app.services.assistant.list().find((c) => c.id === id)?.usage.latest?.id;
-    const idle = waitForEvent(
-      t.app.events,
-      ServerEventType.AssistantUpdated,
-      (c) => c.id === id && !c.busy && c.usage.latest !== null && c.usage.latest.id !== previous,
-      30000,
-    );
-    const response = await t.call(sendAssistantMessageOp, { id, text, context: { page: 'home', params: {} } });
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-    const result = (await idle).usage.latest;
-    expect(result?.status, JSON.stringify(result)).toBe(AssistantTurnStatus.Completed);
-  }
+  for (const text of inputs) await send(id, text);
   const all = requests.slice(start);
   const main = all.filter((r) => r.model === model);
   expect(main).toHaveLength(inputs.length);
@@ -176,6 +185,93 @@ async function run(model: string, inputs = turns) {
     total: all.reduce((sum, r) => sum + Buffer.byteLength(JSON.stringify(r)), 0),
   };
 }
+
+it('@opencode T16 同一会话的真实输入账单只增减本轮变化的工具定义，越过可用窗口才自动交接', async () => {
+  // 14,000 窗口预留 1,024 输出和 15% 交接空间。首轮的 9,000 输入已包含这份工具。
+  const usable = 14000 - 1024 - 2100;
+  const padding = 'x'.repeat(12000);
+  const service = `
+    import { McpServer } from '${import.meta.resolve('@modelcontextprotocol/sdk/server/mcp.js')}';
+    import { StdioServerTransport } from '${import.meta.resolve('@modelcontextprotocol/sdk/server/stdio.js')}';
+    const server = new McpServer({ name: 'ledger', version: '1' });
+    server.registerTool('lookup', { description: 'x'.repeat(${padding.length}) }, async () => ({ content: [] }));
+    await server.connect(new StdioServerTransport());
+  `;
+  const ledger = { type: 'local', command: [process.execPath, '--input-type=module', '-e', service] };
+  const { project } = await addProject(t, { files: { 'opencode.json': JSON.stringify({ mcp: { ledger } }) } });
+  expect((await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true })).status).toBe(204);
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: 'direct',
+    agentId: DevelopmentRole.Build,
+    modelPreference: { model: 'fixture/budget', variant: null },
+  });
+  const change = async (action: 'enable' | 'disable') => {
+    const result = await t.call(changeWorkspaceMcpOp, { id, name: 'ledger', action });
+    expect(result.status).toBe(200);
+  };
+  const tokens = (request: Request, rate: number) => Math.ceil(Buffer.byteLength(JSON.stringify(request.tools)) / rate);
+  const step = async (text: string, compact = false) => {
+    const start = requests.length;
+    const turn = await send(id, text);
+    expect(turn).toMatchObject({ tokensInput: 9000, tokensOutput: 4 });
+    const sequence = requests.slice(start);
+    expect(sequence.map((r) => r.model)).toEqual(compact ? ['manager', 'budget'] : ['budget']);
+    const main = sequence.at(-1);
+    const { body } = await t.call(getAssistantContextOp, { id });
+    const { budget } = body;
+    if (!main || !budget?.toolSizes) throw new Error('Missing provider request or budget');
+    expect(body).toMatchObject({ measuredInput: 9000, reconstructed: false, compactions: compact ? 1 : 0 });
+    const cost = tokens(main, budget.bytesPerToken);
+    expect(budget.toolTokens + budget.externalTokens).toBe(cost);
+    expect(body.historyParts.tools).toBe(cost);
+    return { main, budget, body };
+  };
+  await change('enable');
+  const initial = await step('对照原始账单');
+  const { directory, sessionId } = t.app.services.assistant.contextSource(id);
+  if (!sessionId) throw new Error('Missing native session');
+  const history = await t.app.services.opencode.sessionMessages({ directory, sessionId });
+  const receipt = history.at(-1)?.info;
+  if (receipt?.role !== 'assistant') throw new Error('Missing native reply');
+  expect(receipt.tokens).toMatchObject({ input: 9000, output: 4 });
+  const input = receipt.tokens.input;
+  expect(input).toBeLessThan(usable);
+  const stable = await step('继续核对');
+  expect(stable.main.tools).toEqual(initial.main.tools);
+  expect(stable.body.messages).toContainEqual(expect.objectContaining({ id: receipt.id, sent: true }));
+  expect(stable.budget.calibrated).toBe(true);
+  expect(input + stable.budget.externalTokens).toBeGreaterThanOrEqual(usable);
+
+  // 撤销一项，用等量正文抵消释放的定义。忽略抵扣会提前交接，再授权时漏算则不会交接。
+  await change('disable');
+  const smaller = await step(padding);
+  const tool = z.object({ function: z.object({ name: z.string() }) });
+  const retained = initial.main.tools.filter((value) => tool.parse(value).function.name !== 'ledger_lookup');
+  expect(retained).toHaveLength(initial.main.tools.length - 1);
+  expect(smaller.main.tools).toEqual(retained);
+  expect(JSON.stringify(smaller.main.messages)).toContain(padding);
+  expect(smaller.budget.externalTokens).toBe(0);
+  // 每轮都按该轮校准的字节比例比较两份提供方实收清单，不能直接相减不同轮次的估值。
+  const rate = smaller.budget.bytesPerToken;
+  const released = tokens(stable.main, rate) - tokens(smaller.main, rate);
+  const withoutCredit = input + Math.ceil(padding.length / rate);
+  expect(withoutCredit).toBeGreaterThanOrEqual(usable);
+  expect(withoutCredit - released).toBeLessThan(usable);
+
+  await change('enable');
+  const larger = await step('复核新账单', true);
+  expect(larger.main.tools).toEqual(initial.main.tools);
+  const nextRate = larger.budget.bytesPerToken;
+  const added = tokens(larger.main, nextRate) - tokens(smaller.main, nextRate);
+  expect(larger.budget.externalTokens).toBe(added);
+  expect(input + added).toBeGreaterThanOrEqual(usable);
+  expect(JSON.stringify(larger.main.messages)).toContain('[AW prior work]');
+  expect(JSON.stringify(larger.main.messages)).toContain('复核新账单');
+  expect(t.app.services.assistant.contextSource(id).sessionId).toBe(sessionId);
+});
 
 it('@opencode 六轮实际请求在含交接开销时也收敛，原历史可查，约束和近期原文进入后续每轮', async () => {
   const control = await run('wide');
