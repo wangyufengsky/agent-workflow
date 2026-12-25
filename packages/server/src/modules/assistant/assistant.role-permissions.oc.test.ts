@@ -188,13 +188,23 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
     expect(proposed.source).toEqual(ordinary.source);
     expect(proposed.rules).toEqual(ordinary.rules);
 
-    const build = await turn('好', local, write, PermissionDecision.Always);
+    // 确认只批准这一个开发回合。后续用户消息要单独决定是否记住同一路径。
+    const build = await turn('好', local, write);
     expect(build.source.sessionId).not.toBe(ordinary.source.sessionId);
     expect(build.source.directory).toBe(repo.path);
     await evidence('first');
-    const again = await turn('再写一次', local, write);
+    const next = await turn('再写一次', local, write, PermissionDecision.Always);
+    expect(next.source).toEqual(build.source);
+    expect(next.rules).toEqual(build.rules);
+    await evidence('permitted');
+    const again = await turn('继续编辑同一个文件', local, write);
     expect(again.rules).toEqual(build.rules);
     await evidence('again');
+    expect(t.app.services.assistant.history(id).entries.filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
+      { data: { reply: PermissionDecision.Once, automatic: true } },
+      { data: { reply: PermissionDecision.Always, automatic: false } },
+      { data: { reply: PermissionDecision.Once, automatic: true } },
+    ]);
     await change('enable');
     const enabled = await turn('现在查', connectedBuild, lookup);
     expect(await readFile(trace, 'utf8')).toBe('run\n');
