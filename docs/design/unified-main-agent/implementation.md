@@ -37,7 +37,7 @@
 | U5 功能测试提交 | 逐字需求、确认卡与执行步骤证据、清单及交接限制 | [#354](https://github.com/wangyufengsky/agent-workflow/pull/354) 合入 `efe0f434`，11 项检查通过 |
 | U5 跨轮目标 | 口语审查候选、按编号回查、原文稿页面、模块取证和对话临时引用 | [#355](https://github.com/wangyufengsky/agent-workflow/pull/355) 合入 `6db2833b`，11 项检查通过 |
 | U5 审查提交 | 普通审查省略版本比较字段，分开核对历史样本和查询 | [#356](https://github.com/wangyufengsky/agent-workflow/pull/356) 合入 `d7f4b7d5`，11 项检查通过 |
-| U5 联合验收 | 六题与专项、20 项旅程、升级与回退 | [联合验收](acceptance.md) · [主线提交](https://github.com/wangyufengsky/agent-workflow/commits/main/docs/design/unified-main-agent/acceptance.md) |
+| U5 联合验收 | 六题与专项、20 项旅程、升级与回退 | [#357](https://github.com/wangyufengsky/agent-workflow/pull/357) · [检查](https://github.com/wangyufengsky/agent-workflow/pull/357/checks) · [联合验收](acceptance.md) · [主线提交](https://github.com/wangyufengsky/agent-workflow/commits/main/docs/design/unified-main-agent/acceptance.md) |
 
 ## U0 实测
 
