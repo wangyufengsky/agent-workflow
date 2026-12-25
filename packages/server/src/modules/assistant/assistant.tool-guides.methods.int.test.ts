@@ -53,6 +53,20 @@ it('发起指定 IDEA 组合的 HTTP 验收时能从模块和结果找到建单�
   }
 });
 
+it('模块取证只引导有权限的会话按清单的 Git 版本读取文件', () => {
+  const visible = new Set(mixed.visible);
+  visible.delete('git_file');
+  for (const query of ['java-modules', 'projects_modules', SkillName.TaskRequirement]) {
+    const result = guides.describe(query, mixed);
+    expect(result.guide, query).toMatch(/git_file.*ref.*baseline.*path.*evidence/);
+    expect(
+      result.tools.map((tool) => tool.name),
+      query,
+    ).not.toContain('git_file');
+    expect(guides.describe(query, { ...mixed, visible }).guide, query).not.toContain('git_file');
+  }
+});
+
 it('所有主会话内置方法使用当前注册定义，组外直连也有唯一入口', () => {
   for (const name of ASSISTANT_SKILLS) {
     const result = guides.describe(name, mixed);
