@@ -201,7 +201,18 @@ export class AssistantPermissions {
       reason = '工作目录或分支已变更，请核对后重新发起。';
     }
     if (reason) this.recordReview(event.permission, reply, reason);
-    await this.runtime.opencode.replyPermission({ permissionId: event.permissionId, directory: turn.directory, reply });
+    // OpenCode 收到没有说明的拒绝会按用户取消结束本轮。目录边界由应用自动执行，
+    // 把原因交给模型，保留原工具的拒绝回执。手动拒绝、授权失效仍按原语义停止。
+    const explain = event.permission === 'external_directory' && reply === PermissionDecision.Reject && !reason;
+    await this.runtime.opencode.replyPermission({
+      permissionId: event.permissionId,
+      directory: turn.directory,
+      reply,
+      ...(explain && {
+        message:
+          'The path is outside the authorized directory. Explain this access limit to the user. Do not retry or use another tool to reach the path.',
+      }),
+    });
     // HTTP 与原生事件可能任意一个先到，复用当前审批的取消信号去重。
     if (signal.aborted) return;
     controller.abort();

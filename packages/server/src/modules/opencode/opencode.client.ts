@@ -141,7 +141,12 @@ export type OpencodeClient = {
   abort(input: SessionRequest): Promise<void>;
   /** Already missing sessions count as deleted, so interrupted cleanup can be retried. */
   deleteSession(input: SessionRequest): Promise<void>;
-  replyPermission(input: { permissionId: string; directory: string; reply: PermissionDecision }): Promise<void>;
+  replyPermission(input: {
+    permissionId: string;
+    directory: string;
+    reply: PermissionDecision;
+    message?: string;
+  }): Promise<void>;
   /**
    * Models of the providers the user has connected, and the configured default `provider/model`, as opencode sees
    * them from `directory`: a project's own opencode configuration adds its providers there (D162). Without one, the
@@ -672,10 +677,12 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         }
       });
     },
-    async replyPermission({ permissionId, directory, reply }) {
+    async replyPermission({ permissionId, directory, reply, message }) {
       await request('permission.reply', async () => {
         try {
-          await runtime.sdk().permission.reply({ requestID: permissionId, directory, reply }, THROW);
+          await runtime
+            .sdk()
+            .permission.reply({ requestID: permissionId, directory, reply, ...(message && { message }) }, THROW);
         } catch (err) {
           const missing = err instanceof Error ? permissionNotFoundCauseSchema.safeParse(err.cause) : undefined;
           if (missing?.success && missing.data.body.requestID === permissionId) {

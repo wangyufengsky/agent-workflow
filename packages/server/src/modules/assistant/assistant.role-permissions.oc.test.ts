@@ -240,6 +240,54 @@ it('@opencode 复用主会话时仅补上已变更的角色与外部授权，降
   }
 });
 
+it('@opencode 目录边界自动拒绝后模型能解释原因，人工拒绝编辑后不会再次请求', async () => {
+  const provider = compactionProvider();
+  const t = await start(await provider.start());
+  try {
+    expect((await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' })).status).toBe(200);
+    const { b } = await threeCheckouts(t);
+    const { id } = (await t.call(createConversationOp, {})).body;
+    const filePath = join(b.directory, 'marker.txt');
+    const original = await b.snapshot();
+    const contents = await readFile(filePath, 'utf8');
+    const entries = (id: string) => t.app.services.assistant.history(id).entries;
+    const requests = () => provider.requests.filter((r) => r.tools.length);
+    provider.inventory.push({ name: 'read', args: { filePath } });
+    const receipt = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantTranscript,
+      (e) => e.conversationId === id && e.entries.some((item) => item.kind === Kind.ToolResult),
+    );
+    await Promise.all([prompt(t, id, '尝试读文件，权限不够请解释原因，不要再试。'), receipt]);
+    expect(entries(id).filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
+      { data: { reply: PermissionDecision.Reject, automatic: true } },
+    ]);
+    expect(entries(id).filter((e) => e.kind === Kind.ToolResult)).toMatchObject([
+      { data: { tool: 'read', status: 'error' } },
+    ]);
+    expect(requests()).toHaveLength(2);
+    const feedback = requests().at(-1)?.messages.at(-1);
+    expect(feedback?.role).toBe('tool');
+    expect(JSON.stringify(feedback?.content)).toMatch(/outside.*directory/i);
+    expect(JSON.stringify(requests())).not.toContain(contents.trim());
+    expect(entries(id).filter((e) => e.kind === Kind.Text)).toMatchObject([{ data: { text: 'ok' } }]);
+
+    const offset = requests().length;
+    const target = join(b.directory, 'new.txt');
+    provider.inventory.push({ name: 'write', args: { filePath: target, content: 'change' } });
+    await prompt(t, b.id, '尝试新建文件。', PermissionDecision.Reject);
+    expect(entries(b.id).filter((e) => e.kind === Kind.PermissionReply)).toMatchObject([
+      { data: { reply: PermissionDecision.Reject, automatic: false } },
+    ]);
+    expect(requests().slice(offset)).toHaveLength(1);
+    expect(existsSync(target)).toBe(false);
+    expect(await b.snapshot()).toEqual(original);
+  } finally {
+    await t.close();
+    await provider.close();
+  }
+});
+
 const stage = assistantToolName(gitStageOp.id);
 const stageArgs = { paths: ['marker.txt'] };
 const knownStage = { name: prefix + MCP_APP_CALL, args: { name: stage, args: stageArgs } };
