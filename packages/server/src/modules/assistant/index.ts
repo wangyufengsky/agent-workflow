@@ -196,9 +196,9 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
           if (!projectStarts.includes(id)) return input;
           // 只在项目字段缺省时采用会话绑定。页面与工作树都不能改写正式任务的项目或默认分支。
           const projectId = input.projectId === undefined ? conversation.projectId : input.projectId;
-          const mismatch = conversation.projectId !== null && conversation.projectId !== projectId;
+          const mismatch = conversation.projectId !== projectId;
           if (mismatch && jobFor(deps.db, conversation.id)) throw denied();
-          if (!projectId || mismatch)
+          if (!projectId || (conversation.projectId !== null && mismatch))
             throw new AppError(ErrorCode.ValidationFailed, 'Choose the project for this task', {
               issues: [
                 {

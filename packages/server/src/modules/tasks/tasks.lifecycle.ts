@@ -136,7 +136,6 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     nodes.materialize(materializeInput(task, plan, workflow));
   }
 
-  /** A paused task's plan may change only steps that have not started (09 §2); NODE_NOT_EDITABLE otherwise. */
   function assertReportStepsKept(task: Task, workflow: WorkflowDTO, graph: PlanGraph): void {
     assertComparisonStepsKept(workflow, graph, task.comparisonReplay);
     if (!requiresVersionReviewDiff(workflow)) return;
@@ -146,6 +145,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       throw new AppError(ErrorCode.NodeNotEditable, 'Keep the version review and its revisions in order');
   }
 
+  /** 暂停时只允许修改尚未启动的步骤（09 §2）。 */
   function assertStartedStepsKept(task: Task, graph: PlanGraph): void {
     const confirmed = plans.confirmed(task.id);
     if (confirmed === undefined) throw new Error(`Paused task ${task.key} has no confirmed plan`);
