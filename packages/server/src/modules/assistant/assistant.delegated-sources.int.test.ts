@@ -13,6 +13,7 @@ import {
   ErrorCode,
   getKnowledgeOp,
   listDbConnectionsOp,
+  listKnowledgeOp,
   PermissionMode,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
@@ -309,4 +310,49 @@ it('委派资料允许用户在子会话亲自创建的无项目文稿，分页�
     { isError: false, result: { id: own.body.id, project: null } },
     denied,
   ]);
+});
+
+it('委派创建问答和设计时省略项目使用本子会话的隔离检出，明确指定其他项目仍被拒绝', async () => {
+  const question = '当前项目的文档是什么？';
+  t.fake.enqueue(
+    script().callTool('submit_answer', {
+      answer: '见 [1]',
+      citations: [{ type: 'file', path: 'README.md', start_line: 1, end_line: 1 }],
+    }),
+    { agent: 'aw-researcher' },
+  );
+  const { id, calls, cards } = await delegate(
+    script()
+      .callDeferredTool('knowledge_ask', { projectId: other, question })
+      .callDeferredTool('designs_create', { projectId: other })
+      .callDeferredTool('designs_create', {})
+      .callDeferredTool('knowledge_ask', { question }),
+  );
+  const workspace = t.app.services.assistant.get(id).workspace;
+  if (!workspace) throw new Error('Missing delegated checkout');
+  expect(workspace.id).not.toBe(t.app.services.assistant.get(parent).workspace?.id);
+  expect(
+    calls.filter((call) => call.requestedName === 'knowledge_ask' || call.requestedName === 'designs_create'),
+  ).toMatchObject([
+    { isError: true, result: { code: ErrorCode.ValidationFailed } },
+    denied,
+    { isError: false, result: { status: 'needs_confirmation' } },
+    { isError: false, result: { status: 'researching' } },
+  ]);
+  expect((await t.call(listKnowledgeOp, { projectId: other })).body.items).toEqual([]);
+  const mine = (await t.call(listKnowledgeOp, { projectId })).body.items;
+  expect(mine).toHaveLength(1);
+  const thread = mine[0];
+  if (!thread) throw new Error('Missing delegated question');
+  expect((await t.call(getKnowledgeOp, { id: thread.id })).body).toMatchObject({
+    workspaceId: workspace.id,
+    turns: [{ question, answer: '见 [1]' }],
+  });
+  expect(cards).toMatchObject([{ gitTarget: { projectId, workspaceId: workspace.id } }]);
+  const [card] = cards;
+  if (!card) throw new Error('Missing delegated design confirmation');
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({
+    ok: true,
+    output: { projectId, workspaceId: workspace.id },
+  });
 });
