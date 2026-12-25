@@ -771,7 +771,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 主会话按需发现和执行（57 U2b、U3）
 
-`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目或初始化仓库。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目、初始化仓库或跨项目个人工作台操作。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |
@@ -796,6 +796,8 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 `knowledge_ask`、`designs_create`、`designs_listTemplates`、`decks_create` 在需要代码时共用 `workspaceId` 或 `main: true`。同项目默认补当前工作区，没有当前工作区且有多项可选时需要明确选择。任务、产物、问答、设计、审查资料可决定 PPT 的项目归属，审批前解析归属，批准后按原对象读取快照。纯文本、文件、网页文稿不凭对话环境获得项目代码。助手只能在已授权范围内使用资料，不能用原对象的 ID 改换原对象的代码来源。
 
 ### 委派业务对象
+
+个人工作台在主会话通过 `aw-workbench` 的三个主题按需提供 17 项操作，见 [58 §6](58-personal-workbench.md)。工作志、待办、笔记、报告、模板和活动检索跨项目。委派不会获得目录、方法或参数，使用已知名称调用仍拒绝。主会话沿用具体业务操作的确认，网页专用操作不进入助手目录。`workbench_saveNote` 未提供 `id` 时为新建，指定 `id` 时要求显式 `append: true`。省略或设为 `false` 返回 `VALIDATION_FAILED` 和 `append` 字段提示，旧确认执行时复核。网页编辑沿用原操作。
 
 子会话只能按获准项目列举、读取或操作业务对象。项目集合、批量动作、待办、统计与专业资料遵守同一归属判断，分页和聚合先筛选。单纯引用冻结材料校验来源对象，继续运行和现场文件证据还要复核工作区和权限上限。无项目文稿只认本会话创建关联。共享数据库连接可按项目授权读取，管理共享连接需回到数据库页。
 

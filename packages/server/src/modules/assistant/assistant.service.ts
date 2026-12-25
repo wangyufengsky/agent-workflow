@@ -82,6 +82,7 @@ import { decidePermission, type PermissionReviewer } from '../permissions/index.
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillsService } from '../skills/index.ts';
 import {
+  agentForScope,
   agentName,
   conversationToolScope,
   mayCall,
@@ -375,7 +376,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           : development.info(c.workspaceId),
       }),
       ...(c.agentId !== null && {
-        agent: continuationInfo ? continuationInfo.catalog.agents.get(c.agentId) : agentOf(c),
+        agent: agentForScope(continuationInfo ? continuationInfo.catalog.agents.get(c.agentId) : agentOf(c), !!job),
       }),
       sources: (continuationInfo?.sources ?? sources.list(c.id))
         .filter((row) => row.openedAt > 0)
@@ -782,7 +783,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (source?.refs.length === 0) turn.sourceSeq = source.seq;
         else if (source) {
           const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
-          const eligible = snapshots.filter((skill) => mayUseSkill(skill, turn.agent));
+          const scoped = agentForScope(turn.agent, !!jobFor(db, c.id));
+          const eligible = snapshots.filter((skill) => mayUseSkill(skill, scoped));
           if (snapshots.length === source.refs.length && eligible.length) {
             turn.skills = turnSkills(eligible);
             turn.sourceSeq = source.seq;
@@ -2025,7 +2027,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         skillIds,
         plan?.user.skills,
       );
-      const blocked = skills.find((skill) => !mayUseSkill(skill, agent));
+      const scoped = agentForScope(agent, skills.length > 0 && !!jobFor(db, id));
+      const blocked = skills.find((skill) => !mayUseSkill(skill, scoped));
       if (blocked)
         throw new AppError(ErrorCode.SkillAssistantDisabled, 'Skill unavailable to the selected agent', {
           id: blocked.id,
