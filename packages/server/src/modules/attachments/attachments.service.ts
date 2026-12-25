@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import {
   AppError,
@@ -584,8 +585,9 @@ export function createAttachmentsService({
       await serialized(() => rm(dirOf(id), { recursive: true, force: true }));
     },
 
-    /** 委派前先核对项目范围，避免在无效材料上先创建会话或工作树。 */
-    assertBindable(attachmentIds: readonly string[], projectId: string | null): void {
+    /** 准备输入或委派前先核对项目范围，按用户选择的顺序返回已检查的材料。 */
+    assertBindable(attachmentIds: readonly string[], projectId: string | null): AttachmentDTO[] {
+      if (attachmentIds.length === 0) return [];
       if (attachmentIds.length > ATTACHMENTS_PER_INPUT_MAX) {
         throw tooLarge(AttachmentLimit.Count, ATTACHMENTS_PER_INPUT_MAX);
       }
@@ -615,11 +617,20 @@ export function createAttachmentsService({
       ) {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, 'Knowledge answer belongs to a different project');
       }
+      return attachments.sort((a, b) => attachmentIds.indexOf(a.id) - attachmentIds.indexOf(b.id));
     },
 
     /** 按输入顺序在所有者的事务内绑定。允许转交哪些附件由调用方决定（30 §5）。 */
-    bind(owner: Owner, attachmentIds: readonly string[], projectId: string | null): void {
-      this.assertBindable(attachmentIds, projectId);
+    bind(
+      owner: Owner,
+      attachmentIds: readonly string[],
+      projectId: string | null,
+      prepared?: readonly AttachmentDTO[],
+    ): void {
+      const current = this.assertBindable(attachmentIds, projectId);
+      // 在异步准备提示期间，未发送的表格仍可调整可见范围。不能把旧内容随新范围发出。
+      if (prepared && !isDeepStrictEqual(current, prepared))
+        throw new AppError(ErrorCode.ValidationFailed, 'Attachment changed while preparing this message');
       repo.insertRefs(owner, attachmentIds, clock.now());
     },
     listByOwner: (owner: Owner): AttachmentDTO[] => repo.listByOwner(owner),
