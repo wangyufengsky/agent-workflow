@@ -98,7 +98,7 @@ import {
   jobFor,
   preserveDelegationScope,
 } from './assistant.collaboration-scope.ts';
-import { expandAssistantCommand, resolveAssistantCommand } from './assistant.commands.ts';
+import { expandAssistantCommand, selectAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationBudget, continuationModel, fitContinuation } from './assistant.continuation-budget.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
@@ -175,7 +175,6 @@ export type PeerTurn = {
 type Turn = PeerTurn &
   NativeTurn &
   PermissionTurn & {
-    command?: string | undefined;
     appCalls?: Map<string, { name: string; input: Record<string, unknown>; result: Promise<unknown> }>;
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
@@ -758,7 +757,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         assertActive();
       }
       turn.intent = plan?.proposal.requirement ?? text;
-      turn.command = input.command;
       turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
       const { sent, seq } = input.show();
       turn.sourceSeq = seq;
@@ -876,12 +874,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         delete turn.consumeInput;
       };
     }
-    await prompt(c, sessionId, systemText, updates.join('\n\n'), model, turn, images);
+    await prompt(c, input, sessionId, systemText, updates.join('\n\n'), model, turn, images);
     turn.consumeInput?.();
   }
 
   async function prompt(
     c: Conversation,
+    origin: TurnOrigin,
     sessionId: string,
     systemText: string,
     text: string,
@@ -890,13 +889,30 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     images: readonly PromptImage[] = [],
   ): Promise<void> {
     const directory = runDirectory(c.id);
-    const commandText = turn.command;
-    const command =
-      commandText === undefined
-        ? undefined
-        : await history.command(c.id, () =>
-            expandAssistantCommand(directory, commandText, turn.delegation.signal, deps.skills.scriptEnv()),
-          );
+    const selected = origin.source === 'user' ? origin.command : undefined;
+    let command: string | undefined;
+    if (selected?.shell) {
+      const verify = () => {
+        const latest = get(c.id);
+        verifyWriteDirectory(c.id, turn);
+        selected.verify(directory, agentOf(latest)?.role, latest.permissionMode, turn.filesIdentity);
+      };
+      verify();
+      command = await history.command(c.id, () => {
+        selected.checkVersion();
+        return expandAssistantCommand(
+          directory,
+          selected.text,
+          turn.delegation.signal,
+          deps.skills.scriptEnv(),
+          verify,
+        );
+      });
+      verify();
+    } else if (selected) {
+      selected.checkVersion();
+      command = selected.text;
+    }
     turn.delegation.signal.throwIfAborted();
     const input = {
       sessionId,
@@ -2026,7 +2042,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         : original;
       const agent = agentOf(target);
       const selectedCommand = command
-        ? resolveAssistantCommand(runDirectory(id), command, agent?.role, target.permissionMode)
+        ? selectAssistantCommand(runDirectory(id), command, agent?.role, target.permissionMode, () => {
+            mkdirSync(filesDir(id), { recursive: true });
+            return conversationFiles.outputIdentity(id);
+          })
         : undefined;
       const { selected: skills, available } = selectUserSkills(
         deps.skills,

@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AssistantPage,
   abortAssistantOp,
   closeAssistantTerminalOp,
   createAssistantTerminalOp,
+  createConversationOp,
   deleteConversationOp,
   ErrorCode,
   getAssistantHistoryOp,
@@ -14,16 +15,18 @@ import {
   DevelopmentWorkspaceKind as Kind,
   listWorkspaceActivityOp,
   openDevelopmentConversationOp,
+  PermissionMode,
   previewAssistantHistoryOp,
   DevelopmentRole as Role,
   releaseDevelopmentWorkspaceOp,
   ServerEventType,
   sendAssistantMessageOp,
+  setConversationPermissionModeOp,
   trustDevelopmentProjectOp,
   undoAssistantTurnOp,
   updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -160,6 +163,92 @@ it('写入命令等待期间取消不执行；真正获准后计入变更，其�
   expect(restored.body).toMatchObject({ error: { code: ErrorCode.AssistantHistoryConflict } });
   expect(existsSync(path)).toBe(true);
 });
+it.each(['queue', 'snippet', 'definition'] as const)(
+  '已确认的命令只有在原分支和原定义上才能继续执行 %s',
+  async (change) => {
+    const file = '.opencode/commands/marker.md';
+    const { repo, project } = await addProject(t, { files: { [file]: 'check $ARGUMENTS' } });
+    const active = await open(project.id);
+    const next = await open(project.id);
+    await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+    await hold(active.id);
+    const command = {
+      id: listAssistantCommands(repo.path).find((c) => c.name === 'marker')?.id ?? '',
+      arguments: `${change === 'snippet' ? '!\x60git switch -c moved\x60 ' : ''}!\x60echo written > receipt.txt\x60`,
+      confirmedShell: true,
+    };
+    const scripts = t.fake.prompts.length;
+    const submitted = await t.call(sendAssistantMessageOp, { ...message(next.id), command });
+    expect(submitted.body.writeOwnerId).toBe(active.id);
+    if (change === 'queue') await repo.git('switch', '-c', 'moved');
+    if (change === 'definition') await writeFile(join(repo.path, file), 'replaced $ARGUMENTS');
+    const done = idle(next.id);
+    await t.call(abortAssistantOp, { id: active.id });
+    await done;
+    expect.soft(existsSync(join(repo.path, 'receipt.txt'))).toBe(false);
+    expect(await repo.git('branch', '--show-current')).toBe(change === 'definition' ? 'main' : 'moved');
+    expect(t.fake.prompts).toHaveLength(scripts);
+    expect((await state(next.id)).writeOwnerId).toBeUndefined();
+    expect(t.app.services.assistant.history(next.id).entries.at(-1)).toMatchObject({
+      kind: 'error',
+      data: {
+        code: change === 'definition' ? ErrorCode.AssistantCommandChanged : ErrorCode.AssistantWorkspaceUnavailable,
+      },
+    });
+  },
+);
+
+it.each(['权限收回', '替换目录', '正常写入'])('等待模型的个人命令绑定本次授权和产物目录，%s', async (change) => {
+  const config = join(t.dataDir, 'commands.json');
+  await writeFile(config, JSON.stringify({ command: { receipt: { template: '检查 $ARGUMENTS' } } }));
+  vi.stubEnv('OPENCODE_CONFIG', config);
+  try {
+    await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+    const active = (await t.call(createConversationOp, {})).body;
+    const next = (await t.call(createConversationOp, { permissionMode: PermissionMode.Full })).body;
+    const directory = t.app.services.assistant.filesDir(next.id);
+    await mkdir(directory, { recursive: true });
+    await hold(active.id);
+    const command = {
+      id: listAssistantCommands().find((c) => c.path === config)?.id ?? '',
+      arguments: '!\x60echo written > receipt.txt\x60',
+    };
+    const submitted = await t.call(sendAssistantMessageOp, { ...message(next.id), command });
+    expect(submitted.body.queuePosition).toBe(1);
+    if (change === '替换目录') {
+      await rename(directory, `${directory}-old`);
+      await mkdir(directory);
+    } else if (change === '权限收回') {
+      const updated = await t.call(setConversationPermissionModeOp, {
+        id: next.id,
+        permissionMode: PermissionMode.Ask,
+      });
+      expect(updated.body.permissionMode).toBe(PermissionMode.Ask);
+    }
+    const done = idle(next.id);
+    t.fake.enqueue(script().text('收到'));
+    await t.call(abortAssistantOp, { id: active.id });
+    await done;
+    const receipt = join(directory, 'receipt.txt');
+    if (change === '正常写入') {
+      expect((await readFile(receipt, 'utf8')).trim()).toBe('written');
+      expect(t.fake.prompts.at(-1)?.directory).toBe(directory);
+    } else {
+      expect.soft(existsSync(receipt)).toBe(false);
+      expect(existsSync(join(`${directory}-old`, 'receipt.txt'))).toBe(false);
+      expect(t.fake.prompts).toHaveLength(1);
+      expect(t.app.services.assistant.history(next.id).entries.at(-1)).toMatchObject({
+        kind: 'error',
+        data: {
+          code: change === '权限收回' ? ErrorCode.AssistantCommandDenied : ErrorCode.AssistantWorkspaceUnavailable,
+        },
+      });
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it('运行时失联后释放占用与等待，不会自动派发排队的消息', async () => {
   const { project } = await addProject(t);
   const first = await open(project.id);
