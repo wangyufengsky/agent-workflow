@@ -5,7 +5,7 @@ import {
   assistantConfirmationResultSchema,
   ErrorCode,
 } from '@aw/shared';
-import { and, asc, desc, eq, inArray, max, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { type CheckoutApproval, checkoutApprovalSchema } from './assistant.checkout-approval.ts';
