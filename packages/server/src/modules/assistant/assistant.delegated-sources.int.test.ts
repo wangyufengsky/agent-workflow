@@ -40,22 +40,22 @@ beforeEach(async () => {
 });
 afterEach(async () => t.close());
 
+async function link(id: string, name: string) {
+  const db = await t.call(createDbConnectionOp, {
+    name,
+    host: '127.0.0.1',
+    port: 3306,
+    database: 'fixture',
+    username: 'fixture',
+    password: '',
+    type: DbType.Mysql,
+    tlsMode: DbTlsMode.Off,
+  });
+  expect(db.status).toBe(201);
+  expect((await t.call(setProjectDbConnectionsOp, { id, connectionIds: [db.body.id] })).status).toBe(200);
+  return db.body.id;
+}
 it('委派资料按现有关联限制数据库，批准前撤销关联不再允许执行', async () => {
-  async function link(id: string, name: string) {
-    const db = await t.call(createDbConnectionOp, {
-      name,
-      host: '127.0.0.1',
-      port: 3306,
-      database: 'fixture',
-      username: 'fixture',
-      password: '',
-      type: DbType.Mysql,
-      tlsMode: DbTlsMode.Off,
-    });
-    expect(db.status).toBe(201);
-    expect((await t.call(setProjectDbConnectionsOp, { id, connectionIds: [db.body.id] })).status).toBe(200);
-    return db.body.id;
-  }
   const mine = await link(projectId, 'my-db');
   const theirs = await link(other, 'other-db');
   const shared = await link(projectId, 'shared-db');
@@ -99,6 +99,61 @@ it('委派资料按现有关联限制数据库，批准前撤销关联不再允�
     'other-db',
     'shared-db',
   ]);
+});
+
+it('隔离委派续问未绑定代码的数据库线程，仍受项目、来源与权限约束', async () => {
+  const researcher = { agent: 'aw-researcher' };
+  async function start(id: string, name: string) {
+    await link(id, name);
+    t.fake.enqueue(script().callTool('submit_answer', { answer: '首次核对', citations: [] }), researcher);
+    const first = await t.call(askKnowledgeOp, {
+      projectId: id,
+      question: '只核对数据库',
+      sources: { code: false, docs: false, database: true, web: false },
+    });
+    expect(first.status).toBe(201);
+    await t.fake.settled();
+    const thread = (await t.call(getKnowledgeOp, { id: first.body.id })).body;
+    expect(thread.workspaceId).toBeUndefined();
+    expect(thread.turns).toMatchObject([{ answer: '首次核对' }]);
+    return thread.id;
+  }
+  const mine = await start(projectId, 'my-db');
+  const theirs = await start(other, 'other-db');
+  t.fake.enqueue(
+    script()
+      .callTool('read_office_file', { path: 'hidden.docx' })
+      .callTool('submit_answer', { answer: '仅沿用数据库', citations: [] }),
+    researcher,
+  );
+  const { calls, cards } = await delegate(
+    script()
+      .callDeferredTool('knowledge_followUp', { id: theirs, question: '再核对' })
+      .callDeferredTool('knowledge_followUp', { id: mine, question: '再核对' }),
+  );
+  expect(calls.filter((call) => call.requestedName === 'knowledge_followUp')).toMatchObject([
+    denied,
+    { isError: false },
+  ]);
+  expect(cards).toEqual([]);
+  expect(t.fake.toolCalls.find((call) => call.name === 'read_office_file')?.result).toMatchObject({
+    code: ErrorCode.McpToolNotAllowed,
+  });
+  expect((await t.call(getKnowledgeOp, { id: theirs })).body.turns).toHaveLength(1);
+  const turns = (await t.call(getKnowledgeOp, { id: mine })).body.turns;
+  expect(turns).toMatchObject([{ answer: '首次核对' }, { answer: '仅沿用数据库' }]);
+  expect(turns[1]?.codeLocation).toBeUndefined();
+  expect(
+    (await t.call(setConversationPermissionModeOp, { id: parent, permissionMode: PermissionMode.Ask })).status,
+  ).toBe(200);
+  expect((await t.call(setKnowledgePermissionModeOp, { id: mine, permissionMode: PermissionMode.Full })).status).toBe(
+    200,
+  );
+  const refused = await delegate(
+    script().callDeferredTool('knowledge_followUp', { id: mine, question: '不能扩大权限' }),
+  );
+  expect(refused.calls).toMatchObject([denied]);
+  expect((await t.call(getKnowledgeOp, { id: mine })).body.turns).toHaveLength(2);
 });
 
 it('委派资料的问答历史按项目，引用现场与继续执行沿原工作树，直接登记可读主目录', async () => {

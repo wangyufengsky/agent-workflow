@@ -193,14 +193,15 @@ export function createDelegationWorktrees(
       )
         throw sourceChanged();
       mayApply(current.job, current.meta);
-      if (patch) await runGit(['apply', '--whitespace=nowarn'], { cwd: target.directory, input: patch });
+      if (patch.length) await runGit(['apply', '--whitespace=nowarn'], { cwd: target.directory, input: patch });
       // 放开仓库锁到清理之间可能已有新改动。清理在自己的锁内再检查一次。
       async function unchanged() {
         const latest = await readStatus(child.directory, { readOnly: true });
         // 最终工作副本已合回，和它不同的暂存内容只有子树中保留了一份。
         if (latest.files.some(({ code }) => code !== '??' && !code.includes('.'))) throw occupied();
-        const snapshot = await delegationPatch(child.directory, meta.baseSha);
+        const snapshot = await delegationPatch(child.directory, meta.baseSha, { verifyStaged: true });
         if (
+          !snapshot.stagedIncluded ||
           latest.branch !== child.branch ||
           patchRevision(job.id, meta.baseSha, latest.commit, snapshot.patch, target) !== revision
         )

@@ -208,6 +208,58 @@ it('合回成功但子树还有未纳入补丁的忽略文件时，保留原工�
   expect(await read(job.directory, '.env')).toBe('local');
 });
 
+it('预览后强制暂存的忽略文件没有进入补丁，合回其余文件后保留原件与真实暂存区', async () => {
+  const { id, workspace } = await open();
+  const { job, ref } = await delegate(id);
+  await write(job.directory, 'deliver.txt', 'deliver');
+  await git(job.directory, 'add', 'deliver.txt');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  await write(job.directory, '.env', 'local only');
+  await git(job.directory, 'add', '-f', '.env');
+  const staged = await git(job.directory, 'ls-files', '--stage');
+  const applied = await app.call(applyDelegationOp, { ...ref, ...selected, release: true });
+  expect(applied.body).toEqual({ appliedFiles: ['deliver.txt'], released: false, empty: false });
+  expect(await read(workspace.directory, 'deliver.txt')).toBe('deliver');
+  expect(existsSync(join(workspace.directory, '.env'))).toBe(false);
+  expect(await read(job.directory, '.env')).toBe('local only');
+  expect(await git(job.directory, 'show', ':.env')).toBe('local only');
+  expect(await git(job.directory, 'ls-files', '--stage')).toBe(staged);
+});
+
+it('普通暂存的重命名和未跟踪文件均已合回时可以自动释放子树', async () => {
+  const { id, workspace } = await open();
+  const { job, ref } = await delegate(id);
+  await git(job.directory, 'mv', 'shared.txt', '新说明.txt');
+  await write(job.directory, 'extra.txt', 'extra');
+  const selected = selection((await app.call(getDelegationChangesOp, ref)).body);
+  const applied = await app.call(applyDelegationOp, { ...ref, ...selected, release: true });
+  expect(applied.body).toMatchObject({ released: true, empty: false });
+  expect(existsSync(job.directory)).toBe(false);
+  expect(existsSync(join(workspace.directory, 'shared.txt'))).toBe(false);
+  expect(await read(workspace.directory, '新说明.txt')).toBe('main\n');
+  expect(await read(workspace.directory, 'extra.txt')).toBe('extra');
+});
+
+it('合回时按原始字节传递非 UTF-8 文本、中文文件和二进制补丁，普通暂存内容已合回即可释放', async () => {
+  const { id, workspace } = await open();
+  const { job, ref } = await delegate(id);
+  const files = new Map([
+    ['gbk.txt', Buffer.from([0xd6, 0xd0, 0xce, 0xc4, 0x0a])],
+    ['说明.txt', Buffer.from('中文说明\n')],
+    ['binary.bin', Buffer.from([0, 0xff, 0x80, 0x01, 0x0a])],
+  ]);
+  for (const [name, data] of files) await writeFile(join(job.directory, name), data);
+  await git(job.directory, 'add', '说明.txt');
+  const view = await app.call(getDelegationChangesOp, ref);
+  expect(view.body.files.map((file) => file.path).sort()).toEqual([...files.keys()].sort());
+  const applied = await app.call(applyDelegationOp, { ...ref, ...selection(view.body), release: true });
+  expect(applied.body).toMatchObject({ released: true, empty: false });
+  for (const [name, data] of files) {
+    expect(await readFile(join(workspace.directory, name))).toEqual(data);
+    expect(existsSync(join(root, name))).toBe(false);
+  }
+});
+
 it('目标已写入后 Git 拒绝移除子树，返回已合回的文件，解除锁定后只需单独清理', async () => {
   const { id } = await open(Kind.Direct);
   const { job, ref } = await delegate(id);

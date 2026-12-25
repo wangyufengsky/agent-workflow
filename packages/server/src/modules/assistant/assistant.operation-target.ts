@@ -12,6 +12,7 @@ import {
   gitReviewTargetInputSchema,
   hasCodeSource,
   knowledgeSourcesSchema,
+  knowledgeUsesProjectFiles,
   listDesignTemplatesOp,
   listGitReviewsOp,
   type OperationContract,
@@ -28,8 +29,7 @@ import type { AssistantService } from './assistant.service.ts';
 
 function usesFiles(contract: OperationContract, input: Record<string, unknown>) {
   if (contract.id !== askKnowledgeOp.id || input.sources === undefined) return true;
-  const { code, docs } = knowledgeSourcesSchema.parse(input.sources);
-  return code || docs;
+  return knowledgeUsesProjectFiles(knowledgeSourcesSchema.parse(input.sources));
 }
 
 /** 先区分业务对象和工作树，再从服务端补齐允许缺省的参数。HTTP 按原契约直接走领域服务。 */
