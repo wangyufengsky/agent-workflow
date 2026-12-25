@@ -244,6 +244,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 
 `assistant.int.test.ts` 对照普通会话、另一项目页面和同仓三份检出，核对实际系统提示。页面和会话应保留项目名和 ID，隔离开发只带当前检出的路径和分支。`assistant.tool-guides.int.test.ts` 覆盖项目名与中文分词混搜及部分可见范围。
 
+用 `assistant.review-guide.oc.test.ts` 检查项目与 Build 第一次按需加载审查方法和下一轮真实请求里的正文份数。T04 的两句口语请求另走 Flash，批准前核实实际目标。T05 在 `assistant.review-approval.int.test.ts` 核对换分支、重试、换目标与释放后的证据。P4 区分按旧名调用失败和使用当前入口、有效参数却被角色规则拒绝。T06 让只读下级在完全访问下实际尝试原生写入、编辑和 Shell，并检查磁盘。T16 的 `opencode.compaction.oc.test.ts` 用回传固定计量的脚本端点，在同一会话增减真实 stdio 工具，对照每次请求与上下文详情，检查只有超过可用窗口才交接。
+
 `assistant.turn-context.int.test.ts` 要同时验证用户轮与真实出站队列唤醒、计划/委派、模型额度排队、用户 Skill 版本和撤权。检查发送给 OpenCode 的实际目录、会话、角色、回合来源与本轮授权。项目删除后，普通对话保留旧归属并可继续，已绑定工作区的历史仍可读，新的开发请求须返回工作区不可用。`assistant-context.live.test.ts` 另核对跨会话文件、附件、拒绝访问与停止后立即续聊。
 
 T03 用 `node --test live/unified-recovery-audit.test.ts` 核对计分，再以相同的插件构建运行 `node --test live/unified-recovery.test.ts`。用两个项目各一份真实历史和独立随机的阻塞、次要工单号。核对首轮澄清、次轮指定的项目、报告及阻塞项，不能凭空报号。允许沿用首轮已读的完整回执。两轮之间新增报告的六题查询仍须重新读取。逐轮以首次对外发布的空闲状态区分迟到事件，最后核对原生回复与应用回执。
