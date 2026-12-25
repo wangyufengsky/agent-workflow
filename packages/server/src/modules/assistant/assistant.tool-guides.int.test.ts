@@ -102,10 +102,15 @@ it('审查试点只取复合指南的审查部分，主工作区、隔离工作�
   const review = guides.describe('git-review', pilot);
   expect(review.tools.map((tool) => tool.name)).toEqual(REVIEW);
   expect(review.guide).toContain('previous review');
+  // 备用查询只能在指定编号确实失败后进行。
+  expect(guides.describe('gitReviews_get', pilot).guide).toMatch(/wait.*result.*fallback/i);
+  expect(guides.describe('gitReviews_start', pilot).guide).toMatch(/several.*branch.*ask/i);
   expect(review.guide).toContain('project ID');
   expect(review.guide).toContain('reviewId');
   expect(review.guide).toContain('merge base');
   expect(review.guide).toContain('The reviewer gathers the diff');
+  expect(review.guide).toMatch(/pending changes.*focus/i);
+  expect(guides.describe('worktrees_list', all).guide).toMatch(/dirty.*branches.*ask.*shell/i);
   expect(guides.describe('gitReviews_get', pilot).guide).not.toContain('submit the target');
   expect(review.guide).not.toMatch(/designs_|decks_create|Look up potential impact/);
   expect(guides.describe(SkillName.DesignGitReview, pilot)).toEqual(review);
@@ -190,13 +195,16 @@ it('按网址取证与操作选中标签页可从搜索摘要区分，受限角�
 });
 
 it('项目名、服务名和中文用途混搜可找到模块清单与验收入口，受限范围只返回可用能力', () => {
-  const query = '运费 CatalogProbe 测试 验收 模块';
-  const names = guides.search(query, all).items.map((item) => item.name);
-  expect(names).toEqual(expect.arrayContaining(['java-modules', 'task-create']));
   const partial = { ...all, visible: new Set(['projects_modules']) };
+  const hidden = { ...all, visible: new Set<string>() };
+  for (const query of ['运费 CatalogProbe 测试 验收 模块', 'CatalogProbe 运费 默认运费查询 只读验收']) {
+    const names = guides.search(query, all).items.map((item) => item.name);
+    expect(names).toEqual(expect.arrayContaining(['java-modules', 'task-create']));
+    expect(guides.search(query, partial).items.map((item) => item.name)).toEqual(['java-modules']);
+    expect(guides.search(query, hidden).items).toEqual([]);
+  }
   const modules = guides.search('发票 / BillingGateway 模块', partial).items;
   expect(modules.map((item) => item.name)).toEqual(['java-modules']);
-  expect(guides.search(query, { ...all, visible: new Set<string>() }).items).toEqual([]);
 });
 
 it('精确查原直连名只返回可达短名，不接受执行端、控制入口和其他服务命名', () => {

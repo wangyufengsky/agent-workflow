@@ -1,5 +1,6 @@
-import { DevelopmentRole } from '@aw/shared';
+import { assistantToolName, DevelopmentRole, startGitReviewOp } from '@aw/shared';
 import { developmentInstructions } from './assistant.agents.ts';
+import { mayCall } from './assistant.capabilities.ts';
 import { deliveryInstruction } from './assistant.delivery.ts';
 import type { TurnContext } from './assistant.turn-context.ts';
 
@@ -30,7 +31,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     if (agent.role === DevelopmentRole.Build) {
       sections.push(
         'Build children share this workspace for the same project. Use isolated: true for independent edits. Cross-project writes require separate approval. Keep Git delivery local unless explicitly requested this turn.',
-        'Git tools default here. For a formal review use app_tools describe git-review and start it in the app. No file or shell preflight is needed. For other checkouts describe worktrees_list.',
+        'Git tools default here. For other checkouts describe worktrees_list.',
       );
     } else {
       sections.push('Do not edit, run commands or delegate writes.');
@@ -41,6 +42,13 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
       'No development workspace is active. Use app_tools for project data. Native file tools start in the conversation files directory. For edits to project files (including docs), call suggest_development before file or shell tools. Preserve the requested worktree and delivery, default to local. Ask for confirmation and stop. Use the files directory for conversation outputs only. For code questions use knowledge_ask.',
     );
   }
+  if (mayCall(assistantToolName(startGitReviewOp.id), checkout?.kind, agent))
+    sections.push(
+      'For new code reviews use app_tools describe git-review. The reviewer gathers the diff. Do not use shell or read files first.' +
+        (checkout
+          ? ' Review pending changes in the active workspace by default.'
+          : ' For unspecified pending changes use worktrees_list. Ask which branch if several are dirty.'),
+    );
   if (origin.source === 'user' && origin.delivery)
     sections.push(`User-selected delivery for this turn only: ${deliveryInstruction(origin.delivery)}`);
   if (memory) sections.push(memory);

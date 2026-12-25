@@ -114,6 +114,14 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       expect(names.includes(MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment)).toBe(
         role === 'general' || role === 'project',
       );
+      // 普通、项目和 Build 可申请正式审查，受限角色不能获得启动指引。
+      const review = role === 'general' || role === 'project' || role === DevelopmentRole.Build;
+      expect(system.match(/app_tools describe git-review/g) ?? []).toHaveLength(review ? 1 : 0);
+      if (review) {
+        expect(system).toMatch(/reviewer.*diff.*do not.*shell/i);
+        if (role === DevelopmentRole.Build) expect(system).toMatch(/review.*active workspace/i);
+        else expect(system).toMatch(/worktrees_list.*ask.*dirty/i);
+      }
       // 请求目录之前需要知道渲染证据的来源，直接抓取响应读不到运行时错误。
       expect(system.match(/app_tools[^.]*rendered[^.]*console/gi)).toHaveLength(1);
       expect(system.match(/webfetch[^.]*cannot/gi)).toHaveLength(1);
