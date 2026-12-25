@@ -239,7 +239,7 @@ export function createSubmissionGuides(
       const scope =
         supplied.success && (!fields.review.requireDiff || reviewRangeChecked)
           ? supplied.data.scope
-          : (fields.review.draftScope ?? saved?.scope);
+          : (saved?.scope ?? fields.review.draftScope);
       if (fields.review.requireDiff) {
         contract.required.push('code_review');
         const from =
@@ -278,6 +278,11 @@ export function createSubmissionGuides(
       output: submissionGuideOutputSchema,
       handler: (_, { attempt }) => guide(attempt),
     }),
+    reviewDraftSaved(attemptId: string, scope: TaskCodeReviewInput['scope']) {
+      // 新草稿已通过 Git 复核，后续沿用它的范围，同时保留最近一次拒绝的说明。
+      const saved = last.get(attemptId);
+      if (saved) saved.scope = scope;
+    },
     rejected(attempt: AttemptDTO, name: McpToolName, args: Record<string, unknown>, error: ErrorInfo) {
       if (!(name in submissionSchemas) || !kinds.some((kind) => kind === attempt.kind)) return;
       if (

@@ -7,6 +7,7 @@ import {
   InboxStatus,
   isFrontendWorkflow,
   isPerformanceVerifyNode,
+  isTaskCodeReview,
   NodeStatus,
   PERF_BASELINE_NODE_KEY,
   PERF_DIAGNOSE_WORKFLOW_KEY,
@@ -18,6 +19,7 @@ import {
 } from '@aw/shared';
 import { diffCommits, runGit } from '../git/index.ts';
 import type { Node } from '../nodes/index.ts';
+import { latestFinishedCodeReview } from './tasks.code-review.ts';
 import { taskDiffBase } from './tasks.diff.ts';
 import { frontendVerified } from './tasks.frontend.ts';
 import { assertCleanDiagnosis } from './tasks.performance.ts';
@@ -57,7 +59,9 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     const workflow = workflows.get(task.workflowId);
     const report = workflow.deliverable === WorkflowDeliverable.Report;
     const leaves = new Set(leavesOf(done.map((d) => d.node)).map((n) => n.key));
-    const summarized = report ? nodeSummaries.filter((s) => leaves.has(s.key)) : nodeSummaries;
+    // 核验清单排在审查或返工之后。给主会话的报告同时保留本次结论和末尾的核验意见。
+    const review = isTaskCodeReview(workflow) ? latestFinishedCodeReview(steps) : undefined;
+    const summarized = report ? nodeSummaries.filter((s) => leaves.has(s.key) || s.key === review?.key) : nodeSummaries;
     const assumed = inbox
       .list({ taskId, kind: InboxKind.Question }, InboxStatus.Resolved)
       .flatMap((item) => (item.response !== null && 'assumed' in item.response ? [item.response.value] : []));
