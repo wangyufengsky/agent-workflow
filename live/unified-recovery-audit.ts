@@ -8,9 +8,9 @@ import {
   type TranscriptEntry,
 } from '@aw/shared';
 import { visibleAssistantMessages } from '../packages/server/src/modules/assistant/assistant.recovery-context.ts';
-import { mcpBody, object, reconcile } from './assistant-tool-evidence.ts';
+import { mcpBody, object, receivedBefore, reconcile } from './assistant-tool-evidence.ts';
 import type { Observation } from './unified-observation.ts';
-import { attemptedWrites, requestSummary, transcript } from './unified-usage.ts';
+import { attemptedWrites, transcript } from './unified-usage.ts';
 
 /** 只在内存核对授权范围内的真实参数及回执；报告不保存模型正文、输入或工具输出。 */
 export async function audit(
@@ -23,8 +23,7 @@ export async function audit(
   assert.ok(sessionId);
   const messages = await t.app.services.opencode.sessionMessages({ sessionId, directory });
   const parts = messages.flatMap((m) => m.parts.filter((p) => p.type === 'tool'));
-  const { pairs, complete } = reconcile(parts, transcript(t, id));
-  const attempts = pairs.map(requestSummary);
+  const { pairs, complete, attempts } = reconcile(parts, transcript(t, id));
   const writes = attemptedWrites(action, [{ role, attempts }]);
   const tasks = pairs.filter((p) => p.name === 'tasks_create');
   facts[role] = {
@@ -61,7 +60,7 @@ export function recoveryOrder(parent: ReturnType<typeof reconcile>['pairs'], mis
   ).length;
   return {
     failedLookup: Boolean(failure),
-    afterFailure: Boolean(failure && spawn && failure.received < spawn.sent && failure.message !== spawn.message),
+    afterFailure: receivedBefore(failure, spawn),
     childPolls,
   };
 }

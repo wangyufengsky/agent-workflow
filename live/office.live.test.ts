@@ -14,8 +14,8 @@ import { readDocx } from '../packages/server/src/modules/office/office.docx.ts';
 import { writeXlsx } from '../packages/server/src/modules/office/office.write.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { type AssistantEvaluation, startAssistantEvaluation } from './assistant-evaluation.ts';
-import { completedOperations } from './assistant-tool-evidence.ts';
-import { unexpectedWrites } from './unified-usage.ts';
+import { completedOperations, receivedBefore } from './assistant-tool-evidence.ts';
+import { attemptedWrites } from './unified-usage.ts';
 
 /** OF-07 (39 §14): a real model totals an Excel attachment with the sheet tools and writes a Word report. */
 const TURN_TIMEOUT_MS = 8 * 60_000;
@@ -118,9 +118,7 @@ describe('@live Word 与 Excel', () => {
 
     expect(outcome.pendingPermissions).toHaveLength(0);
     expect(outcome.pendingConfirmationIds).toHaveLength(0);
-    expect(
-      unexpectedWrites('create_docx', [{ role: 'main', calls: turn.attempts.map(({ name }) => ({ tool: name })) }]),
-    ).toEqual([]);
+    expect(attemptedWrites('create_docx', [{ role: 'main', attempts: turn.attempts }])).toEqual([]);
     const [created] = completedOperations(turn.entries, 'create_docx');
     if (!created) throw new Error('Missing Word creation receipt');
     expect(created.input.file).toBe(report);
@@ -128,7 +126,7 @@ describe('@live Word 与 Excel', () => {
     expect(
       completedOperations(turn.entries, 'read_sheet', 'query_sheet').some(
         (read) =>
-          read.received < created.sent &&
+          receivedBefore(read, created) &&
           read.input.attachment_id === attachment.id &&
           read.output.attachment_id === attachment.id &&
           read.output.sheet === '明细',
