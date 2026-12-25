@@ -75,12 +75,14 @@ async function send(id: string) {
 }
 const readRule = { permission: 'atlas_read', pattern: '*', action: 'allow' };
 
-it('0086 原始授权只在目录可信、已连接且原工具清单完整后绑定，升级不增加工具或保存明文配置', async () => {
-  const previous = await mkdtemp(join(tmpdir(), 'aw-0086-'));
+it('原始授权只在目录可信、已连接且原工具清单完整后绑定，升级不增加工具或保存明文配置', async () => {
+  const previous = await mkdtemp(join(tmpdir(), 'aw-original-grants-'));
   await cp(fileURLToPath(new URL('../../../migrations/', import.meta.url)), previous, { recursive: true });
   const journal = join(previous, 'meta', '_journal.json');
-  const old: { entries: { idx: number }[] } = JSON.parse(await readFile(journal, 'utf8'));
-  old.entries = old.entries.filter(({ idx }) => idx < 87);
+  const old: { entries: { tag: string }[] } = JSON.parse(await readFile(journal, 'utf8'));
+  const grantMigration = old.entries.findIndex(({ tag }) => tag.endsWith('_workspace_mcp_grants'));
+  expect(grantMigration).toBeGreaterThan(0);
+  old.entries = old.entries.slice(0, grantMigration);
   await writeFile(journal, JSON.stringify(old));
   const { id, directory, projectId } = await open({ AW_MIGRATIONS_DIR: previous });
   const { dataDir, fake } = t;

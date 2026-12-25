@@ -321,7 +321,8 @@ test('主目录切换后按计划实施，真正交付到弹窗核对过的新�
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('验证通过后').selectOption('push');
   await expect(dialog).toContainText('reviewed → origin/reviewed');
-  await expect(dialog).toContainText(commit.slice(0, 10));
+  await expect(dialog).toContainText(`HEAD（当前提交） ${commit.slice(0, 10)}`);
+  await expect(dialog.getByTitle(commit)).toHaveText(commit.slice(0, 10));
   await queue([deferredAppTool('git_push', { branch: 'reviewed' }), { type: 'text', text: '本轮交付结束' }]);
   await dialog.getByRole('button', { name: '确认切换到 Build 并实施' }).click();
   await expect(page.getByText('本轮交付结束', { exact: true })).toBeVisible();
