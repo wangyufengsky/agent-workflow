@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { SkillName } from '@aw/builtin';
 import {
   decideRequirementOp,
   ErrorCode,
@@ -52,6 +53,7 @@ it('拒绝越出审查范围的定位，并将删除行固定到当时的旧提�
   const ready = taskReaches(t, TaskStatus.Review);
   await t.call(startTaskOp, { id: task.id });
   await ready;
+  expect(t.fake.prompts[0]?.text).toContain(SkillName.CodeReview);
   expect(t.fake.toolCalls.filter((call) => call.isError).map((call) => call.result)).toMatchObject([
     {
       code: ErrorCode.GitReviewFindingsInvalid,
@@ -132,6 +134,7 @@ it.each(['version_review', 'security_review'])('%s 接受经过 Git 核对的行
   const ready = taskReaches(t, TaskStatus.Review);
   await t.call(startTaskOp, { id: task.id });
   await ready;
+  expect(t.fake.prompts[0]?.text).toContain(SkillName.CodeReview);
   expect((await t.call(getTaskOp, { id: task.id })).body.codeReview?.report?.findings[0]).toMatchObject({
     line: 1,
     location: { path, commit },
