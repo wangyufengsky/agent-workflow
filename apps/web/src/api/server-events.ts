@@ -210,6 +210,9 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
         .requestFromAssistant({ kind: 'form', form: event.data.form, values: event.data.values });
     case ServerEventType.AssistantRevealFile:
       return useUiStore.getState().requestFromAssistant({ kind: 'reveal', absolutePath: event.data.absolutePath });
+    case ServerEventType.WorkbenchUpdated:
+    case ServerEventType.WorkbenchReportDrafted:
+      return qc.invalidateQueries({ queryKey: queryKeys.workbenchAll });
     case ServerEventType.AssistantExportDeck:
       return useUiStore
         .getState()

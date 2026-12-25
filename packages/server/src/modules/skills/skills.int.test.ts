@@ -185,6 +185,7 @@ describe('我的 Skill', () => {
       'aw-task-delivery',
       'aw-task-diagnosis',
       'aw-task-requirement',
+      'aw-workbench',
     ]);
     expect(builtin.find(({ name }) => name === 'aw-design-git-review')).toMatchObject({
       source: expect.stringContaining('name: aw-design-git-review'),

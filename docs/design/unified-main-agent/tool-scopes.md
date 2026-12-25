@@ -74,6 +74,7 @@
 | `settings_get`、`settings_update`、`system_environment`、`system_recheckEnvironment`、`system_runtime`、`system_restartRuntime`、`system_runtimeLogs`、`system_modelSlots`、`system_storage`、`system_cleanStorage`、`system_mcpTools`、`get_current_time`、`get_app_status` | 应用与环境 | 设置、系统运行时、工具清单、清理和时钟使用应用范围，维持原审批和敏感字段限制。 | [system](../../../packages/server/src/modules/system/index.ts) |
 | `roles_list`、`roles_create`、`roles_update`、`workflows_list`、`workflows_get`、`workflows_versions`、`workflows_create`、`workflows_validate`、`workflows_update`、`workflows_delete`、`roles_delete` | 角色和工作流定义 | 以原有定义和版本为准，编辑不改变已启动任务的快照或提升当前角色。 | [workflows](../../../packages/server/src/modules/workflows/index.ts) |
 | `insights_summary`、`insights_tasks` | 统计 | 按授权统计范围、时间和任务维度读取，不推导开发目录。 | [insights](../../../packages/server/src/modules/insights/index.ts) |
+| `workbench_getDay`、`workbench_activity`、`workbench_listTodos`、`workbench_listNotes`、`workbench_listReports`、`workbench_getReport`、`workbench_listTemplates`、`workbench_search`、`workbench_appendJournal`、`workbench_upsertTodo`、`workbench_saveNote`、`workbench_saveReportDraft`、`workbench_upsertTemplate`、`workbench_finalizeReport`、`workbench_deleteTodo`、`workbench_deleteNote`、`workbench_deleteTemplate` | 个人工作台 | 个人工作台按本地 SQLite 日志、待办、笔记、报告与模板操作；跨项目汇总只读不改任何代码工作区，已定稿报告不可覆写，删除需确认。 | [workbench](../../../packages/server/src/modules/workbench/workbench.service.ts) |
 
 ## D5. 怎样维护
 

@@ -1,0 +1,1901 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>个人工作台 · Agent Workflow（极简版）</title>
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  color-scheme:light;
+  --font:"DM Sans",-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  --font-mono:"JetBrains Mono","SFMono-Regular",ui-monospace,Menlo,monospace;
+  --bg:#fffefa;
+  --side:#f5f4ee;
+  --panel:#faf9f5;
+  --card:#ffffff;
+  --subtle:#f1efe8;
+  --hover:#2e261d0b;
+  --active:#2e261d14;
+  --line:#241c1414;
+  --line-strong:#241c1424;
+  --ink:#24211c;
+  --ink-2:#4c463e;
+  --muted:#80786e;
+  --accent:#b56137;
+  --accent-soft:#b5613712;
+  --accent-ink:#ffffff;
+  --ok:#2d7556;
+  --ok-bg:#2d755614;
+  --warn:#9a5e14;
+  --warn-bg:#9a5e1414;
+  --info:#2e5f9e;
+  --info-bg:#2e5f9e12;
+  --danger:#b34139;
+  --proj-trade:#b56137;
+  --proj-ledger:#2e5f9e;
+  --proj-pay:#2d7556;
+  --shadow-menu:0 10px 30px #20180e1c,0 2px 6px #20180e0d;
+  --shadow-lg:0 24px 64px #20180e24;
+  --backdrop:#1f19123d;
+  --ease:cubic-bezier(.2,.7,.2,1);
+  --side-w:236px;
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#18181a;
+  --side:#1f1f22;
+  --panel:#1c1c1f;
+  --card:#232327;
+  --subtle:#2a2a30;
+  --hover:#ffffff0b;
+  --active:#ffffff14;
+  --line:#ffffff14;
+  --line-strong:#ffffff26;
+  --ink:#f1f1f3;
+  --ink-2:#c9c9d1;
+  --muted:#8e8e9a;
+  --accent:#a896ff;
+  --accent-soft:#a896ff1a;
+  --accent-ink:#181529;
+  --ok:#7fd0ad;
+  --ok-bg:#7fd0ad1c;
+  --warn:#f0be74;
+  --warn-bg:#f0be741c;
+  --info:#8fb8ff;
+  --info-bg:#8fb8ff1c;
+  --danger:#f08880;
+  --proj-trade:#a896ff;
+  --proj-ledger:#7fb4ff;
+  --proj-pay:#7fd0ad;
+  --shadow-menu:0 14px 36px #00000070,0 2px 8px #00000040;
+  --shadow-lg:0 28px 72px #00000088;
+  --backdrop:#00000070;
+}
+[data-theme="blue"]{
+  color-scheme:light;
+  --bg:#ffffff;
+  --side:#f6f8fb;
+  --panel:#f9fafc;
+  --card:#ffffff;
+  --subtle:#eef1f6;
+  --hover:#1a2b440a;
+  --active:#225bbd12;
+  --line:#e5e9f0;
+  --line-strong:#cdd5e0;
+  --ink:#1d232b;
+  --ink-2:#4a5565;
+  --muted:#727d8d;
+  --accent:#225bbd;
+  --accent-soft:#225bbd12;
+  --accent-ink:#ffffff;
+  --ok:#157155;
+  --ok-bg:#e5f5ee;
+  --warn:#945814;
+  --warn-bg:#fff4e2;
+  --info:#225bbd;
+  --info-bg:#e9f0fc;
+  --danger:#b53932;
+  --proj-trade:#225bbd;
+  --proj-ledger:#6c52b5;
+  --proj-pay:#157155;
+  --shadow-menu:0 10px 30px #16243d18,0 2px 6px #16243d0a;
+  --shadow-lg:0 24px 64px #16243d26;
+  --backdrop:#101c2e3d;
+}
+
+html,body{margin:0;height:100%;overflow:hidden}
+body{
+  background:var(--bg);
+  color:var(--ink);
+  font:400 14px/1.6 var(--font);
+  -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
+}
+h1,h2,h3,h4,p{margin:0}
+button,input,textarea,select{font:inherit;color:inherit;background:none;border:0;outline:none}
+button{
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  border-radius:8px;
+  padding:5px 10px;
+  min-height:30px;
+  transition:background .14s var(--ease),color .14s var(--ease),opacity .14s var(--ease);
+  white-space:nowrap;
+}
+button:hover{background:var(--hover)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:1px;
+}
+svg.i{width:15px;height:15px;flex:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}
+svg.i.sm{width:13.5px;height:13.5px}
+.mono{font-family:var(--font-mono);font-size:12px}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.grow{flex:1;min-width:0}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.between{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.wrap{flex-wrap:wrap}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent;min-height:0}
+[hidden]{display:none!important}
+
+/* Buttons - minimal palette */
+.btn-primary{
+  background:var(--accent);
+  color:var(--accent-ink);
+  font-weight:550;
+  font-size:13px;
+  padding:5px 13px;
+  min-height:31px;
+  border-radius:8px;
+}
+.btn-primary:hover{background:var(--accent);opacity:.9}
+.btn-quiet{
+  color:var(--ink-2);
+  font-size:13px;
+  padding:5px 9px;
+  min-height:30px;
+  border-radius:8px;
+}
+.btn-quiet:hover{background:var(--hover);color:var(--ink)}
+.btn-soft{
+  background:var(--subtle);
+  color:var(--ink-2);
+  font-size:12.5px;
+  padding:4px 10px;
+  min-height:28px;
+  border-radius:7px;
+}
+.btn-soft:hover{background:var(--active);color:var(--ink)}
+.btn-outline{
+  border:1px solid var(--line-strong);
+  background:var(--card);
+  color:var(--ink-2);
+  font-size:12.5px;
+  padding:4px 10px;
+  min-height:29px;
+  border-radius:8px;
+}
+.btn-outline:hover{background:var(--subtle);color:var(--ink)}
+.icon-btn{width:30px;height:30px;padding:0;color:var(--muted);flex:none;border-radius:8px}
+.icon-btn:hover{color:var(--ink);background:var(--hover)}
+.icon-btn.active{background:var(--accent-soft);color:var(--accent)}
+
+.dot{width:6.5px;height:6.5px;border-radius:50%;flex:none;display:inline-block}
+.tag{
+  display:inline-flex;align-items:center;gap:4px;
+  font-size:11.5px;padding:1.5px 6.5px;border-radius:5px;
+  background:var(--subtle);color:var(--ink-2);white-space:nowrap;
+}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.tag.info{background:var(--info-bg);color:var(--info)}
+.tag.accent{background:var(--accent-soft);color:var(--accent)}
+.tag.danger{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
+
+/* Shell */
+#app{display:flex;height:100dvh;width:100vw;overflow:hidden;position:relative}
+
+/* Sidebar */
+.sidebar{
+  width:var(--side-w);
+  flex:none;
+  background:var(--side);
+  border-right:1px solid var(--line);
+  display:flex;
+  flex-direction:column;
+  padding:14px 10px 12px;
+  z-index:20;
+  transition:transform .2s var(--ease);
+}
+.brand{
+  display:flex;align-items:center;gap:9px;
+  padding:2px 8px 16px;
+  font-size:14px;font-weight:620;letter-spacing:-.02em;
+}
+.brand-mark{
+  width:22px;height:22px;border-radius:6px;
+  background:var(--ink);color:var(--bg);
+  display:grid;place-items:center;flex:none;
+}
+.nav-item{
+  width:100%;justify-content:flex-start;gap:9px;
+  padding:6.5px 9px;min-height:33px;border-radius:8px;
+  color:var(--ink-2);font-size:13px;
+}
+.nav-item .count{
+  margin-left:auto;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--muted);
+}
+.nav-item.active{
+  background:var(--accent-soft);color:var(--accent);font-weight:560;
+}
+.nav-item.active .count{color:var(--accent)}
+.nav-item.attn .count{color:var(--warn);font-weight:600}
+.nav-group{
+  margin:18px 9px 5px;font-size:11px;font-weight:560;
+  color:var(--muted);letter-spacing:.04em;
+}
+.side-proj{
+  width:100%;justify-content:flex-start;gap:8px;
+  padding:5px 9px;min-height:29px;font-size:12.5px;color:var(--ink-2);
+}
+.side-sess{
+  width:100%;justify-content:flex-start;gap:7px;
+  padding:5px 9px;min-height:29px;font-size:12.5px;color:var(--muted);
+}
+.side-sess:hover{color:var(--ink)}
+.side-footer{
+  margin-top:auto;
+  padding:10px 6px 0;
+  border-top:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;
+}
+.status-chip{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.status-dot{width:6.5px;height:6.5px;border-radius:50%;background:var(--ok)}
+
+/* Workspace & Topbar */
+.workspace{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+.topbar{
+  height:50px;flex:none;
+  border-bottom:1px solid var(--line);
+  padding:0 20px;
+  display:flex;align-items:center;gap:8px;
+  background:var(--bg);
+}
+.nav-toggle{display:none}
+.tabs{display:flex;align-items:center;gap:18px;height:100%}
+.tab-btn{
+  position:relative;
+  height:100%;min-height:0;
+  padding:0 2px;border-radius:0;
+  font-size:13.5px;color:var(--muted);
+}
+.tab-btn:hover{background:none;color:var(--ink)}
+.tab-btn.active{color:var(--ink);font-weight:580}
+.tab-btn.active::after{
+  content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
+  background:var(--accent);border-radius:2px 2px 0 0;
+}
+.main-body{flex:1;min-height:0;display:flex;position:relative;overflow:hidden}
+.view-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+
+/* Today View - Quiet Paper Feel */
+.today-grid{
+  flex:1;min-height:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 292px;
+}
+.today-grid.no-tl{grid-template-columns:1fr}
+.today-canvas{
+  padding:30px clamp(24px,5vw,64px) 64px;
+}
+.paper{
+  max-width:700px;
+  margin:0 auto;
+  display:flex;
+  flex-direction:column;
+  gap:28px;
+}
+.day-head{display:flex;flex-direction:column;gap:5px}
+.day-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.day-title{
+  font-size:25px;font-weight:620;letter-spacing:-.028em;line-height:1.25;
+}
+.day-pager{display:inline-flex;align-items:center;gap:1px;margin-left:2px}
+.day-pager button{min-height:24px;padding:1px 6px;font-size:12px;color:var(--muted);border-radius:6px}
+.day-pager button:hover{color:var(--ink);background:var(--hover)}
+.day-sub{font-size:13px;color:var(--muted)}
+
+.carry-line{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:8px 12px;
+  border-radius:8px;
+  background:var(--warn-bg);
+  color:var(--warn);
+  font-size:12.5px;
+}
+.carry-line .text-btn{
+  color:var(--warn);font-weight:600;padding:2px 6px;min-height:24px;font-size:12.5px;
+}
+.carry-line .text-btn:hover{background:color-mix(in srgb,var(--warn) 12%,transparent)}
+
+/* Section Label */
+.sec-label{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted);
+  margin-bottom:8px;
+}
+
+/* Todos - borderless clean list */
+.todo-list{display:flex;flex-direction:column}
+.todo-row{
+  display:flex;align-items:flex-start;gap:11px;
+  padding:7.5px 4px;
+  border-bottom:1px solid var(--line);
+  border-radius:6px;
+  transition:background .12s;
+}
+.todo-row:hover{background:var(--panel)}
+.todo-check{
+  width:16px;height:16px;min-height:16px;padding:0;
+  margin-top:3px;border-radius:4.5px;
+  border:1.5px solid var(--line-strong);
+  background:transparent;color:#fff;flex:none;
+}
+.todo-check.done{background:var(--ok);border-color:var(--ok)}
+.todo-text{flex:1;min-width:0;font-size:14px;line-height:1.52;color:var(--ink);overflow-wrap:anywhere}
+.todo-row.done .todo-text{text-decoration:line-through;color:var(--muted)}
+.todo-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:3px;font-size:11.5px;color:var(--muted)}
+.row-more{
+  opacity:0;width:26px;height:26px;min-height:26px;padding:0;
+  color:var(--muted);border-radius:6px;flex:none;
+}
+.todo-row:hover .row-more,.todo-row:focus-within .row-more{opacity:1}
+.todo-add-line{
+  display:flex;align-items:center;gap:10px;
+  padding:9px 4px;
+  color:var(--muted);
+}
+.todo-add-line input{
+  flex:1;min-width:0;font-size:13.5px;color:var(--ink);
+}
+.todo-add-line input::placeholder{color:var(--muted)}
+
+/* Journal - Pure paper */
+.journal-wrap{position:relative}
+.journal-area{
+  width:100%;
+  min-height:210px;
+  resize:vertical;
+  padding:2px 0;
+  font-size:14.5px;
+  line-height:1.85;
+  color:var(--ink);
+  display:block;
+}
+.journal-area::placeholder{color:var(--muted)}
+
+/* AI Draft Card - calm, minimal */
+.ai-draft{
+  border-left:3px solid var(--accent);
+  background:var(--panel);
+  border-radius:0 10px 10px 0;
+  padding:14px 18px 12px;
+  display:flex;flex-direction:column;gap:10px;
+}
+.ai-draft-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+.ai-draft-body{font-size:13.5px;line-height:1.75;color:var(--ink)}
+.ai-draft-body h2,.ai-draft-body h4{font-size:13.5px;font-weight:620;margin:10px 0 3px}
+.ai-draft-body h2:first-child,.ai-draft-body h4:first-child{margin-top:0}
+.ai-draft-body ul{margin:3px 0 6px;padding-left:18px}
+.ai-draft-body p{margin:3px 0}
+.ai-draft-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding-top:10px;border-top:1px solid var(--line);
+}
+.quiet-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer}
+.quiet-check input{accent-color:var(--accent);margin:0;cursor:pointer}
+
+/* Activity Sidebar - whisper quiet */
+.tl-aside{
+  border-left:1px solid var(--line);
+  background:var(--panel);
+  padding:20px 16px 32px;
+  display:flex;flex-direction:column;gap:14px;
+}
+.tl-filter-sel{
+  font-size:12px;color:var(--muted);cursor:pointer;
+  padding:2px 4px;border-radius:5px;
+}
+.tl-filter-sel:hover{color:var(--ink);background:var(--hover)}
+.timeline{display:flex;flex-direction:column;position:relative}
+.tl-row{
+  position:relative;
+  display:grid;
+  grid-template-columns:38px 10px minmax(0,1fr);
+  gap:8px;
+  padding:7px 4px;
+  border-radius:7px;
+  transition:background .12s;
+}
+.tl-row:hover{background:var(--hover)}
+.tl-row:not(:last-child)::after{
+  content:"";position:absolute;left:54px;top:21px;bottom:-9px;width:1px;background:var(--line);
+}
+.tl-time{font-family:var(--font-mono);font-size:11px;color:var(--muted);text-align:right;padding-top:2px}
+.tl-dot{width:6px;height:6px;border-radius:50%;margin:7px auto 0;position:relative;z-index:1}
+.tl-content{min-width:0;display:flex;flex-direction:column;gap:2px}
+.tl-row.excluded .tl-content{opacity:.42;text-decoration:line-through}
+.tl-title{font-size:12.5px;line-height:1.42;color:var(--ink-2);overflow-wrap:anywhere}
+.tl-meta{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.tl-hover-acts{
+  display:flex;gap:10px;margin-top:3px;
+  opacity:0;transition:opacity .12s;
+}
+.tl-row:hover .tl-hover-acts,.tl-row:focus-within .tl-hover-acts{opacity:1}
+.tl-mini-btn{
+  font-size:11px;color:var(--muted);padding:0;min-height:18px;border-radius:4px;
+}
+.tl-mini-btn:hover{color:var(--accent);background:none}
+
+/* Split Views (Reports & Notes) */
+.split-pane{
+  flex:1;min-height:0;
+  display:grid;
+  grid-template-columns:256px minmax(0,1fr);
+}
+.list-col{
+  border-right:1px solid var(--line);
+  background:var(--panel);
+  display:flex;flex-direction:column;min-height:0;
+}
+.list-head{padding:14px 14px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.text-filters{display:flex;align-items:center;gap:12px;font-size:12.5px}
+.text-filter{
+  padding:2px 0;min-height:22px;color:var(--muted);border-radius:0;font-size:12.5px;
+}
+.text-filter:hover{background:none;color:var(--ink)}
+.text-filter.active{color:var(--ink);font-weight:600}
+.list-row{
+  width:100%;text-align:left;
+  flex-direction:column;align-items:stretch;gap:3px;
+  padding:11px 14px;border-radius:0;
+  border-bottom:1px solid var(--line);
+  white-space:normal;
+}
+.list-row:hover{background:var(--hover)}
+.list-row.active{background:var(--card);box-shadow:inset 2.5px 0 0 var(--accent)}
+.list-row-title{font-size:13px;font-weight:550;color:var(--ink);line-height:1.4}
+.list-row-sub{font-size:11.5px;color:var(--muted);line-height:1.4;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.detail-col{display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.detail-bar{
+  height:48px;flex:none;
+  padding:0 24px;
+  border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.detail-scroll{padding:26px clamp(24px,5vw,60px) 60px}
+.doc-sheet{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.tpl-sel{
+  font-size:12.5px;color:var(--ink-2);cursor:pointer;
+  padding:4px 8px;border-radius:7px;background:var(--subtle);
+  max-width:220px;
+}
+.tpl-sel:hover{background:var(--active)}
+
+/* Evidence disclosure - whisper quiet */
+.evidence-line{font-size:12px;color:var(--muted)}
+.evidence-line summary{
+  cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:5px;
+  padding:2px 0;user-select:none;
+}
+.evidence-line summary::-webkit-details-marker{display:none}
+.evidence-line summary:hover{color:var(--ink)}
+.evidence-items{
+  margin-top:8px;padding:10px 14px;
+  border-left:2px solid var(--line-strong);
+  display:flex;flex-direction:column;gap:6px;
+}
+
+/* Search bar */
+.search-wrap{
+  display:flex;align-items:center;gap:7px;
+  padding:0 9px;height:32px;
+  border:1px solid var(--line);
+  border-radius:8px;background:var(--card);
+}
+.search-wrap:focus-within{border-color:var(--line-strong)}
+.search-wrap input{flex:1;min-width:0;font-size:12.5px}
+.cross-hits{
+  padding:7px 14px;font-size:11.5px;color:var(--muted);
+  border-bottom:1px solid var(--line);background:var(--accent-soft);
+  display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+}
+.cross-link{font-size:11.5px;color:var(--accent);padding:0;min-height:18px;text-decoration:underline;text-underline-offset:2px}
+.cross-link:hover{background:none;opacity:.8}
+
+/* Markdown Typography */
+.md{font-size:14.5px;line-height:1.82;color:var(--ink);overflow-wrap:anywhere}
+.md h1{font-size:22px;font-weight:630;letter-spacing:-.025em;margin:0 0 10px}
+.md h2{font-size:15.5px;font-weight:620;margin:22px 0 8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.md h3{font-size:14px;font-weight:600;margin:14px 0 5px}
+.md p{margin:6px 0}
+.md ul,.md ol{margin:5px 0 10px;padding-left:20px}
+.md li{margin:4px 0}
+.md blockquote{margin:10px 0;padding:6px 14px;border-left:2.5px solid var(--line-strong);color:var(--muted);font-size:13px}
+.md code{font-family:var(--font-mono);font-size:12.5px;background:var(--subtle);padding:1px 5px;border-radius:4px}
+.md pre{background:var(--subtle);padding:12px 14px;border-radius:9px;overflow:auto;font-family:var(--font-mono);font-size:12px;line-height:1.6}
+.hl{background:color-mix(in srgb,var(--warn) 30%,transparent);border-radius:2px;padding:0 1px}
+
+.doc-title-input{
+  font-size:23px;font-weight:630;letter-spacing:-.025em;width:100%;padding:2px 0;
+}
+.doc-body-input{
+  width:100%;min-height:420px;resize:vertical;padding:2px 0;
+  font-size:14.5px;line-height:1.85;color:var(--ink);
+}
+.doc-body-input.mono-edit{font-family:var(--font-mono);font-size:13px;line-height:1.75}
+
+/* Floating Popover Menu */
+.menu-pop{
+  position:fixed;
+  min-width:196px;
+  max-width:260px;
+  background:var(--card);
+  border:1px solid var(--line-strong);
+  border-radius:11px;
+  box-shadow:var(--shadow-menu);
+  padding:5px;
+  z-index:80;
+  animation:popIn .12s var(--ease);
+}
+@keyframes popIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+.menu-item{
+  width:100%;justify-content:flex-start;gap:9px;
+  padding:6.5px 9px;min-height:31px;border-radius:7px;
+  font-size:12.5px;color:var(--ink-2);text-align:left;
+}
+.menu-item:hover{background:var(--hover);color:var(--ink)}
+.menu-item.danger{color:var(--danger)}
+.menu-item .hint{margin-left:auto;font-size:11px;color:var(--muted);font-family:var(--font-mono)}
+.menu-sep{height:1px;background:var(--line);margin:4px 6px}
+.menu-label{font-size:11px;color:var(--muted);padding:5px 9px 3px}
+
+/* Agent Drawer */
+.agent-drawer{
+  width:368px;flex:none;
+  border-left:1px solid var(--line);
+  background:var(--card);
+  display:flex;flex-direction:column;
+  z-index:15;
+}
+.agent-head{
+  height:50px;padding:0 14px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;
+}
+.agent-msgs{flex:1;padding:16px 14px;display:flex;flex-direction:column;gap:14px}
+.msg-user{
+  align-self:flex-end;max-width:86%;
+  background:var(--subtle);padding:8px 12px;border-radius:12px 12px 3px 12px;
+  font-size:13px;line-height:1.55;
+}
+.msg-ai{display:flex;flex-direction:column;gap:7px;font-size:13px;line-height:1.68}
+.trace-fold{font-size:11.5px;color:var(--muted)}
+.trace-fold summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:5px}
+.trace-fold summary::-webkit-details-marker{display:none}
+.trace-fold summary:hover{color:var(--ink)}
+.trace-body{
+  margin-top:5px;padding:7px 10px;border-left:2px solid var(--line);
+  font-family:var(--font-mono);font-size:11px;display:flex;flex-direction:column;gap:4px;
+}
+.cite-link-card{
+  border:1px solid var(--line);border-radius:9px;background:var(--panel);
+  padding:8px 11px;display:flex;flex-direction:column;gap:2px;
+  text-align:left;width:100%;white-space:normal;
+}
+.cite-link-card:hover{border-color:var(--accent)}
+.agent-hints{padding:6px 14px 2px;display:flex;flex-direction:column;gap:1px;border-top:1px solid var(--line)}
+.agent-hint-btn{
+  justify-content:flex-start;padding:4px 4px;min-height:24px;
+  font-size:12px;color:var(--muted);border-radius:5px;
+}
+.agent-hint-btn:hover{color:var(--accent);background:var(--hover)}
+.agent-compose{padding:8px 12px 12px;display:flex;align-items:flex-end;gap:7px}
+.agent-compose textarea{
+  flex:1;min-height:38px;max-height:108px;resize:none;
+  padding:8px 11px;border:1px solid var(--line-strong);border-radius:10px;
+  background:var(--bg);font-size:13px;line-height:1.45;
+}
+.agent-compose textarea:focus{border-color:var(--accent)}
+
+/* Modals */
+.backdrop{
+  position:fixed;inset:0;background:var(--backdrop);backdrop-filter:blur(3px);
+  display:flex;align-items:center;justify-content:center;padding:20px;z-index:60;
+}
+.modal{
+  width:min(780px,100%);max-height:min(84vh,700px);
+  background:var(--card);border:1px solid var(--line-strong);border-radius:16px;
+  box-shadow:var(--shadow-lg);display:flex;flex-direction:column;overflow:hidden;
+}
+.modal-head{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modal-body{flex:1;min-height:0;overflow:auto;padding:18px 20px}
+.modal-foot{padding:11px 20px;border-top:1px solid var(--line);background:var(--panel);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:13px}
+.field label{font-size:12px;font-weight:560;color:var(--ink-2)}
+.input,.textarea,.select{
+  width:100%;border:1px solid var(--line-strong);border-radius:8px;
+  background:var(--bg);padding:7px 10px;font-size:13px;
+}
+.textarea{resize:vertical;line-height:1.6}
+.tpl-grid{display:grid;grid-template-columns:220px minmax(0,1fr);gap:18px}
+.tpl-item{
+  width:100%;text-align:left;flex-direction:column;align-items:stretch;gap:2px;
+  padding:8px 10px;border-radius:8px;margin-bottom:4px;white-space:normal;
+}
+.tpl-item:hover{background:var(--hover)}
+.tpl-item.active{background:var(--accent-soft);color:var(--ink)}
+.ai-tpl-box{
+  padding:11px 13px;border-radius:10px;background:var(--accent-soft);margin-bottom:16px;
+}
+.switch{
+  width:34px;height:20px;min-height:20px;padding:2px;border-radius:99px;
+  background:var(--line-strong);justify-content:flex-start;
+}
+.switch::after{content:"";width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s var(--ease)}
+.switch.on{background:var(--accent)}
+.switch.on::after{transform:translateX(14px)}
+
+.export-grid{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px}
+.tree-btn{
+  width:100%;justify-content:flex-start;gap:7px;padding:5px 8px;min-height:28px;
+  font-family:var(--font-mono);font-size:12px;color:var(--ink-2);border-radius:7px;
+}
+.tree-btn.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.code-box{
+  background:var(--panel);border:1px solid var(--line);border-radius:9px;
+  padding:14px;font-family:var(--font-mono);font-size:12px;line-height:1.65;
+  white-space:pre-wrap;overflow:auto;height:340px;margin:0;
+}
+.capture-box{
+  width:min(520px,100%);background:var(--card);border:1px solid var(--line-strong);
+  border-radius:14px;box-shadow:var(--shadow-lg);overflow:hidden;transform:translateY(-8vh);
+}
+.capture-area{width:100%;min-height:96px;padding:16px 18px;font-size:14.5px;line-height:1.6;resize:none}
+
+#toast{
+  position:fixed;bottom:22px;left:50%;transform:translateX(-50%);
+  background:var(--ink);color:var(--bg);padding:7px 16px;border-radius:99px;
+  font-size:12.5px;box-shadow:var(--shadow-menu);z-index:95;pointer-events:none;
+}
+.shade{display:none;position:fixed;inset:0;background:var(--backdrop);z-index:18;border-radius:0}
+
+@media(max-width:1180px){
+  .agent-drawer{position:fixed;right:0;top:0;bottom:0;height:100dvh;width:min(380px,94vw);box-shadow:var(--shadow-lg)}
+  .today-grid{grid-template-columns:minmax(0,1fr) 256px}
+}
+@media(max-width:920px){
+  .sidebar{position:fixed;left:0;top:0;bottom:0;transform:translateX(-100%);box-shadow:var(--shadow-lg)}
+  .sidebar.open{transform:translateX(0)}
+  .shade.show{display:block}
+  .nav-toggle{display:inline-flex}
+  .today-grid{grid-template-columns:1fr}
+  .tl-aside{border-left:0;border-top:1px solid var(--line)}
+  .split-pane{grid-template-columns:220px minmax(0,1fr)}
+  .tpl-grid,.export-grid{grid-template-columns:1fr}
+}
+@media(max-width:640px){
+  .split-pane{grid-template-columns:1fr}
+  .list-col{max-height:210px;border-right:0;border-bottom:1px solid var(--line)}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="popover-root"></div>
+<div id="modal-root"></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const ICONS = {
+    workflow: 'M4 6h5v5H4zM15 13h5v5h-5zM9 8.5h4a3 3 0 0 1 3 3V13M6.5 11v2a3 3 0 0 0 3 3H15',
+    calendar: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 10h16M8 2v4M16 2v4',
+    chat: 'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+    inbox: 'M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5',
+    tasks: 'M9 6h11M9 12h11M9 18h11M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18h2',
+    plus: 'M12 5v14M5 12h14',
+    sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
+    search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.2-4.2',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    panelRight: 'M3 4h18v16H3zM15 4v16',
+    close: 'M6 6l12 12M18 6L6 18',
+    chevLeft: 'M15 6l-6 6 6 6',
+    chevRight: 'M9 6l6 6-6 6',
+    send: 'M12 19V5m0 0-6 6m6-6 6 6',
+    menu: 'M4 6h16M4 12h16M4 18h16',
+    sun: 'M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+    moon: 'M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z',
+    doc: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6',
+    download: 'M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+    copy: 'M9 9h11v11H9zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+    sliders: 'M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M10 16v4',
+    trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+    pin: 'M12 17v5M9 4h6l-1 5 3 3v2H7v-2l3-3z',
+  };
+  const ic = (n, cls = '') =>
+    `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n] || ''}"/></svg>`;
+
+  const PROJECTS = {
+    trade: { id: 'trade', name: '交易服务', color: 'var(--proj-trade)' },
+    ledger: { id: 'ledger', name: '账务服务', color: 'var(--proj-ledger)' },
+    pay: { id: 'pay', name: '支付网关', color: 'var(--proj-pay)' },
+    general: { id: 'general', name: '跨项目', color: 'var(--muted)' },
+  };
+  const THEMES = ['warm', 'dark', 'blue'];
+  const THEME_NAMES = { warm: '暖白', dark: '深色', blue: '冷静蓝' };
+
+  const DAYS = [
+    { key: '2026-12-24', full: '12 月 24 日 · 周四' },
+    { key: '2026-12-25', full: '12 月 25 日 · 周五' },
+    { key: '2026-12-26', full: '12 月 26 日 · 周六' },
+  ];
+
+  const state = {
+    theme: 'warm',
+    view: 'today', // today | reports | notes
+    activeDate: '2026-12-25',
+    sidebarOpen: false,
+    timelineOpen: true,
+    timelineProject: 'all',
+    agentOpen: false,
+    carryDismissed: false,
+    carryDone: false,
+    popover: null, // { type, id?, x, y }
+    modal: null, // null | 'settings' | 'export' | 'capture'
+    settingsTab: 'templates',
+    selectedTemplateId: 'tpl-daily-std',
+    aiTplTrace: null,
+    reportFilter: 'all',
+    selectedReportId: 'r-w52',
+    reportMode: 'preview',
+    noteQuery: '',
+    selectedNoteId: 'n-1',
+    exportFileKey: 'journals/2026-12-25.md',
+    captureKind: 'todo',
+    captureProject: 'trade',
+    captureText: '',
+
+    schedules: {
+      daily: { enabled: false, time: '18:30', templateId: 'tpl-daily-std', label: '工作日' },
+      weekly: { enabled: false, time: '17:00', templateId: 'tpl-weekly-tech', label: '每周五' },
+    },
+
+    templates: [
+      { id: 'tpl-daily-std', name: '标准研发日报', kind: 'daily', builtin: true, isDefault: true, sections: ['今日完成', '进行中与进展', '风险与阻塞', '明日计划'], prompt: '合并同一需求的提交、讨论与任务；写清业务结果与关联编号。' },
+      { id: 'tpl-daily-chat', name: '群内极简日报', kind: 'daily', builtin: true, isDefault: false, sections: ['完成', '推进中', '明天'], prompt: '面向团队群快速同步，每条一行，不贴 commit SHA。' },
+      { id: 'tpl-weekly-tech', name: '技术周报（按项目）', kind: 'weekly', builtin: true, isDefault: true, sections: ['本周核心产出', '关键排查与改进', '遗留风险', '下周计划'], prompt: '按项目归类去重，突出上线影响与验证结果。' },
+      { id: 'tpl-weekly-exec', name: '汇报向周报（成果与指标）', kind: 'weekly', builtin: true, isDefault: false, sections: ['核心业务进展', '交付与质量指标', '需协调事项', '下周里程碑'], prompt: '先给一句话结论，再给量化指标，避免文件路径。' },
+    ],
+
+    yesterdayUnfinished: [
+      { id: 'y-1', title: '核对部分退款在分账场景下的手续费回退公式', project: 'ledger', priority: 'high' },
+      { id: 'y-2', title: '给支付网关超时重试补一条幂等回归用例', project: 'pay', priority: 'normal' },
+    ],
+
+    todos: [
+      { id: 't-1', date: '2026-12-25', title: '修复交易服务部分退款开关默认值判断并完成单测', project: 'trade', priority: 'high', done: true, link: { label: 'T-24 · 待合并', tone: 'warn' } },
+      { id: 't-2', date: '2026-12-25', title: '排查上周账务回调延迟偶发超时，确认连接池阈值', project: 'ledger', priority: 'high', done: true, link: { label: '已完成排查', tone: 'ok' } },
+      { id: 't-3', date: '2026-12-25', title: '评审《部分退款上线汇报》第 2 页结论口径', project: 'trade', priority: 'normal', done: false, link: { label: 'PPT · 6 页', tone: 'info' } },
+      { id: 't-4', date: '2026-12-25', title: '更新第 52 周周报并同步给测试同学', project: 'general', priority: 'normal', done: false, link: null },
+      { id: 't-5', date: '2026-12-25', title: '跟进网关证书轮换时间窗（下周三晚）', project: 'pay', priority: 'normal', done: false, link: null },
+      { id: 't-6', date: '2026-12-24', title: '梳理部分退款相关数据库表与回调字段', project: 'trade', priority: 'high', done: true, link: { label: '知识问答', tone: 'ok' } },
+      { id: 't-7', date: '2026-12-26', title: '合入 T-24 并回归全额/部分退款冒烟清单', project: 'trade', priority: 'high', done: false, link: null },
+    ],
+
+    journals: {
+      '2026-12-24': `- 和账务同学对齐了部分退款的手续费口径：按实退金额等比例返还，尾差挂在最后一笔。\n- 用知识问答核实了 \`refund_switch\` 默认值在规范中为 \`false\`，但灰度配置中心可覆盖。`,
+      '2026-12-25': `上午在独立工作区 \`refund-fix\` 改完了默认值判断，没碰主目录的调试改动。\n账务服务回调超时原因已定位：高峰期慢查询占满共享连接池，建议拆池隔离。\n\n下午需确认两件事：\n- 上线汇报第 2 页改为“默认关闭、按商户灰度开启”。\n- 下周三支付网关证书轮换前，先在预发跑长连接探活。`,
+      '2026-12-26': `优先跟进 T-24 合入与预发回归。`,
+    },
+
+    activities: [
+      { id: 'a-1', date: '2026-12-25', time: '16:40', project: 'trade', title: 'fix(refund): default partial refund switch to false', desc: '提交 8e4c2a1 · +42/-11', included: true },
+      { id: 'a-2', date: '2026-12-25', time: '15:52', project: 'trade', title: 'T-24 修复部分退款默认值判断', desc: '状态：待合并 · 18/18 单测通过', included: true },
+      { id: 'a-3', date: '2026-12-25', time: '14:20', project: 'ledger', title: '子会话：核查账务回调超时', desc: '慢查询占满共享连接池，建议拆池', included: true },
+      { id: 'a-4', date: '2026-12-25', time: '11:35', project: 'trade', title: 'Git 审查 R-19 · refund-fix 复核', desc: '无阻断问题，建议补尾差用例', included: true },
+      { id: 'a-5', date: '2026-12-25', time: '10:15', project: 'trade', title: '《部分退款上线汇报》更新第 2 页', desc: 'PPT 草稿 · 6 页', included: true },
+      { id: 'a-6', date: '2026-12-25', time: '09:42', project: 'pay', title: 'test(gateway): add retry backoff case', desc: '提交 3a91f0d · +67/-3', included: false },
+      { id: 'a-7', date: '2026-12-24', time: '17:50', project: 'trade', title: 'Git 审查 R-18 · 退款链路初筛', desc: '发现 1 处默认值与规范不一致', included: true },
+      { id: 'a-8', date: '2026-12-24', time: '15:10', project: 'trade', title: '知识问答：部分退款默认开启吗？', desc: '4 处引用 · 确认需显式开启', included: true },
+    ],
+
+    dailyDraft: null,
+
+    reports: [
+      {
+        id: 'r-w52', kind: 'weekly', period: '2026-12-21 ~ 2026-12-25', title: '2026 年第 52 周周报', status: 'draft', templateId: 'tpl-weekly-tech', updatedAt: '今天 16:48',
+        evidence: [
+          { type: '任务', ref: 'T-24', text: '修复部分退款默认值判断（待合并，18/18 单测通过）' },
+          { type: '审查', ref: 'R-18/R-19', text: '定位默认值差异，复核无阻断问题' },
+          { type: '排查', ref: '子会话', text: '账务回调慢查询占满共享连接池' },
+          { type: '提交', ref: '3 commits', text: '8e4c2a1、3a91f0d、c720b14（已去重）' },
+          { type: '文稿', ref: 'PPT', text: '《部分退款上线汇报》修正第 2 页' },
+        ],
+        body: `# 2026 年第 52 周周报\n\n## 本周核心产出\n- **交易服务 · 部分退款默认值修正（T-24）**：定位并修复开关默认值与规范不一致问题，在独立工作区完成改造并补充 18 条单测，当前**待合并**。\n- **交易服务 · 上线汇报口径对齐**：更正《部分退款上线汇报》第 2 页为“默认关闭、按商户灰度开启”。\n- **账务服务 · 回调超时排查**：定位高峰期慢查询占满共享连接池，已提出独立连接池拆分方案。\n\n## 关键排查与改进\n- 完成退款链路 Git 审查（R-18 / R-19），无阻断项。\n- 支付网关补充重试退避边界用例（\`3a91f0d\`）。\n\n## 遗留风险\n- 分账场景部分退款手续费尾差公式待财务二次确认。\n- 下周三晚支付网关证书轮换，需提前预发探活。\n\n## 下周计划\n1. 合入 T-24 并完成预发全额/部分退款回归。\n2. 推动账务回调连接池隔离改造。`,
+      },
+      {
+        id: 'r-d25', kind: 'daily', period: '2026-12-25', title: '12 月 25 日 · 研发日报', status: 'draft', templateId: 'tpl-daily-std', updatedAt: '今天 16:45',
+        evidence: [
+          { type: '任务', ref: 'T-24', text: '修复部分退款默认值判断（待合并）' },
+          { type: '审查', ref: 'R-19', text: 'refund-fix 差异复核通过' },
+        ],
+        body: `# 12 月 25 日 · 研发日报\n\n## 今日完成\n- **交易服务**：完成部分退款默认值修复（T-24 / \`8e4c2a1\`），18 条单测与 R-19 审查通过，待合并。\n- **账务服务**：定位回调超时为共享连接池被慢查询占满，已输出拆池建议。\n\n## 进行中与进展\n- 《部分退款上线汇报》第 2 页已更正，待评审口径。\n\n## 明日计划\n- 合入 T-24 并执行预发回归清单。`,
+      },
+      {
+        id: 'r-w51', kind: 'weekly', period: '2026-12-14 ~ 2026-12-18', title: '2026 年第 51 周周报', status: 'finalized', templateId: 'tpl-weekly-exec', updatedAt: '12/18 18:12',
+        evidence: [
+          { type: '任务', ref: '4 个已合并', text: '对账导出性能优化、异步通知重发机制等' },
+          { type: '审查', ref: 'R-12~R-15', text: '拦截 3 处中高风险问题' },
+        ],
+        body: `# 2026 年第 51 周周报\n\n## 核心业务进展\n- 对账文件导出耗时由 42 秒降至 6.8 秒。\n- 支付异步通知新增阶梯退避与人工重发入口。\n\n## 交付与质量指标\n- 交付任务 **4 个**（全部合入主干），代码审查拦截 **3 处**风险。`,
+      },
+    ],
+
+    notes: [
+      { id: 'n-1', title: '部分退款超时与回调延迟排查记录', project: 'ledger', tags: ['线上排查', '连接池'], pinned: true, source: '来自子会话排查', updatedAt: '今天 14:25', body: `### 现象\n晚高峰（20:00–20:30）账务回调偶发超 3 秒超时，部分退款滞留「处理中」约 2 分钟。\n\n### 结论\n- 数据库 CPU < 35%，排除主库瓶颈。\n- 回调写入与离线对账查询**共用了同一连接池**（max=20），慢 SQL 触发时池耗尽。\n\n### 建议\n将回调链路拆为独立连接池（max=12，timeout=800ms）。` },
+      { id: 'n-2', title: '部分退款默认开关规范与灰度口径', project: 'trade', tags: ['业务口径'], pinned: true, source: '来自知识问答', updatedAt: '昨天 15:20', body: `《退款业务规范》4.2 节明确：部分退款默认关闭，仅当商户显式开启后放行；全额退款不受此开关影响。\n\n灰度配置中心若存在历史白名单记录，优先级高于代码默认值。` },
+      { id: 'n-3', title: '常用退款核对 SQL（只读）', project: 'ledger', tags: ['SQL'], pinned: false, source: '手写沉淀', updatedAt: '12/21', body: `\`\`\`sql\nSELECT order_id, COUNT(*) AS cnt, SUM(refund_fee) AS refunded_total\nFROM t_refund_order\nWHERE order_id = :orderId\nGROUP BY order_id;\n\`\`\`` },
+      { id: 'n-4', title: '支付网关证书轮换检查清单', project: 'pay', tags: ['变更'], pinned: false, source: '会议纪要', updatedAt: '12/23', body: `- 时间窗：2026-12-30（周三）22:00–22:30。\n- 预发验证长连接重连与双向 TLS。\n- 保留旧证书 48 小时以便回滚。` },
+    ],
+
+    agentMsgs: [
+      {
+        role: 'ai',
+        text: '我可以帮你查笔记、整理日报/周报、拆分会议纪要，或者用自然语言定制报告模板。所有工作台工具均通过 `docs/57` 的按需入口加载，不增加平时对话负担。',
+        trace: ['app_tools.search("个人工作台")', 'app_tools.describe("aw-workbench") → 按需载入'],
+      },
+    ],
+  };
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = document.querySelector('#toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+  }
+  const esc = (s) => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  function hl(text, q) {
+    const safe = esc(text);
+    if (!q || !q.trim()) return safe;
+    const kw = q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return safe.replace(new RegExp(kw, 'ig'), (m) => `<mark class="hl">${m}</mark>`);
+  }
+  function renderMd(raw, q = '') {
+    const lines = String(raw || '').split('\n');
+    let out = '', inList = false, inCode = false, buf = [];
+    const inline = (s) => hl(s, q).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    const close = () => { if (inList) { out += '</ul>'; inList = false; } };
+    for (const line of lines) {
+      if (line.trim().startsWith('```')) {
+        close();
+        if (!inCode) { inCode = true; buf = []; }
+        else { out += `<pre>${esc(buf.join('\n'))}</pre>`; inCode = false; }
+        continue;
+      }
+      if (inCode) { buf.push(line); continue; }
+      const t = line.trim();
+      if (!t) { close(); continue; }
+      if (t.startsWith('# ')) { close(); out += `<h1>${inline(t.slice(2))}</h1>`; continue; }
+      if (t.startsWith('## ')) { close(); out += `<h2>${inline(t.slice(3))}</h2>`; continue; }
+      if (t.startsWith('### ')) { close(); out += `<h3>${inline(t.slice(4))}</h3>`; continue; }
+      if (t.startsWith('> ')) { close(); out += `<blockquote>${inline(t.slice(2))}</blockquote>`; continue; }
+      if (/^([-*]|\d+\.)\s+/.test(t)) {
+        if (!inList) { out += '<ul>'; inList = true; }
+        out += `<li>${inline(t.replace(/^([-*]|\d+\.)\s+/, ''))}</li>`;
+        continue;
+      }
+      close();
+      out += `<p>${inline(t)}</p>`;
+    }
+    close();
+    if (inCode) out += `<pre>${esc(buf.join('\n'))}</pre>`;
+    return out;
+  }
+  const toPlain = (md) => String(md || '').replace(/^#+\s*/gm, '').replace(/^>\s*/gm, '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+  const copy = (txt, msg) => {
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(() => toast(msg)).catch(() => toast(msg));
+    else toast(msg);
+  };
+  const getTpl = (id) => state.templates.find((t) => t.id === id) || state.templates[0];
+
+  function genBody(kind, tpl, dateStr) {
+    const acts = state.activities.filter((a) => a.date === dateStr && a.included);
+    const done = state.todos.filter((t) => t.date === dateStr && t.done);
+    const open = state.todos.filter((t) => t.date === dateStr && !t.done);
+    const isShort = tpl.name.includes('极简') || tpl.name.includes('群');
+    if (kind === 'daily') {
+      const doneLines = done.map((t) => isShort ? `- [${PROJECTS[t.project].name}] ${t.title}` : `- **${PROJECTS[t.project].name}**：${t.title}${t.link ? `（${t.link.label}）` : ''}`);
+      if (!doneLines.length) doneLines.push(...acts.slice(0, 2).map((a) => `- ${a.title}`));
+      return tpl.sections.map((sec, i) => {
+        if (i === 0) return `## ${sec}\n${doneLines.join('\n') || '- 推进日常事项。'}`;
+        if (sec.includes('明')) return `## ${sec}\n${open.map((t) => `- ${t.title}`).join('\n') || '- 按优先级推进。'}`;
+        if (sec.includes('风险') || sec.includes('卡点')) return `## ${sec}\n- 分账手续费尾差口径待二次确认；网关下周三轮换证书。`;
+        return `## ${sec}\n${acts.slice(0, 2).map((a) => `- ${a.title}（${a.desc}）`).join('\n') || '- 持续跟进中。'}`;
+      }).join('\n\n');
+    }
+    return `# 2026 年第 52 周周报\n\n` + tpl.sections.map((sec, i) => {
+      if (i === 0) return `## ${sec}\n- **交易服务**：完成部分退款默认值修复（T-24 / 待合并），修正汇报第 2 页口径。\n- **账务服务**：定位回调延迟为共享连接池被慢查询占满，输出拆池方案。\n- **支付网关**：补充重试退避边界用例（\`3a91f0d\`）。`;
+      if (sec.includes('指标')) return `## ${sec}\n- 关联任务 **2 个**，代码审查 **2 次**，有效提交 **3 次**。`;
+      if (sec.includes('风险') || sec.includes('协调')) return `## ${sec}\n- 分账手续费尾差公式待财务复核；下周三晚网关证书轮换。`;
+      if (sec.includes('下周') || sec.includes('计划')) return `## ${sec}\n1. 合入 T-24 并完成预发回归。\n2. 推动账务回调连接池隔离改造。`;
+      return `## ${sec}\n- 基于本周 ${acts.length || 5} 条跨项目记录自动去重归类。`;
+    }).join('\n\n');
+  }
+
+  function buildDraft(tplId) {
+    const tpl = getTpl(tplId || state.templates.find((t) => t.kind === 'daily' && t.isDefault)?.id || 'tpl-daily-std');
+    const acts = state.activities.filter((a) => a.date === state.activeDate && a.included);
+    const done = state.todos.filter((t) => t.date === state.activeDate && t.done);
+    const open = state.todos.filter((t) => t.date === state.activeDate && !t.done);
+    state.dailyDraft = {
+      templateId: tpl.id,
+      templateName: tpl.name,
+      count: acts.length + done.length,
+      body: genBody('daily', tpl, state.activeDate),
+      tomorrow: open.map((t) => t.title),
+      syncTomorrow: true,
+    };
+  }
+
+  function closePopover() {
+    if (!state.popover) return;
+    state.popover = null;
+    document.querySelector('#popover-root').innerHTML = '';
+  }
+
+  function openPopover(type, anchor, id = null) {
+    const r = anchor.getBoundingClientRect();
+    state.popover = { type, id, rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right } };
+    renderPopover();
+  }
+
+  function renderPopover() {
+    const root = document.querySelector('#popover-root');
+    if (!state.popover) { root.innerHTML = ''; return; }
+    const { type, id, rect } = state.popover;
+    let html = '';
+    if (type === 'top-more') {
+      html = `
+        <button class="menu-item" data-action="open-capture"><span>随手记</span><span class="hint">⌘⇧N</span></button>
+        <button class="menu-item" data-action="gen-weekly"><span>整理本周周报</span></button>
+        ${state.view === 'today' ? `<button class="menu-item" data-action="toggle-tl"><span>${state.timelineOpen ? '隐藏今日活动' : '显示今日活动'}</span></button>` : ''}
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-action="open-settings"><span>模板与定时</span></button>
+        <button class="menu-item" data-action="open-export"><span>导出 Markdown</span></button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-action="cycle-theme"><span>切换主题</span><span class="hint">${THEME_NAMES[state.theme]}</span></button>
+      `;
+    } else if (type === 'todo-more') {
+      const t = state.todos.find((x) => x.id === id);
+      if (!t) { closePopover(); return; }
+      html = `
+        <button class="menu-item" data-action="todo-agent" data-id="${t.id}"><span>交给主 Agent</span></button>
+        ${t.link ? '' : `<button class="menu-item" data-action="todo-task" data-id="${t.id}"><span>转为开发任务</span></button>`}
+        <button class="menu-item" data-action="todo-prio" data-id="${t.id}"><span>${t.priority === 'high' ? '设为普通优先级' : '设为高优先级'}</span></button>
+        <div class="menu-sep"></div>
+        <button class="menu-item danger" data-action="todo-del" data-id="${t.id}"><span>删除</span></button>
+      `;
+    } else if (type === 'draft-more') {
+      html = `
+        <div class="menu-label">换模板重排</div>
+        ${state.templates.filter((t) => t.kind === 'daily').map((t) => `
+          <button class="menu-item" data-action="redraft" data-id="${t.id}"><span>${esc(t.name)}</span>${t.id === state.dailyDraft?.templateId ? `<span class="hint">当前</span>` : ''}</button>
+        `).join('')}
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-action="draft-adopt"><span>追加到今日工作志</span></button>
+        <button class="menu-item" data-action="draft-close"><span>关闭草稿卡</span></button>
+      `;
+    } else if (type === 'report-more') {
+      const cur = state.reports.find((x) => x.id === state.selectedReportId);
+      if (!cur) return;
+      html = `
+        <button class="menu-item" data-action="regen-report"><span>按当前模板重排</span></button>
+        <button class="menu-item" data-action="copy-report-md"><span>复制 Markdown</span></button>
+        <button class="menu-item" data-action="export-office" data-kind="Word"><span>导出 Word</span></button>
+        <button class="menu-item" data-action="export-office" data-kind="PPT"><span>做成 PPT</span></button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" data-action="finalize-report"><span>${cur.status === 'finalized' ? '退回为草稿' : '标记定稿'}</span></button>
+        <button class="menu-item" data-action="open-settings"><span>模板与定时设置</span></button>
+      `;
+    } else if (type === 'note-more') {
+      const n = state.notes.find((x) => x.id === state.selectedNoteId);
+      if (!n) return;
+      html = `
+        <button class="menu-item" data-action="extract-mem"><span>提炼为助手记忆</span></button>
+        <button class="menu-item" data-action="toggle-pin"><span>${n.pinned ? '取消置顶' : '置顶笔记'}</span></button>
+        <div class="menu-sep"></div>
+        <div class="menu-label">归属项目</div>
+        ${Object.values(PROJECTS).map((p) => `
+          <button class="menu-item" data-action="set-note-proj" data-proj="${p.id}"><span>${p.name}</span>${n.project === p.id ? `<span class="hint">✓</span>` : ''}</button>
+        `).join('')}
+        <div class="menu-sep"></div>
+        <button class="menu-item danger" data-action="delete-note"><span>删除笔记</span></button>
+      `;
+    } else if (type === 'slash-journal') {
+      html = `
+        <div class="menu-label">插入小节</div>
+        <button class="menu-item" data-action="slash-insert" data-tpl="meeting"><span>会议纪要</span><span class="hint">/meeting</span></button>
+        <button class="menu-item" data-action="slash-insert" data-tpl="debug"><span>排查线索</span><span class="hint">/debug</span></button>
+        <button class="menu-item" data-action="slash-insert" data-tpl="risk"><span>风险与卡点</span><span class="hint">/risk</span></button>
+      `;
+    }
+
+    root.innerHTML = `<div class="menu-pop" id="active-pop">${html}</div>`;
+    const pop = document.querySelector('#active-pop');
+    const pw = pop.offsetWidth || 200;
+    const ph = pop.offsetHeight || 180;
+    let left = Math.min(window.innerWidth - pw - 10, Math.max(10, rect.right - pw));
+    if (type === 'slash-journal') left = Math.min(window.innerWidth - pw - 10, Math.max(10, rect.left));
+    let top = rect.bottom + 6;
+    if (top + ph > window.innerHeight - 10) top = Math.max(10, rect.top - ph - 6);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
+  function renderSidebar() {
+    const openToday = state.todos.filter((t) => t.date === '2026-12-25' && !t.done).length;
+    return `
+      <aside class="sidebar ${state.sidebarOpen ? 'open' : ''}">
+        <div class="brand">
+          <span class="brand-mark">${ic('workflow', 'sm')}</span>
+          <span>Agent Workflow</span>
+        </div>
+
+        <button class="nav-item" data-action="nav-toast" data-msg="返回主会话工作区">${ic('chat')}<span>新对话</span></button>
+        <button class="nav-item active" data-action="view" data-view="today">${ic('calendar')}<span>今日工作台</span><span class="count">${openToday}</span></button>
+        <button class="nav-item" data-action="nav-toast" data-msg="任务中心（3 个进行中）">${ic('tasks')}<span>任务</span><span class="count">3</span></button>
+        <button class="nav-item attn" data-action="nav-toast" data-msg="需要你处理（T-24 待合并）">${ic('inbox')}<span>需要你处理</span><span class="count">1</span></button>
+
+        <div class="nav-group">项目</div>
+        ${['trade', 'ledger', 'pay'].map((id) => {
+          const p = PROJECTS[id];
+          return `<button class="side-proj" data-action="proj-filter" data-proj="${id}"><span class="dot" style="background:${p.color}"></span><span class="ell">${p.name}</span></button>`;
+        }).join('')}
+
+        <div class="nav-group">最近会话</div>
+        <button class="side-sess" data-action="open-agent"><span class="ell">整理第 52 周周报与口径</span></button>
+        <button class="side-sess" data-action="open-agent"><span class="ell">部分退款默认值与灰度核查</span></button>
+        <button class="side-sess" data-action="open-agent"><span class="ell">账务回调超时排查</span></button>
+
+        <div class="side-footer">
+          <div class="status-chip"><span class="status-dot"></span><span>OpenCode 就绪</span></div>
+          <button class="icon-btn" data-action="cycle-theme" title="切换主题（当前：${THEME_NAMES[state.theme]}）">
+            ${state.theme === 'dark' ? ic('moon', 'sm') : ic('sun', 'sm')}
+          </button>
+        </div>
+      </aside>
+      <button class="shade ${state.sidebarOpen ? 'show' : ''}" data-action="close-sidebar" aria-label="关闭侧栏"></button>
+    `;
+  }
+
+  function renderTopbar() {
+    const primary = state.view === 'today'
+      ? { act: 'gen-daily', label: '整理日报', icon: 'sparkle' }
+      : state.view === 'reports'
+        ? { act: 'gen-weekly', label: '整理周报', icon: 'sparkle' }
+        : { act: 'new-note', label: '新建笔记', icon: 'plus' };
+    return `
+      <header class="topbar">
+        <button class="icon-btn nav-toggle" data-action="toggle-sidebar" aria-label="菜单">${ic('menu')}</button>
+        <nav class="tabs" aria-label="工作台视图">
+          <button class="tab-btn ${state.view === 'today' ? 'active' : ''}" data-action="view" data-view="today">今日</button>
+          <button class="tab-btn ${state.view === 'reports' ? 'active' : ''}" data-action="view" data-view="reports">报告</button>
+          <button class="tab-btn ${state.view === 'notes' ? 'active' : ''}" data-action="view" data-view="notes">笔记</button>
+        </nav>
+        <div class="grow"></div>
+        <button class="btn-primary" data-action="${primary.act}">${ic(primary.icon, 'sm')}<span>${primary.label}</span></button>
+        <button class="icon-btn ${state.agentOpen ? 'active' : ''}" data-action="toggle-agent" title="主 Agent 伴随抽屉">${ic('panelRight')}</button>
+        <button class="icon-btn" data-action="pop" data-pop="top-more" title="更多操作">${ic('more')}</button>
+      </header>
+    `;
+  }
+
+  function renderToday() {
+    const idx = DAYS.findIndex((d) => d.key === state.activeDate);
+    const day = DAYS[idx] || DAYS[1];
+    const todos = state.todos.filter((t) => t.date === state.activeDate);
+    const remain = todos.filter((t) => !t.done).length;
+    const acts = state.activities.filter((a) => a.date === state.activeDate);
+    const shownActs = state.timelineProject === 'all' ? acts : acts.filter((a) => a.project === state.timelineProject);
+    const showCarry = state.activeDate === '2026-12-25' && !state.carryDismissed && !state.carryDone && state.yesterdayUnfinished.length > 0;
+    const journal = state.journals[state.activeDate] || '';
+
+    return `
+      <div class="view-pane">
+        <div class="today-grid ${state.timelineOpen ? '' : 'no-tl'}">
+          <div class="today-canvas scroll">
+            <div class="paper">
+              <header class="day-head">
+                <div class="day-title-row">
+                  <h1 class="day-title">${day.full}</h1>
+                  <div class="day-pager">
+                    <button data-action="shift-day" data-delta="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="前一天">${ic('chevLeft', 'sm')}</button>
+                    <button data-action="goto-today">今天</button>
+                    <button data-action="shift-day" data-delta="1" ${idx >= DAYS.length - 1 ? 'disabled' : ''} aria-label="后一天">${ic('chevRight', 'sm')}</button>
+                  </div>
+                </div>
+                <p class="day-sub">${remain > 0 ? `还剩 ${remain} 项待办` : '今日待办已全部完成'} · 今日 ${acts.length} 条自动活动</p>
+              </header>
+
+              ${showCarry ? `
+                <div class="carry-line">
+                  <span>昨天还有 ${state.yesterdayUnfinished.length} 项未完成</span>
+                  <div class="row" style="gap:4px">
+                    <button class="text-btn" data-action="carry-over">顺延到今天</button>
+                    <button class="icon-btn" style="width:22px;height:22px;color:var(--warn)" data-action="carry-dismiss" aria-label="忽略">${ic('close', 'sm')}</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              ${state.dailyDraft ? `
+                <section class="ai-draft" aria-label="AI 日报草稿">
+                  <div class="ai-draft-head">
+                    <span>AI 草稿 · ${esc(state.dailyDraft.templateName)} · 依据 ${state.dailyDraft.count} 条记录（不覆盖手写正文）</span>
+                  </div>
+                  <div class="ai-draft-body md">${renderMd(state.dailyDraft.body)}</div>
+                  <div class="ai-draft-foot">
+                    <label class="quiet-check">
+                      <input type="checkbox" ${state.dailyDraft.syncTomorrow ? 'checked' : ''} data-change="sync-tomorrow">
+                      <span>同步 ${state.dailyDraft.tomorrow.length} 项明日待办</span>
+                    </label>
+                    <div class="row" style="gap:6px">
+                      <button class="btn-soft" data-action="draft-copy">复制发群</button>
+                      <button class="btn-primary" style="min-height:28px;padding:4px 11px;font-size:12.5px" data-action="draft-save">保存为日报</button>
+                      <button class="icon-btn" style="width:28px;height:28px" data-action="pop" data-pop="draft-more" title="更多">${ic('more', 'sm')}</button>
+                    </div>
+                  </div>
+                </section>
+              ` : ''}
+
+              <section>
+                <div class="sec-label"><span>待办</span><span style="font-weight:400">${todos.filter((t) => t.done).length}/${todos.length}</span></div>
+                <div class="todo-list">
+                  ${todos.map((t) => {
+                    const p = PROJECTS[t.project] || PROJECTS.general;
+                    return `
+                      <div class="todo-row ${t.done ? 'done' : ''}">
+                        <button class="todo-check ${t.done ? 'done' : ''}" data-action="toggle-todo" data-id="${t.id}" aria-label="完成待办">${t.done ? ic('check', 'sm') : ''}</button>
+                        <div class="grow">
+                          <div class="todo-text">${esc(t.title)}</div>
+                          <div class="todo-meta">
+                            <span class="row" style="gap:4px"><span class="dot" style="background:${p.color}"></span>${p.name}</span>
+                            ${t.priority === 'high' ? '<span class="tag danger">高优</span>' : ''}
+                            ${t.link ? `<span class="tag ${t.link.tone}">${esc(t.link.label)}</span>` : ''}
+                          </div>
+                        </div>
+                        <button class="row-more" data-action="pop" data-pop="todo-more" data-id="${t.id}" aria-label="待办操作">${ic('more', 'sm')}</button>
+                      </div>
+                    `;
+                  }).join('')}
+                  <form class="todo-add-line" data-submit="add-todo">
+                    ${ic('plus', 'sm')}
+                    <input name="title" placeholder="添加待办，回车保存…" autocomplete="off">
+                  </form>
+                </div>
+              </section>
+
+              <section class="journal-wrap">
+                <div class="sec-label"><span>今日工作志</span><span style="font-weight:400">自动保存</span></div>
+                <textarea class="journal-area" id="journal-area" data-input="journal" placeholder="随手记下今天的进展、沟通或想法。输入 / 可插入会议纪要、排查线索或风险小节…">${esc(journal)}</textarea>
+              </section>
+            </div>
+          </div>
+
+          ${state.timelineOpen ? `
+            <aside class="tl-aside scroll" aria-label="今日自动活动">
+              <div class="between">
+                <span style="font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--muted)">今日活动</span>
+                <select class="tl-filter-sel" data-change="tl-filter" aria-label="按项目筛选">
+                  <option value="all" ${state.timelineProject === 'all' ? 'selected' : ''}>全部项目</option>
+                  <option value="trade" ${state.timelineProject === 'trade' ? 'selected' : ''}>交易服务</option>
+                  <option value="ledger" ${state.timelineProject === 'ledger' ? 'selected' : ''}>账务服务</option>
+                  <option value="pay" ${state.timelineProject === 'pay' ? 'selected' : ''}>支付网关</option>
+                </select>
+              </div>
+              <div class="timeline">
+                ${shownActs.map((a) => {
+                  const p = PROJECTS[a.project] || PROJECTS.general;
+                  return `
+                    <div class="tl-row ${a.included ? '' : 'excluded'}">
+                      <div class="tl-time">${a.time}</div>
+                      <div class="tl-dot" style="background:${p.color}"></div>
+                      <div class="tl-content">
+                        <div class="tl-title">${esc(a.title)}</div>
+                        <div class="tl-meta">${p.name} · ${esc(a.desc)}</div>
+                        <div class="tl-hover-acts">
+                          <button class="tl-mini-btn" data-action="cite-act" data-id="${a.id}">引用</button>
+                          <button class="tl-mini-btn" data-action="toggle-act" data-id="${a.id}">${a.included ? '排除' : '恢复纳入'}</button>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </aside>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderReports() {
+    const list = state.reportFilter === 'all' ? state.reports : state.reports.filter((r) => r.kind === state.reportFilter);
+    const cur = state.reports.find((r) => r.id === state.selectedReportId) || list[0] || state.reports[0];
+    if (cur && state.selectedReportId !== cur.id) state.selectedReportId = cur.id;
+    const tpls = cur ? state.templates.filter((t) => t.kind === cur.kind) : [];
+
+    return `
+      <div class="view-pane">
+        <div class="split-pane">
+          <div class="list-col">
+            <div class="list-head">
+              <div class="text-filters">
+                ${[['all', '全部'], ['daily', '日报'], ['weekly', '周报']].map(([k, l]) => `
+                  <button class="text-filter ${state.reportFilter === k ? 'active' : ''}" data-action="report-filter" data-filter="${k}">${l}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="scroll grow">
+              ${list.map((r) => `
+                <button class="list-row ${cur && r.id === cur.id ? 'active' : ''}" data-action="select-report" data-id="${r.id}">
+                  <div class="between">
+                    <span class="list-row-title ell">${esc(r.title)}</span>
+                    <span class="tag ${r.status === 'finalized' ? 'ok' : ''}">${r.status === 'finalized' ? '定稿' : '草稿'}</span>
+                  </div>
+                  <span class="list-row-sub">${esc(r.period)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="detail-col">
+            ${cur ? `
+              <div class="detail-bar">
+                <select class="tpl-sel" data-change="report-tpl" aria-label="选择模板">
+                  ${tpls.map((t) => `<option value="${t.id}" ${t.id === cur.templateId ? 'selected' : ''}>${esc(t.name)}${t.builtin ? '' : '（自定义）'}</option>`).join('')}
+                  <option value="__ai__">让 AI 定制新模板…</option>
+                </select>
+                <div class="row" style="gap:6px">
+                  <button class="btn-quiet" data-action="report-mode">${state.reportMode === 'preview' ? '编辑' : '预览'}</button>
+                  <button class="btn-primary" data-action="copy-report-plain">复制发群</button>
+                  <button class="icon-btn" data-action="pop" data-pop="report-more" title="更多操作">${ic('more')}</button>
+                </div>
+              </div>
+              <div class="detail-scroll scroll grow">
+                <div class="doc-sheet">
+                  <details class="evidence-line">
+                    <summary>依据 ${cur.evidence.length} 条真实工作记录 ▾</summary>
+                    <div class="evidence-items">
+                      ${cur.evidence.map((e) => `<div class="row" style="gap:8px;flex-wrap:wrap"><span class="tag">${esc(e.type)}</span><span class="mono muted">${esc(e.ref)}</span><span>${esc(e.text)}</span></div>`).join('')}
+                    </div>
+                  </details>
+                  ${state.reportMode === 'edit'
+                    ? `<textarea class="doc-body-input mono-edit" data-input="report-body">${esc(cur.body)}</textarea>`
+                    : `<article class="md">${renderMd(cur.body)}</article>`
+                  }
+                </div>
+              </div>
+            ` : `<div class="muted" style="padding:40px">暂无报告</div>`}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderNotes() {
+    const q = state.noteQuery.trim().toLowerCase();
+    const list = state.notes
+      .filter((n) => !q || (n.title + ' ' + n.body + ' ' + n.tags.join(' ')).toLowerCase().includes(q))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    const cur = state.notes.find((n) => n.id === state.selectedNoteId) || list[0] || null;
+    if (cur && state.selectedNoteId !== cur.id) state.selectedNoteId = cur.id;
+    const hitJ = q ? Object.values(state.journals).filter((j) => j.toLowerCase().includes(q)).length : 0;
+    const hitT = q ? state.todos.filter((t) => t.title.toLowerCase().includes(q)).length : 0;
+    const hitR = q ? state.reports.filter((r) => (r.title + r.body).toLowerCase().includes(q)).length : 0;
+
+    return `
+      <div class="view-pane">
+        <div class="split-pane">
+          <div class="list-col">
+            <div class="list-head">
+              <div class="search-wrap">
+                ${ic('search', 'sm')}
+                <input id="note-search" data-input="note-query" value="${esc(state.noteQuery)}" placeholder="搜索全部笔记、日记、待办…">
+                ${state.noteQuery ? `<button class="icon-btn" style="width:20px;height:20px" data-action="clear-search">${ic('close', 'sm')}</button>` : ''}
+              </div>
+            </div>
+            ${q && (hitJ || hitT || hitR) ? `
+              <div class="cross-hits">
+                <span>其他位置命中：</span>
+                ${hitJ ? `<button class="cross-link" data-action="view" data-view="today">日记 ${hitJ}</button>` : ''}
+                ${hitT ? `<button class="cross-link" data-action="view" data-view="today">待办 ${hitT}</button>` : ''}
+                ${hitR ? `<button class="cross-link" data-action="view" data-view="reports">报告 ${hitR}</button>` : ''}
+              </div>
+            ` : ''}
+            <div class="scroll grow">
+              ${list.length ? list.map((n) => `
+                <button class="list-row ${cur && n.id === cur.id ? 'active' : ''}" data-action="select-note" data-id="${n.id}">
+                  <div class="between">
+                    <span class="list-row-title ell">${hl(n.title, state.noteQuery)}</span>
+                    ${n.pinned ? `<span class="tag accent">置顶</span>` : ''}
+                  </div>
+                  <span class="list-row-sub">${hl(n.body.replace(/[#`*]/g, '').slice(0, 60), state.noteQuery)}</span>
+                </button>
+              `).join('') : `<div class="muted small" style="padding:20px 14px">未找到匹配笔记</div>`}
+            </div>
+          </div>
+
+          <div class="detail-col">
+            ${cur ? `
+              <div class="detail-bar">
+                <div class="row small muted">
+                  <span class="dot" style="background:${(PROJECTS[cur.project] || PROJECTS.general).color}"></span>
+                  <span>${(PROJECTS[cur.project] || PROJECTS.general).name}</span>
+                  <span>·</span>
+                  <span>${esc(cur.source)}</span>
+                </div>
+                <button class="icon-btn" data-action="pop" data-pop="note-more" title="笔记操作">${ic('more')}</button>
+              </div>
+              <div class="detail-scroll scroll grow">
+                <div class="doc-sheet">
+                  <input class="doc-title-input" data-input="note-title" value="${esc(cur.title)}" placeholder="笔记标题">
+                  <div class="row wrap" style="gap:6px">
+                    ${cur.tags.map((t) => `<span class="tag"># ${esc(t)}</span>`).join('')}
+                    <input style="width:120px;font-size:12px;color:var(--muted)" data-keydown="add-tag" placeholder="+ 标签回车">
+                  </div>
+                  <textarea class="doc-body-input" data-input="note-body">${esc(cur.body)}</textarea>
+                </div>
+              </div>
+            ` : `<div class="muted" style="padding:40px">选择或新建一篇笔记</div>`}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAgent() {
+    if (!state.agentOpen) return '';
+    return `
+      <aside class="agent-drawer" aria-label="主 Agent">
+        <div class="agent-head">
+          <div class="row">${ic('sparkle', 'sm')}<strong style="font-size:13.5px">主 Agent</strong></div>
+          <button class="icon-btn" data-action="toggle-agent" aria-label="关闭">${ic('close', 'sm')}</button>
+        </div>
+        <div class="agent-msgs scroll" id="agent-msgs">
+          ${state.agentMsgs.map((m) => {
+            if (m.role === 'user') return `<div class="msg-user">${esc(m.text)}</div>`;
+            return `
+              <div class="msg-ai">
+                ${m.trace?.length ? `
+                  <details class="trace-fold">
+                    <summary>已按需调用 ${m.trace.length} 步 ▸</summary>
+                    <div class="trace-body">${m.trace.map((t) => `<div>${esc(t)}</div>`).join('')}</div>
+                  </details>
+                ` : ''}
+                <div class="md" style="font-size:13px">${renderMd(m.text)}</div>
+                ${m.card ? `
+                  <button class="cite-link-card" data-action="${m.card.action}" data-target="${esc(m.card.target || '')}">
+                    <strong style="font-size:12.5px">${esc(m.card.title)}</strong>
+                    <span class="small muted">${esc(m.card.sub)}</span>
+                  </button>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="agent-hints">
+          <button class="agent-hint-btn" data-action="agent-scene" data-scene="weekly">→ 整理本周周报</button>
+          <button class="agent-hint-btn" data-action="agent-scene" data-scene="find">→ 找上周退款超时排查笔记</button>
+          <button class="agent-hint-btn" data-action="agent-scene" data-scene="tpl">→ 用自然语言建一个精简周报模板</button>
+        </div>
+        <form class="agent-compose" data-submit="agent-send">
+          <textarea name="msg" id="agent-input" placeholder="问笔记、整理报告、改模板…"></textarea>
+          <button type="submit" class="btn-primary icon-btn" style="width:34px;height:34px" aria-label="发送">${ic('send', 'sm')}</button>
+        </form>
+      </aside>
+    `;
+  }
+
+  function renderModals() {
+    const root = document.querySelector('#modal-root');
+    if (state.modal === 'settings') {
+      const sel = getTpl(state.selectedTemplateId);
+      root.innerHTML = `
+        <div class="backdrop" data-action="backdrop-close">
+          <div class="modal" role="dialog" aria-modal="true" aria-label="模板与定时">
+            <div class="modal-head">
+              <div class="row" style="gap:18px">
+                <strong style="font-size:15px">模板与定时</strong>
+                <div class="text-filters">
+                  <button class="text-filter ${state.settingsTab === 'templates' ? 'active' : ''}" data-action="settings-tab" data-tab="templates">报告模板</button>
+                  <button class="text-filter ${state.settingsTab === 'schedule' ? 'active' : ''}" data-action="settings-tab" data-tab="schedule">定时整理</button>
+                </div>
+              </div>
+              <button class="icon-btn" data-action="close-modal">${ic('close')}</button>
+            </div>
+            <div class="modal-body">
+              ${state.settingsTab === 'templates' ? `
+                <div class="ai-tpl-box">
+                  <form class="row" data-submit="ai-tpl">
+                    <input class="input" name="prompt" placeholder="用自然语言定制模板：例如「建一个发大群的精简周报，加下周风险，去掉 commit」">
+                    <button type="submit" class="btn-primary">AI 生成</button>
+                  </form>
+                  ${state.aiTplTrace ? `<div class="small muted mono" style="margin-top:7px">${esc(state.aiTplTrace)}</div>` : ''}
+                </div>
+                <div class="tpl-grid">
+                  <div>
+                    ${state.templates.map((t) => `
+                      <button class="tpl-item ${t.id === sel.id ? 'active' : ''}" data-action="select-tpl" data-id="${t.id}">
+                        <div class="between" style="width:100%"><strong style="font-size:12.5px">${esc(t.name)}</strong><span class="small muted">${t.kind === 'weekly' ? '周报' : '日报'}</span></div>
+                        <span class="small muted">${t.builtin ? '内置' : '自定义'}${t.isDefault ? ' · 默认' : ''}</span>
+                      </button>
+                    `).join('')}
+                    <button class="btn-quiet small" style="width:100%;justify-content:flex-start;margin-top:4px" data-action="new-tpl">${ic('plus', 'sm')}<span>空白新建</span></button>
+                  </div>
+                  <div>
+                    <div class="between" style="margin-bottom:12px">
+                      <strong>${esc(sel.name)}</strong>
+                      <div class="row" style="gap:4px">
+                        ${sel.isDefault ? '' : `<button class="btn-soft" data-action="default-tpl" data-id="${sel.id}">设为默认</button>`}
+                        ${sel.builtin ? `<button class="btn-outline" data-action="dup-tpl" data-id="${sel.id}">复制修改</button>` : `<button class="btn-quiet" style="color:var(--danger)" data-action="del-tpl" data-id="${sel.id}">删除</button>`}
+                      </div>
+                    </div>
+                    <div class="field"><label>名称</label><input class="input" ${sel.builtin ? 'disabled' : ''} data-input="tpl-name" value="${esc(sel.name)}"></div>
+                    <div class="field"><label>章节（每行一个）</label><textarea class="textarea" rows="4" ${sel.builtin ? 'disabled' : ''} data-input="tpl-sections">${esc(sel.sections.join('\n'))}</textarea></div>
+                    <div class="field"><label>整理偏好</label><textarea class="textarea" rows="3" ${sel.builtin ? 'disabled' : ''} data-input="tpl-prompt">${esc(sel.prompt)}</textarea></div>
+                  </div>
+                </div>
+              ` : `
+                <p class="small muted" style="margin-bottom:16px">默认手动一键整理，以下定时开关默认关闭。开启后复用会话定时唤醒在后台生成草稿，绝不自动发出或覆盖手写正文。</p>
+                ${['daily', 'weekly'].map((k) => {
+                  const c = state.schedules[k];
+                  const tpls = state.templates.filter((t) => t.kind === k);
+                  return `
+                    <div style="padding:14px 0;border-bottom:1px solid var(--line)">
+                      <div class="between">
+                        <div>
+                          <strong style="font-size:14px">${k === 'daily' ? '自动草拟日报' : '自动草拟周报'}</strong>
+                          <div class="small muted">${c.label} ${c.time} · 生成草稿待审阅</div>
+                        </div>
+                        <button class="switch ${c.enabled ? 'on' : ''}" role="switch" aria-checked="${c.enabled}" data-action="toggle-sched" data-kind="${k}"></button>
+                      </div>
+                      <div class="row wrap" style="margin-top:10px;gap:12px;opacity:${c.enabled ? '1' : '.55'}">
+                        <input class="input" style="width:110px" type="time" value="${c.time}" data-change="sched-time" data-kind="${k}">
+                        <select class="select" style="width:auto" data-change="sched-tpl" data-kind="${k}">
+                          ${tpls.map((t) => `<option value="${t.id}" ${t.id === c.templateId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+                        </select>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              `}
+            </div>
+            <div class="modal-foot">
+              <span class="small muted">也可在主 Agent 中直接用自然语言调整模板</span>
+              <button class="btn-primary" data-action="close-modal">完成</button>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (state.modal === 'export') {
+      const files = buildExport();
+      const keys = Object.keys(files);
+      if (!files[state.exportFileKey]) state.exportFileKey = keys[0];
+      root.innerHTML = `
+        <div class="backdrop" data-action="backdrop-close">
+          <div class="modal" role="dialog" aria-modal="true" aria-label="导出 Markdown">
+            <div class="modal-head">
+              <strong style="font-size:15px">导出 Markdown（方案 A）</strong>
+              <button class="icon-btn" data-action="close-modal">${ic('close')}</button>
+            </div>
+            <div class="modal-body">
+              <p class="small muted" style="margin-bottom:14px">SQLite 作主存储，随时导出带 YAML frontmatter 的标准 Markdown 目录。</p>
+              <div class="export-grid">
+                <div>${keys.map((k) => `<button class="tree-btn ${k === state.exportFileKey ? 'active' : ''}" data-action="sel-export" data-key="${esc(k)}">${ic('doc', 'sm')}<span class="ell">${esc(k)}</span></button>`).join('')}</div>
+                <pre class="code-box">${esc(files[state.exportFileKey])}</pre>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn-quiet" data-action="copy-export">复制当前内容</button>
+              <button class="btn-primary" data-action="dl-export">${ic('download', 'sm')}<span>下载 .md</span></button>
+            </div>
+          </div>
+        </div>
+      `;
+    } else if (state.modal === 'capture') {
+      root.innerHTML = `
+        <div class="backdrop" data-action="backdrop-close">
+          <div class="capture-box" role="dialog" aria-modal="true" aria-label="随手记">
+            <form data-submit="save-capture">
+              <div class="between" style="padding:11px 16px;border-bottom:1px solid var(--line)">
+                <div class="text-filters">
+                  ${[['todo', '待办'], ['journal', '工作志'], ['note', '笔记']].map(([k, l]) => `
+                    <button type="button" class="text-filter ${state.captureKind === k ? 'active' : ''}" data-action="cap-kind" data-kind="${k}">${l}</button>
+                  `).join('')}
+                </div>
+                <button type="button" class="icon-btn" style="width:24px;height:24px" data-action="close-modal">${ic('close', 'sm')}</button>
+              </div>
+              <textarea class="capture-area" id="cap-input" name="text" data-input="cap-text" placeholder="记一句话，回车保存…">${esc(state.captureText)}</textarea>
+              <div class="between" style="padding:9px 14px;border-top:1px solid var(--line);background:var(--panel)">
+                <select class="tpl-sel" name="project">
+                  ${Object.values(PROJECTS).map((p) => `<option value="${p.id}" ${p.id === state.captureProject ? 'selected' : ''}>${p.name}</option>`).join('')}
+                </select>
+                <button type="submit" class="btn-primary">保存</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+      setTimeout(() => document.querySelector('#cap-input')?.focus(), 0);
+    } else root.innerHTML = '';
+  }
+
+  function buildExport() {
+    const w52 = state.reports.find((r) => r.id === 'r-w52') || state.reports[0];
+    const n1 = state.notes[0];
+    const todoMd = state.todos.filter((t) => t.date === '2026-12-25').map((t) => `- [${t.done ? 'x' : ' '}] ${t.title}`).join('\n');
+    return {
+      'journals/2026-12-25.md': `---\ndate: 2026-12-25\ntype: journal\n---\n\n${state.journals['2026-12-25'] || ''}\n`,
+      'reports/weekly/2026-W52.md': `---\nkind: weekly\nperiod: ${w52.period}\nstatus: ${w52.status}\n---\n\n${w52.body}\n`,
+      'notes/部分退款超时排查.md': `---\ntitle: ${n1.title}\nproject: ${n1.project}\ntags: [${n1.tags.join(', ')}]\n---\n\n${n1.body}\n`,
+      'todos.md': `---\ndate: 2026-12-25\n---\n\n${todoMd}\n`,
+    };
+  }
+
+  function render() {
+    document.documentElement.setAttribute('data-theme', state.theme === 'warm' ? '' : state.theme);
+    const pane = state.view === 'today' ? renderToday() : state.view === 'reports' ? renderReports() : renderNotes();
+    document.querySelector('#app').innerHTML = `
+      ${renderSidebar()}
+      <div class="workspace">
+        ${renderTopbar()}
+        <main class="main-body">
+          ${pane}
+          ${renderAgent()}
+        </main>
+      </div>
+    `;
+    renderModals();
+  }
+
+  function createTplFromPrompt(prompt) {
+    const isDaily = prompt.includes('日报');
+    const id = 'tpl-ai-' + Date.now();
+    const name = isDaily ? '主管视角日报' : prompt.includes('群') ? '大群精简周报' : 'AI 定制模板';
+    const sections = isDaily ? ['核心进展', '风险与需协调', '明日目标'] : ['按模块核心进展', '关键结论', '下周风险预警'];
+    const tpl = { id, name, kind: isDaily ? 'daily' : 'weekly', builtin: false, isDefault: false, sections, prompt };
+    state.templates.push(tpl);
+    state.selectedTemplateId = id;
+    state.aiTplTrace = `已通过 workbench_upsertTemplate 创建「${name}」`;
+    return tpl;
+  }
+
+  function runAgent(scene, text = '') {
+    state.agentOpen = true;
+    if (scene === 'weekly') {
+      const tpl = getTpl(state.templates.find((t) => t.kind === 'weekly' && t.isDefault)?.id || 'tpl-weekly-tech');
+      const r = state.reports.find((x) => x.id === 'r-w52');
+      if (r) { r.body = genBody('weekly', tpl, '2026-12-25'); r.templateId = tpl.id; r.status = 'draft'; }
+      state.agentMsgs.push(
+        { role: 'user', text: '整理本周周报' },
+        {
+          role: 'ai',
+          trace: ['app_call(workbench_activity, 12/21~12/25)', `app_call(workbench_saveReportDraft, "${tpl.name}")`],
+          text: `已按「**${tpl.name}**」更新第 52 周周报草稿，点击卡片可审阅或复制发群。`,
+          card: { title: '2026 年第 52 周周报', sub: '草稿已更新 · 点击查看', action: 'goto-report', target: 'r-w52' },
+        },
+      );
+      toast('已生成周报草稿');
+    } else if (scene === 'find') {
+      state.agentMsgs.push(
+        { role: 'user', text: '上周排查部分退款超时的笔记在哪？' },
+        {
+          role: 'ai',
+          trace: ['app_call(workbench_search, "部分退款超时")'],
+          text: '找到 1 篇置顶笔记：原因是**账务回调写入和离线对账查询共用连接池（max=20）**，慢 SQL 占满导致超时。',
+          card: { title: '部分退款超时与回调延迟排查记录', sub: '账务服务 · 点击打开', action: 'goto-note', target: 'n-1' },
+        },
+      );
+    } else if (scene === 'tpl') {
+      const p = text || '建一个发大群的精简周报模板，加下周风险预警，去掉 commit 细节';
+      const tpl = createTplFromPrompt(p);
+      state.agentMsgs.push(
+        { role: 'user', text: p },
+        {
+          role: 'ai',
+          trace: [`app_call(workbench_upsertTemplate, "${tpl.name}")`],
+          text: `已创建自定义模板 **「${tpl.name}」**，现在就能在报告页右上方的模板下拉框里直接选用。`,
+          card: { title: tpl.name, sub: `章节：${tpl.sections.join(' / ')}`, action: 'goto-tpl', target: tpl.id },
+        },
+      );
+      toast(`已创建模板「${tpl.name}」`);
+    } else {
+      state.agentMsgs.push(
+        { role: 'user', text },
+        { role: 'ai', trace: ['app_call(workbench_search)'], text: '当前为静态原型，可点击上方快捷建议体验整理周报、检索笔记或自然语言定制模板。' },
+      );
+    }
+    render();
+    setTimeout(() => { const b = document.querySelector('#agent-msgs'); if (b) b.scrollTop = b.scrollHeight; }, 0);
+  }
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) {
+      if (!e.target.closest('#active-pop')) closePopover();
+      return;
+    }
+    const a = btn.dataset.action;
+    if (a === 'pop') {
+      e.stopPropagation();
+      const same = state.popover && state.popover.type === btn.dataset.pop && state.popover.id === (btn.dataset.id || null);
+      if (same) closePopover();
+      else openPopover(btn.dataset.pop, btn, btn.dataset.id || null);
+      return;
+    }
+    closePopover();
+
+    if (a === 'backdrop-close') { if (e.target === btn) { state.modal = null; renderModals(); } return; }
+    if (a === 'close-modal') { state.modal = null; renderModals(); return; }
+    if (a === 'toggle-sidebar') { state.sidebarOpen = !state.sidebarOpen; render(); return; }
+    if (a === 'close-sidebar') { state.sidebarOpen = false; render(); return; }
+    if (a === 'nav-toast') { toast(btn.dataset.msg); return; }
+    if (a === 'view') { state.view = btn.dataset.view; state.sidebarOpen = false; render(); return; }
+    if (a === 'cycle-theme') {
+      const next = THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length];
+      state.theme = next;
+      render();
+      toast(`已切换到「${THEME_NAMES[next]}」主题`);
+      return;
+    }
+    if (a === 'proj-filter') { state.view = 'today'; state.timelineProject = btn.dataset.proj; state.timelineOpen = true; state.sidebarOpen = false; render(); return; }
+    if (a === 'open-agent') { state.agentOpen = true; state.sidebarOpen = false; render(); return; }
+    if (a === 'toggle-agent') { state.agentOpen = !state.agentOpen; render(); return; }
+    if (a === 'open-capture') { state.modal = 'capture'; renderModals(); return; }
+    if (a === 'open-settings') { state.modal = 'settings'; renderModals(); return; }
+    if (a === 'open-export') { state.modal = 'export'; renderModals(); return; }
+    if (a === 'toggle-tl') { state.timelineOpen = !state.timelineOpen; render(); return; }
+    if (a === 'shift-day') {
+      const i = DAYS.findIndex((d) => d.key === state.activeDate);
+      const n = i + Number(btn.dataset.delta);
+      if (DAYS[n]) { state.activeDate = DAYS[n].key; render(); }
+      return;
+    }
+    if (a === 'goto-today') { state.activeDate = '2026-12-25'; render(); return; }
+    if (a === 'carry-over') {
+      state.yesterdayUnfinished.forEach((y, i) => state.todos.unshift({ id: `cy-${i}-${Date.now()}`, date: '2026-12-25', title: y.title, project: y.project, priority: y.priority, done: false, link: { label: '昨日顺延', tone: 'warn' } }));
+      state.carryDone = true;
+      render();
+      toast('已顺延到今天');
+      return;
+    }
+    if (a === 'carry-dismiss') { state.carryDismissed = true; render(); return; }
+    if (a === 'toggle-todo') { const t = state.todos.find((x) => x.id === btn.dataset.id); if (t) { t.done = !t.done; render(); } return; }
+    if (a === 'todo-agent') {
+      const t = state.todos.find((x) => x.id === btn.dataset.id);
+      if (t) { state.agentOpen = true; state.agentMsgs.push({ role: 'user', text: `帮我跟进：${t.title}` }, { role: 'ai', trace: ['app_call(workbench_listTodos)'], text: `已读取待办「**${t.title}**」。需要我先派子会话调研范围，还是直接建开发任务？` }); render(); }
+      return;
+    }
+    if (a === 'todo-task') { const t = state.todos.find((x) => x.id === btn.dataset.id); if (t) { t.link = { label: 'T-25 · 规划中', tone: 'info' }; render(); toast('已创建并关联任务 T-25'); } return; }
+    if (a === 'todo-prio') { const t = state.todos.find((x) => x.id === btn.dataset.id); if (t) { t.priority = t.priority === 'high' ? 'normal' : 'high'; render(); } return; }
+    if (a === 'todo-del') { state.todos = state.todos.filter((x) => x.id !== btn.dataset.id); render(); toast('已删除待办'); return; }
+    if (a === 'cite-act') {
+      const x = state.activities.find((i) => i.id === btn.dataset.id);
+      if (x) { state.journals[state.activeDate] = (state.journals[state.activeDate] || '') + `\n- [${x.time}] ${x.title}`; render(); toast('已引用到工作志'); }
+      return;
+    }
+    if (a === 'toggle-act') { const x = state.activities.find((i) => i.id === btn.dataset.id); if (x) { x.included = !x.included; render(); } return; }
+    if (a === 'slash-insert') {
+      const snips = { meeting: '### 会议纪要\n- 参与人：\n- 结论：\n- 待跟进：', debug: '### 排查线索\n- 现象：\n- 依据：\n- 结论：', risk: '### 风险与卡点\n- 影响：\n- 需协助：' };
+      const cur = state.journals[state.activeDate] || '';
+      state.journals[state.activeDate] = cur.replace(/\/$/, '') + snips[btn.dataset.tpl] + '\n';
+      render();
+      const el = document.querySelector('#journal-area');
+      if (el) el.focus();
+      return;
+    }
+    if (a === 'gen-daily') { state.view = 'today'; buildDraft(); render(); toast('已生成日报草稿'); return; }
+    if (a === 'gen-weekly') { runAgent('weekly'); state.view = 'reports'; state.selectedReportId = 'r-w52'; render(); return; }
+    if (a === 'redraft') { buildDraft(btn.dataset.id); render(); toast('已按新模板重排'); return; }
+    if (a === 'draft-copy') { copy(toPlain(state.dailyDraft.body), '已复制纯文本'); return; }
+    if (a === 'draft-adopt') { state.journals[state.activeDate] = (state.journals[state.activeDate] || '') + '\n\n' + state.dailyDraft.body; state.dailyDraft = null; render(); toast('已追加到今日工作志'); return; }
+    if (a === 'draft-close') { state.dailyDraft = null; render(); return; }
+    if (a === 'draft-save') {
+      const d = state.dailyDraft, rid = 'r-d-' + Date.now();
+      state.reports.unshift({ id: rid, kind: 'daily', period: state.activeDate, title: `${state.activeDate.slice(5).replace('-', ' 月 ')} 日 · 研发日报`, status: 'draft', templateId: d.templateId, updatedAt: '刚刚', evidence: [{ type: '聚合', ref: `${d.count} 条`, text: '自动活动 + 已完成待办' }], body: d.body });
+      if (d.syncTomorrow) d.tomorrow.forEach((title, i) => state.todos.push({ id: `tm-${i}-${Date.now()}`, date: '2026-12-26', title, project: 'trade', priority: 'normal', done: false, link: { label: '明日计划', tone: 'info' } }));
+      state.dailyDraft = null; state.selectedReportId = rid; state.view = 'reports'; render();
+      toast('已保存为日报');
+      return;
+    }
+    if (a === 'report-filter') { state.reportFilter = btn.dataset.filter; render(); return; }
+    if (a === 'select-report') { state.selectedReportId = btn.dataset.id; render(); return; }
+    if (a === 'report-mode') { state.reportMode = state.reportMode === 'preview' ? 'edit' : 'preview'; render(); return; }
+    if (a === 'regen-report') {
+      const r = state.reports.find((x) => x.id === state.selectedReportId);
+      if (r) { r.body = genBody(r.kind, getTpl(r.templateId), '2026-12-25'); render(); toast('已按模板重排'); }
+      return;
+    }
+    if (a === 'copy-report-plain') { const r = state.reports.find((x) => x.id === state.selectedReportId); if (r) copy(toPlain(r.body), '已复制纯文本（可贴群）'); return; }
+    if (a === 'copy-report-md') { const r = state.reports.find((x) => x.id === state.selectedReportId); if (r) copy(r.body, '已复制 Markdown'); return; }
+    if (a === 'export-office') { toast(`已发起导出 ${btn.dataset.kind}（原型演示）`); return; }
+    if (a === 'finalize-report') { const r = state.reports.find((x) => x.id === state.selectedReportId); if (r) { r.status = r.status === 'finalized' ? 'draft' : 'finalized'; render(); toast(r.status === 'finalized' ? '已标记定稿' : '已退回草稿'); } return; }
+    if (a === 'clear-search') { state.noteQuery = ''; render(); return; }
+    if (a === 'select-note') { state.selectedNoteId = btn.dataset.id; render(); return; }
+    if (a === 'new-note') {
+      const id = 'n-' + Date.now();
+      state.notes.unshift({ id, title: '未命名笔记', project: 'general', tags: [], pinned: false, source: '手写', updatedAt: '刚刚', body: '' });
+      state.selectedNoteId = id; state.view = 'notes'; render();
+      return;
+    }
+    if (a === 'extract-mem') { toast('已生成助手记忆候选'); return; }
+    if (a === 'toggle-pin') { const n = state.notes.find((x) => x.id === state.selectedNoteId); if (n) { n.pinned = !n.pinned; render(); } return; }
+    if (a === 'set-note-proj') { const n = state.notes.find((x) => x.id === state.selectedNoteId); if (n) { n.project = btn.dataset.proj; render(); } return; }
+    if (a === 'delete-note') { state.notes = state.notes.filter((x) => x.id !== state.selectedNoteId); state.selectedNoteId = state.notes[0]?.id || ''; render(); toast('已删除笔记'); return; }
+    if (a === 'agent-scene') { runAgent(btn.dataset.scene); return; }
+    if (a === 'goto-report') { state.view = 'reports'; state.selectedReportId = btn.dataset.target; render(); return; }
+    if (a === 'goto-note') { state.view = 'notes'; state.selectedNoteId = btn.dataset.target; render(); return; }
+    if (a === 'goto-tpl') { state.modal = 'settings'; state.settingsTab = 'templates'; state.selectedTemplateId = btn.dataset.target; renderModals(); return; }
+    if (a === 'settings-tab') { state.settingsTab = btn.dataset.tab; renderModals(); return; }
+    if (a === 'select-tpl') { state.selectedTemplateId = btn.dataset.id; renderModals(); return; }
+    if (a === 'new-tpl') {
+      const id = 'tpl-' + Date.now();
+      state.templates.push({ id, name: '新模板', kind: 'weekly', builtin: false, isDefault: false, sections: ['本周产出', '下周计划'], prompt: '简洁清晰。' });
+      state.selectedTemplateId = id; renderModals(); return;
+    }
+    if (a === 'dup-tpl') {
+      const s = getTpl(btn.dataset.id), id = 'tpl-c-' + Date.now();
+      state.templates.push({ ...s, id, name: s.name + '（副本）', builtin: false, isDefault: false, sections: [...s.sections] });
+      state.selectedTemplateId = id; renderModals(); return;
+    }
+    if (a === 'default-tpl') { const t = getTpl(btn.dataset.id); state.templates.forEach((x) => { if (x.kind === t.kind) x.isDefault = x.id === t.id; }); renderModals(); toast(`已设为默认模板`); return; }
+    if (a === 'del-tpl') { state.templates = state.templates.filter((x) => x.id !== btn.dataset.id); state.selectedTemplateId = state.templates[0].id; renderModals(); return; }
+    if (a === 'toggle-sched') { const k = btn.dataset.kind; state.schedules[k].enabled = !state.schedules[k].enabled; renderModals(); toast(state.schedules[k].enabled ? '已开启定时草拟' : '已关闭定时草拟'); return; }
+    if (a === 'sel-export') { state.exportFileKey = btn.dataset.key; renderModals(); return; }
+    if (a === 'copy-export') { copy(buildExport()[state.exportFileKey] || '', '已复制'); return; }
+    if (a === 'dl-export') {
+      const txt = buildExport()[state.exportFileKey] || '';
+      const blob = new Blob([txt], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob), link = document.createElement('a');
+      link.href = url; link.download = state.exportFileKey.split('/').pop(); link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 400);
+      toast(`已下载 ${link.download}`);
+      return;
+    }
+    if (a === 'cap-kind') { state.captureKind = btn.dataset.kind; renderModals(); return; }
+  });
+
+  document.addEventListener('change', (e) => {
+    const ch = e.target.dataset.change;
+    if (ch === 'tl-filter') { state.timelineProject = e.target.value; render(); }
+    else if (ch === 'sync-tomorrow') { if (state.dailyDraft) state.dailyDraft.syncTomorrow = e.target.checked; }
+    else if (ch === 'report-tpl') {
+      if (e.target.value === '__ai__') {
+        state.modal = 'settings'; state.settingsTab = 'templates'; render(); return;
+      }
+      const r = state.reports.find((x) => x.id === state.selectedReportId);
+      if (r) { r.templateId = e.target.value; r.body = genBody(r.kind, getTpl(r.templateId), '2026-12-25'); render(); toast('已按所选模板更新'); }
+    } else if (ch === 'sched-time') state.schedules[e.target.dataset.kind].time = e.target.value;
+    else if (ch === 'sched-tpl') state.schedules[e.target.dataset.kind].templateId = e.target.value;
+  });
+
+  document.addEventListener('input', (e) => {
+    const el = e.target, inp = el.dataset.input;
+    if (inp === 'journal') {
+      state.journals[state.activeDate] = el.value;
+      if (el.value.endsWith('/') && (el.value.length === 1 || /[\s\n]\/$/.test(el.value))) {
+        openPopover('slash-journal', el);
+      } else if (state.popover?.type === 'slash-journal') closePopover();
+    } else if (inp === 'report-body') {
+      const r = state.reports.find((x) => x.id === state.selectedReportId);
+      if (r) r.body = el.value;
+    } else if (inp === 'note-query') {
+      state.noteQuery = el.value;
+      const pos = el.selectionStart;
+      render();
+      const n = document.querySelector('#note-search');
+      if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+    } else if (inp === 'note-title') {
+      const n = state.notes.find((x) => x.id === state.selectedNoteId);
+      if (n) n.title = el.value;
+    } else if (inp === 'note-body') {
+      const n = state.notes.find((x) => x.id === state.selectedNoteId);
+      if (n) n.body = el.value;
+    } else if (inp === 'tpl-name') {
+      const t = getTpl(state.selectedTemplateId); if (!t.builtin) t.name = el.value;
+    } else if (inp === 'tpl-sections') {
+      const t = getTpl(state.selectedTemplateId); if (!t.builtin) t.sections = el.value.split('\n').map((s) => s.trim()).filter(Boolean);
+    } else if (inp === 'tpl-prompt') {
+      const t = getTpl(state.selectedTemplateId); if (!t.builtin) t.prompt = el.value;
+    } else if (inp === 'cap-text') {
+      state.captureText = el.value;
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault(); closePopover(); state.modal = 'capture'; renderModals(); return;
+    }
+    if (e.key === 'Escape') {
+      if (state.popover) { closePopover(); return; }
+      if (state.modal) { state.modal = null; renderModals(); return; }
+    }
+    if (e.target.id === 'agent-input' && e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      e.target.closest('form')?.requestSubmit();
+      return;
+    }
+    if (e.target.dataset?.keydown === 'add-tag' && e.key === 'Enter') {
+      e.preventDefault();
+      const v = e.target.value.trim();
+      const n = state.notes.find((x) => x.id === state.selectedNoteId);
+      if (v && n && !n.tags.includes(v)) { n.tags.push(v); render(); }
+    }
+  });
+
+  document.addEventListener('submit', (e) => {
+    const type = e.target.dataset.submit;
+    if (!type) return;
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    if (type === 'add-todo') {
+      const title = String(fd.get('title') || '').trim();
+      if (!title) return;
+      state.todos.push({ id: 't-' + Date.now(), date: state.activeDate, title, project: 'trade', priority: 'normal', done: false, link: null });
+      render();
+      toast('已添加待办');
+    } else if (type === 'agent-send') {
+      const msg = String(fd.get('msg') || '').trim();
+      if (!msg) return;
+      if (msg.includes('模板')) runAgent('tpl', msg);
+      else if (msg.includes('周报')) runAgent('weekly', msg);
+      else if (msg.includes('笔记') || msg.includes('超时')) runAgent('find', msg);
+      else runAgent('other', msg);
+    } else if (type === 'ai-tpl') {
+      const p = String(fd.get('prompt') || '').trim();
+      if (!p) return;
+      createTplFromPrompt(p); renderModals(); toast('已创建新模板');
+    } else if (type === 'save-capture') {
+      const text = String(fd.get('text') || '').trim();
+      const proj = String(fd.get('project') || 'trade');
+      if (!text) return;
+      if (state.captureKind === 'todo') {
+        state.todos.unshift({ id: 'c-' + Date.now(), date: '2026-12-25', title: text, project: proj, priority: 'normal', done: false, link: null });
+        state.view = 'today'; state.activeDate = '2026-12-25'; toast('已记为今日待办');
+      } else if (state.captureKind === 'journal') {
+        state.journals['2026-12-25'] = (state.journals['2026-12-25'] || '') + `\n- ${text}`;
+        state.view = 'today'; state.activeDate = '2026-12-25'; toast('已记入工作志');
+      } else {
+        const lines = text.split('\n'), nid = 'cn-' + Date.now();
+        state.notes.unshift({ id: nid, title: lines[0].slice(0, 48), project: proj, tags: [], pinned: false, source: '随手记', updatedAt: '刚刚', body: lines.slice(1).join('\n') || text });
+        state.selectedNoteId = nid; state.view = 'notes'; toast('已存为笔记');
+      }
+      state.captureText = ''; state.modal = null; render();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

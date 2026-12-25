@@ -15,6 +15,7 @@ export type NavItem = {
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'home', route: ROUTES.home, label: NAV_COPY.home, icon: 'home' },
+  { id: 'workbench', route: ROUTES.workbench, label: NAV_COPY.workbench, icon: 'clock' },
   { id: 'tasks', route: ROUTES.tasks, label: NAV_COPY.tasks, icon: 'list' },
   { id: 'projects', route: ROUTES.projects, label: NAV_COPY.projects, icon: 'folder', more: true },
   { id: 'knowledge', route: ROUTES.knowledge, label: NAV_COPY.knowledge, icon: 'book', more: true },

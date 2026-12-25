@@ -20,6 +20,7 @@ export const NAV_COPY = {
   batches: '批量任务',
   environment: '环境检测',
   home: '主页',
+  workbench: '今日工作台',
   tasks: '任务',
   inbox: '待处理',
   projects: '项目',

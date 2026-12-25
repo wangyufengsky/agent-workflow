@@ -164,6 +164,24 @@ const CASES: Array<{ name: string; machine: Machine<string, string>; illegal: Ar
       ['cancelled', 'start'],
     ],
   },
+  {
+    name: 'workbenchTodo',
+    machine: MACHINES.workbenchTodo,
+    illegal: [
+      ['todo', 'pause'],
+      ['todo', 'reopen'],
+      ['done', 'complete'],
+      ['done', 'snooze'],
+    ],
+  },
+  {
+    name: 'workbenchReport',
+    machine: MACHINES.workbenchReport,
+    illegal: [
+      ['draft', 'reopen'],
+      ['finalized', 'finalize'],
+    ],
+  },
 ];
 
 it('每个状态机都有用例', () => {
