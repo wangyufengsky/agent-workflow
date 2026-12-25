@@ -3,6 +3,7 @@ import type { DebugService } from '../../debug/index.ts';
 import type { FunctionalTestsService } from '../../functional-tests/index.ts';
 import type { TasksService } from '../../tasks/index.ts';
 import { defineMcpTool } from '../mcp.registry.ts';
+import { executionSubmission } from './submission-guide.tool.ts';
 
 export const getTaskContextTool = (tasks: TasksService, debug: DebugService, tests: FunctionalTestsService) =>
   defineMcpTool({
@@ -16,6 +17,10 @@ export const getTaskContextTool = (tasks: TasksService, debug: DebugService, tes
     handler: (_input, { attempt }) => {
       if (attempt.taskId === null) return debug.taskContext(attempt);
       const functionalTest = tests.taskContext(attempt);
-      return { ...tasks.taskContext(attempt), ...(functionalTest === undefined ? {} : { functionalTest }) };
+      return {
+        ...tasks.taskContext(attempt),
+        ...(attempt.kind === AttemptKind.Execute && { submission: executionSubmission(tasks, attempt) }),
+        ...(functionalTest === undefined ? {} : { functionalTest }),
+      };
     },
   });

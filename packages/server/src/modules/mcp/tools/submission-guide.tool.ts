@@ -67,6 +67,24 @@ function parameters(tool: SubmissionTool, omit: string[] = []) {
   };
 }
 
+function omittedResultFields(fields: ReturnType<TasksService['resultSubmissionFields']>, report: boolean) {
+  return Object.keys(submitResultInputSchema.shape).filter((k) =>
+    report
+      ? !(k in submitBrowserReportInputSchema.shape)
+      : (k === 'code_review' && !fields.review) ||
+        (k === 'requirement_results' && !fields.verify) ||
+        (k === 'performanceDiagnosis' && !fields.performance) ||
+        (k === 'comparison' && fields.comparison === undefined),
+  );
+}
+
+/** 首次执行只给当前可用的字段名，和纠错指引共用节点范围。 */
+export function executionSubmission(tasks: TasksService, attempt: AttemptDTO) {
+  const tool = tasks.browserTestSubmit(attempt) ?? ATTEMPT_SUBMIT_TOOL[AttemptKind.Execute];
+  const omit = omittedResultFields(tasks.resultSubmissionFields(attempt), tool === McpToolName.BrowserSubmitReport);
+  return { tool, allowed: Object.keys(submissionSchemas[tool].shape).filter((key) => !omit.includes(key)) };
+}
+
 const correctable: readonly ErrorCode[] = [
   ErrorCode.ValidationFailed,
   ErrorCode.RequirementResultsInvalid,
@@ -173,14 +191,7 @@ export function createSubmissionGuides(
       };
     const report = tool === McpToolName.BrowserSubmitReport;
     const fields = tasks.resultSubmissionFields(attempt);
-    const omit = Object.keys(submitResultInputSchema.shape).filter((k) =>
-      report
-        ? !(k in submitBrowserReportInputSchema.shape)
-        : (k === 'code_review' && !fields.review) ||
-          (k === 'requirement_results' && !fields.verify) ||
-          (k === 'performanceDiagnosis' && !fields.performance) ||
-          (k === 'comparison' && fields.comparison === undefined),
-    );
+    const omit = omittedResultFields(fields, report);
     const example: Record<string, unknown> = { summary: exampleSummary };
     let instructions =
       'Start with summary. Add valid changes, self_check or evidenced handoff when useful. Delete omitted keys entirely, including empty arrays and objects.';
