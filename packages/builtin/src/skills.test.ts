@@ -30,6 +30,14 @@ describe('内置 skill（41 §6）', () => {
     expect(Object.values(AGENT_SKILLS).flat()).not.toContain(SkillName.DesignGitReview);
   });
 
+  it('通用需求的计划可以指定开发指南，执行端也能直接加载相同的指南', () => {
+    const prompts = loadPrompts(fileURLToPath(new URL('../prompts', import.meta.url)));
+    for (const skill of [SkillName.FrontendDevelopment, SkillName.BackendDevelopment]) {
+      expect(prompts[PromptName.ProtocolPlan]).toContain(skill);
+      expect(prompts[PromptName.ProtocolExecute]).toContain(skill);
+    }
+  });
+
   it.each(dirs)('%s：只有 SKILL.md，头部只有与目录同名的 name 和不超长的 description，正文不超过上限', (dir) => {
     expect(readdirSync(join(SKILLS_DIR, dir))).toEqual([SKILL_FILE]);
     const file = join(SKILLS_DIR, dir, SKILL_FILE);

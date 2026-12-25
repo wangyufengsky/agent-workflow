@@ -99,6 +99,18 @@ export function receipt(
     : undefined;
 }
 
+/** 同一尝试内区分已成功加载、仅发起请求和被拒的 Skill。 */
+export function loadedSkills(entries: readonly TranscriptEntry[]): string[] {
+  return entries.flatMap((entry) =>
+    entry.kind === Kind.ToolCall &&
+    entry.data.tool === 'skill' &&
+    typeof entry.data.input.name === 'string' &&
+    receipt(entries, entry)?.data.status === 'completed'
+      ? [entry.data.input.name]
+      : [],
+  );
+}
+
 /** 原生请求只能证明模型尝试过。单会话内按消息和调用号逐条核对 AW 的业务身份、状态和回执。 */
 export function reconcile(parts: readonly NativeCall[], entries: readonly TranscriptEntry[]) {
   const app = entries.filter(

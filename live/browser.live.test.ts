@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SkillName } from '../packages/builtin/src/skills.ts';
 import { createChromiumHost } from '../packages/server/src/modules/browser/host.chromium.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
+import { loadedSkills } from './assistant-tool-evidence.ts';
 import { type LiveApp, outcome, startLiveApp, TASK_TIMEOUT_MS } from './live-app.ts';
 
 /**
@@ -38,17 +39,17 @@ afterAll(async () => {
 /** The browser tool calls in the task's transcripts, with whether each succeeded, and the skills loaded. */
 async function browserCalls(
   taskId: string,
-): Promise<{ calls: Array<{ tool: string; ok: boolean }>; skills: unknown[] }> {
+): Promise<{ calls: Array<{ tool: string; ok: boolean }>; skills: string[] }> {
   const dir = join(live.t.dataDir, 'runs', taskId);
   const calls: Array<{ tool: string; ok: boolean }> = [];
-  const skills: unknown[] = [];
+  const skills: string[] = [];
   for (const file of (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))) {
     const entries: TranscriptEntry[] = (await readFile(join(dir, file), 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
+    skills.push(...loadedSkills(entries));
     for (const e of entries) {
-      if (e.kind === 'tool_call' && e.data.tool === 'skill') skills.push(e.data.input.name);
       if (e.kind !== 'tool_result' || !/^agent-workflow_browser_/.test(e.data.tool)) continue;
       calls.push({ tool: e.data.tool.replace('agent-workflow_', ''), ok: e.data.status === 'completed' });
     }

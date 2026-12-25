@@ -220,7 +220,7 @@ Find the actual cause before you suggest anything, and quote the line that shows
 - `revise-conflict.md`：先加载 `aw-merge-conflicts`。
 - `start-review.md`、`protocol-review.md` 和 `start-git-review.md` 按 §13 的对应审查场景点名加载 `aw-code-review`。
 - 助手协议在回答验收、重新核验或交付问题前点名 `aw-task-delivery`。涉及预览和修改时使用 `aw-assistant-preview`。
-- 执行协议按实际步骤匹配 `aw-backend-development` 和 `aw-frontend-development`。前端首版和多轮修改的步骤指令也点名前端 Skill。
+- 规划者在实现步骤中写明适用的开发指南。执行者改页面或交互前加载 `aw-frontend-development`，后端实现或测试设计加载 `aw-backend-development`。只运行既有检查可以复用上游交接。页面验收的 `aw-page-check` 单独计入。真实模型测试按尝试内同一消息、调用号和成功回执确认加载。
 - 文档与表格任务每次从批注生成修改步骤时，步骤指令点名 `aw-artifact-revision`。
 - 「数据模型与 SQL 链路探索」的模板提示词在生成或重写章节需要核验元数据时点名 `aw-db-readonly`。
 

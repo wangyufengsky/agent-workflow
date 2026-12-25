@@ -23,7 +23,7 @@ import { script } from '../packages/server/test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { readAssistantGuideRegistry } from '../packages/server/test/helpers/assistant-guide-registry.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { checkedAttempts, mcpBody, methodIndex, object, reconcile } from './assistant-tool-evidence.ts';
+import { checkedAttempts, loadedSkills, mcpBody, methodIndex, object, reconcile } from './assistant-tool-evidence.ts';
 import { workspaceCorrection } from './unified-recovery-audit.ts';
 import { ask, confirmation, conversation, project } from './unified-turn.ts';
 import { historyCalls, scoreRequests, transcript } from './unified-usage.ts';
@@ -35,6 +35,17 @@ function delivery(tool: string, input: Record<string, unknown>, output: string):
     { kind: Kind.ToolResult, messageId: 'a', seq: 2, ts: 2, data: { ...link, status: 'completed', output } },
   ];
 }
+
+test('专业节点只计算有对应成功回执的 Skill，同名工具或其他消息的回执不能替代', () => {
+  const entries = delivery('skill', { name: SkillName.FrontendDevelopment }, 'loaded');
+  assert.deepEqual(loadedSkills(entries), [SkillName.FrontendDevelopment]);
+  assert.deepEqual(loadedSkills(entries.slice(0, 1)), []);
+  assert.deepEqual(loadedSkills(entries.map((e) => (e.kind === Kind.ToolResult ? { ...e, messageId: 'b' } : e))), []);
+  assert.deepEqual(
+    loadedSkills(entries.map((e) => (e.kind === Kind.ToolResult ? { ...e, data: { ...e.data, status: 'error' } } : e))),
+    [],
+  );
+});
 
 test('核对真实注册表中的旧 Skill、分组和正文。目录搜索、单项参数和空标题均不能冒充阅读', async () => {
   const temp = redirectTmpdir('aw-live-method-');
