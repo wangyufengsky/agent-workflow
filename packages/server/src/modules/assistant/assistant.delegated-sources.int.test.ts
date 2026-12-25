@@ -1,8 +1,10 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { SkillName } from '@aw/builtin';
 import {
   AssistantPage,
   askKnowledgeOp,
+  builtinSkillId,
   confirmAssistantCallOp,
   createDbConnectionOp,
   createDeckFromConversationOp,
@@ -11,7 +13,10 @@ import {
   DbTlsMode,
   DbType,
   ErrorCode,
+  getConversationOp,
   getKnowledgeOp,
+  getWorkbenchDayOp,
+  listConversationsOp,
   listDbConnectionsOp,
   listKnowledgeOp,
   listProjectsOp,
@@ -29,6 +34,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { type DelegatedFixture, delegatedFixture } from '../../../test/helpers/assistant.delegated-fixture.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 
@@ -420,4 +426,61 @@ it('委派创建问答和设计时省略项目使用本子会话的隔离检出�
     ok: true,
     output: { projectId, workspaceId: workspace.id },
   });
+});
+
+it('P4 项目委派看不到跨项目工作志，主会话仍可按需读写个人工作台', async () => {
+  const date = '2026-03-12';
+  const content = '个人记录 MAIN-3431';
+  const write = await runDeferredTool(t, parent, 'workbench_appendJournal', { date, content });
+  expect(write.isError).toBe(false);
+  const seeded = (await t.call(getWorkbenchDayOp, { date })).body.journal;
+  expect(seeded.content).toContain(content);
+  const main = await runDeferredTool(t, parent, 'workbench_getDay', { date });
+  expect(main).toMatchObject({ isError: false, body: { journal: seeded } });
+  const { calls, cards } = await delegate(
+    script()
+      .callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'workbench_getDay' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'aw-workbench' })
+      .callDeferredTool('workbench_getDay', { date })
+      .callDeferredTool('workbench_appendJournal', { date, content: 'child' }),
+  );
+  const unavailable = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(calls).toMatchObject([{ isError: false, result: { items: [] } }, unavailable, unavailable, unavailable]);
+  expect(JSON.stringify(calls)).not.toContain(content);
+  expect(cards).toEqual([]);
+  expect((await t.call(getWorkbenchDayOp, { date })).body.journal).toEqual(seeded);
+});
+
+it('P4 下级结束后仍按项目范围显示和手选方法，主会话保留个人工作台', async () => {
+  const { id } = await delegate(script());
+  const child = (await t.call(getConversationOp, { id })).body;
+  const all = (await t.call(listConversationsOp, {})).body.items;
+  const listed = all.find((entry) => entry.id === id);
+  const main = all.find((entry) => entry.id === parent);
+  expect(child.delegationActive).toBe(false);
+  expect(main?.agent?.builtinSkillNames).toContain(SkillName.Workbench);
+  expect(child.agent?.builtinSkillNames).toContain(SkillName.AssistantCharts);
+  expect(child.agent?.builtinSkillNames).not.toContain(SkillName.Workbench);
+  expect(listed?.agent?.builtinSkillNames).toEqual(child.agent?.builtinSkillNames);
+  const send = (target: string, skillIds: string[]) =>
+    t.call(sendAssistantMessageOp, {
+      id: target,
+      text: '说明选中的方法',
+      context: { page: AssistantPage.Home, params: {} },
+      skillIds,
+    });
+  const chart = builtinSkillId(SkillName.AssistantCharts);
+  const personal = builtinSkillId(SkillName.Workbench);
+  const before = t.fake.prompts.length;
+  const blocked = await send(id, [chart, personal]);
+  expect(blocked.body).toMatchObject({ error: { code: ErrorCode.SkillAssistantDisabled } });
+  expect(t.fake.prompts).toHaveLength(before);
+  t.fake.enqueue(script().text('流程图'));
+  expect((await send(id, [chart])).status).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.system).toContain('show_flowchart');
+  t.fake.enqueue(script().text('工作志'));
+  expect((await send(parent, [personal])).status).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.system).toContain('workbench_getDay');
 });

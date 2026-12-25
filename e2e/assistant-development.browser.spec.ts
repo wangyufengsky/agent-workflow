@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -155,4 +156,62 @@ test('在同一工作区切换角色后，内置 Skill 选项跟随本轮真实�
     .click();
   await button('移除 图表与流程图（当前角色不可用）').click();
   await patchSettings(request, { 'ui.theme': 'codex' });
+});
+
+test('主会话和项目子会话同为 Build，只有主会话可以选择个人工作台', async ({ page, request, ownConversation }, info) => {
+  const project = await createProject(request, null);
+  const opened = await request.post(`${API_BASE}/assistant/development/conversations`, {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'isolated', agentId: 'build' },
+  });
+  await expect(opened).toBeOK();
+  const { id }: { id: string } = await opened.json();
+  ownConversation(id);
+  const delegated = await request.post(`${API_BASE}/assistant/conversations/${id}/delegations`, {
+    headers: AUTH,
+    data: {
+      requestId: randomUUID(),
+      goal: '检查工程的版本号',
+      expected: '说明版本',
+      agentId: 'build',
+      isolated: true,
+      allowWrite: true,
+    },
+  });
+  await expect(delegated).toBeOK();
+  const { childId }: { childId: string } = await delegated.json();
+  ownConversation(childId);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const settings = await request.get(`${API_BASE}/settings`, { headers: AUTH });
+  const theme = (await settings.json())['ui.theme'];
+  try {
+    for (const [conversation, mode] of [
+      [id, 'codex'],
+      [childId, 'default'],
+    ] as const) {
+      await patchSettings(request, { 'ui.theme': mode });
+      await page.goto(`/?conversation=${conversation}`);
+      if (conversation === childId) {
+        const panel = page.getByRole('complementary', { name: '子智能体' });
+        await panel.getByRole('link', { name: '查看子对话与工具记录' }).click();
+        await expect(page).toHaveURL(
+          (url) => url.searchParams.get('conversation') === childId && url.searchParams.get('original') === 'true',
+        );
+        await expect(panel).toBeHidden();
+      }
+      await expect(page.getByRole('button', { name: 'Build', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: '添加资料与上下文', exact: true }).click();
+      await page.getByRole('menuitem', { name: '添加 Skill' }).click();
+      const menu = page.getByRole('listbox', { name: '选择 Skill' });
+      await expect(menu.getByRole('option', { name: /图表与流程图/ })).toHaveCount(1);
+      const personal = menu.getByRole('option', { name: /个人工作台/ });
+      await expect(personal).toHaveCount(conversation === id ? 1 : 0);
+      await (conversation === id ? personal : menu.getByRole('option').last()).scrollIntoViewIfNeeded();
+      await menu
+        .locator('..')
+        .screenshot({ path: info.outputPath(`personal-scope-${mode}.png`), animations: 'disabled' });
+    }
+  } finally {
+    await patchSettings(request, { 'ui.theme': theme });
+  }
 });

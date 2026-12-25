@@ -23,6 +23,7 @@ import type { SkillsService } from '../skills/index.ts';
 import { jobFor } from './assistant.collaboration-scope.ts';
 import { delegatedTargets } from './assistant.delegated-catalog.ts';
 import type { Conversation } from './assistant.repo.ts';
+import { builtinGuideNames } from './assistant.tool-guides.ts';
 
 // 目录、指南和调用按原生角色配置的最后一条匹配规则判断，包含通配授权之后的单项例外。
 const roleRules = new Map(Object.values(DevelopmentRole).map((role) => [role, developmentPermissionRules(role)]));
@@ -46,6 +47,18 @@ export function mayCall(
 const outsideDelegation = new Set(
   [...delegatedTargets].filter(([, target]) => target === 'outside').map(([id]) => assistantToolName(id)),
 );
+
+// 只缓存固定的角色规则和委派上限。是否属于委派由每次请求的会话记录确定。
+const delegatedSkills = new Map(
+  Object.values(DevelopmentRole).map((role) => [
+    role,
+    builtinGuideNames((name) => !outsideDelegation.has(name) && roleMayCall(name, role)),
+  ]),
+);
+
+export function agentForScope(agent: DevelopmentAgentDTO | undefined, delegated: boolean) {
+  return agent && delegated ? { ...agent, builtinSkillNames: delegatedSkills.get(agent.role) ?? [] } : agent;
+}
 
 /** 这里只裁掉当前会话必然无法使用的操作。可显式指定别的项目、对象或申请确认的操作仍按业务参数授权。 */
 export function conversationToolScope(

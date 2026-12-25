@@ -837,6 +837,10 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   stopDesignOp,
   exportDesignOp,
   deleteDesignOp,
+  ...workbenchOperationsContracts,
 ];
 
+import { workbenchOperationsContracts } from './workbench.ts';
+
 export * from './skills.ts';
+export * from './workbench.ts';

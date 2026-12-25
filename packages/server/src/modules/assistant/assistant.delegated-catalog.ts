@@ -2,6 +2,8 @@ import * as op from '@aw/shared';
 
 /** 57D 按契约声明主目标。id 可能指项目、任务或独立对象，不能按名字前缀或字段名推断。 */
 const groups = [
+  // 个人工作台汇总多个项目，项目委派范围不能代表个人授权。
+  ['outside', op.workbenchOperationsContracts.filter(({ expose }) => expose.assistant)],
   ['outside', [op.createProjectOp, op.initGitOp, op.previewGitInitOp]],
   [
     'application',
