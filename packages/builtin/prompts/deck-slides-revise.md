@@ -4,7 +4,7 @@ The user wants this changed:
 
 {{instruction}}
 
-Current pages, including manual edits. Keep unrelated text verbatim. Ground new claims in the request or verified material.
+Current pages, including manual edits. Keep unrelated text and notes verbatim. Apply editing directions without printing them on the slide. Ground new claims in the request or verified material.
 
 {{pages}}
 

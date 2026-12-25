@@ -5,6 +5,7 @@ import {
   getConversationOp,
   getDeckOp,
   getKnowledgeOp,
+  MCP_APP_TOOLS,
   MCP_ASSISTANT_TOOL_PREFIX,
   reviseSlidesOp,
   TranscriptEntryKind,
@@ -22,6 +23,7 @@ import {
   type PageAudit,
   question,
 } from './collaboration-model.ts';
+import { secondPage } from './collaboration-samples.ts';
 
 type Session = Awaited<ReturnType<typeof desktop>>;
 type Item<K extends CollaborationDTO['kind']> = Extract<CollaborationDTO, { kind: K }>;
@@ -79,6 +81,7 @@ export async function auditRefundPage(
     ...audit,
     owner,
     taskKey: task.key,
+    questions: task.questions.map(({ id, nodeId }) => ({ id, nodeId })),
     pending: before?.inboxIds,
     before: initial.slides,
   };
@@ -156,6 +159,7 @@ export async function auditRefundPage(
   expect(
     checked.calls.every((c) =>
       [
+        MCP_APP_TOOLS,
         'list_related_work',
         'session_read',
         'knowledge_get',
@@ -182,6 +186,7 @@ export async function auditRefundPage(
   expect(approvals).toHaveLength(1);
   work.approvals = approvals;
   expect(await deck()).toEqual(initial);
+  const beforeApproval = (await history()).at(-1)?.seq ?? 0;
   const confirm = panel.getByTestId('confirmation-card').filter({ hasText: '让 AI 改 PPT 页面' });
   await confirm.getByRole('button', { name: '确认', exact: true }).click();
   await expect(page.getByRole('main')).toContainText('正在修改第 2 页', { timeout });
@@ -207,11 +212,37 @@ export async function auditRefundPage(
   expect(after.slides.map((p) => p.id)).toEqual(initial.slides.map((p) => p.id));
   expect(after.slides[0]).toEqual(initial.slides[0]);
   expect(after.slides[1]?.hasPrevious).toBe(true);
-  expect(JSON.stringify(after.slides[1]?.content)).toContain('默认关闭');
-  expect(JSON.stringify(after.slides[1]?.content)).not.toContain(inaccurate);
+  const saved = JSON.stringify(after.slides[1]?.content);
+  expect(saved).toContain('默认关闭');
+  expect(saved).not.toContain(inaccurate);
+  // 两份调查都只证明默认值。T-17 的「是否也启用部分退款」尚无人答复。
+  expect(saved).not.toContain('本次变更启用');
+  // 修改默认值时保留无关的原要点，不能把修改指令写成要点。
+  expect(after.slides[1]?.content).toMatchObject({ bullets: expect.arrayContaining(secondPage.content.bullets) });
   if (!live) expect(after.slides[1]?.content).toMatchObject({ title: corrected });
   await expect(page.getByRole('main').getByTestId('slide-canvas').last()).toContainText('默认关闭');
-  await expect.poll(async () => (await chat()).busy, { timeout }).toBe(false);
+  // 审批回执会回到主会话。制稿完成与主会话空闲是两个独立结果，超时时也保留后者的现场。
+  try {
+    await expect.poll(async () => (await chat()).busy, { timeout }).toBe(false);
+  } finally {
+    const { busy, queuePosition, usage, pendingPermissions, pendingConfirmationIds } = await chat();
+    const receipt = (await history()).filter((e) => e.seq > beforeApproval);
+    work.receipt = {
+      busy,
+      queuePosition,
+      turn: usage.latest,
+      pendingConfirmationIds,
+      permissions: pendingPermissions.map((p) => p.permission),
+      tools: receipt.filter((e) => e.kind === TranscriptEntryKind.ToolCall).map((e) => e.data.tool),
+      errors: receipt.filter((e) => e.kind === TranscriptEntryKind.Error).map((e) => e.data.code),
+      reply: receipt
+        .filter((e) => e.kind === TranscriptEntryKind.Text)
+        .map((e) => e.data.text)
+        .join(''),
+    };
+    if (busy) await shot('receipt-busy');
+  }
+  expect((await chat()).pendingConfirmationIds).toEqual([]);
   expect(identity(await items(owner))).toEqual(identity(started));
   expect(await originalTask()).toEqual(before);
   work.pendingAfter = (await originalTask())?.inboxIds;
