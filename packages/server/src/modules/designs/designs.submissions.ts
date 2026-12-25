@@ -143,17 +143,22 @@ export function createDesignSubmissions({
         throw inaccessible(connection);
       return result;
     },
-    sectionTarget(attempt: AttemptDTO) {
+    sectionTarget(attempt: AttemptDTO, submittedTransactionSectionId?: string) {
       const { design, run } = activeRun(attempt);
       // 多章旧会话不能替模型选章。主责章按本轮模板与实际大纲确定，不猜测标题。
       const sectionId = run.targetSectionIds.length === 1 ? run.targetSectionIds[0] : undefined;
       if (design.templateSnapshot.key !== TRANSACTION_EXPLORER_KEY) return { sectionId, transaction: false };
       const selected = repo.listSections(design.id).filter((section) => section.selected);
+      // 用户自定章和 AI 大纲也可以承载交易。只认本章已保存或本次尝试提交的档案。
+      const target = selected.find((section) => section.id === sectionId);
       const transaction =
         selected.length === 1 ||
         selected.some(
           (section) => section.kind === DesignSectionKind.Flow && run.targetSectionIds.includes(section.id),
-        );
+        ) ||
+        (target !== undefined &&
+          (target.id === submittedTransactionSectionId ||
+            target.blocks?.some((block) => block.type === 'transaction') === true));
       return { sectionId, transaction };
     },
     readSection(attempt: AttemptDTO, input: ReadDesignSectionInput) {
