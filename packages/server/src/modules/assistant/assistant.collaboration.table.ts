@@ -71,6 +71,8 @@ export const assistantMcpGrantsTable = sqliteTable(
       .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     tools: text('tools', { mode: 'json' }).$type<string[]>().notNull(),
+    // 旧版仅记录服务器和工具名，首次核实原授权时才绑定实际连接目标。
+    signature: text('signature'),
   },
   (t) => [primaryKey({ columns: [t.conversationId, t.name] })],
 );

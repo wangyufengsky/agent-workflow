@@ -610,6 +610,13 @@
       "when": 1798144871311,
       "tag": "0086_delegation_checkout",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1798147089176,
+      "tag": "0087_workspace_mcp_grants",
+      "breakpoints": true
     }
   ]
 }

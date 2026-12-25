@@ -1,0 +1,1 @@
+ALTER TABLE `assistant_mcp_grants` ADD `signature` text;
