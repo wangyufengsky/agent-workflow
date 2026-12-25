@@ -11,6 +11,7 @@ import {
   deleteConversationOp,
   ErrorCode,
   getConversationOp,
+  getModelSlotsOp,
   replyAssistantPermissionOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -217,6 +218,38 @@ describe('助手真实用量与单轮时限', () => {
     clock.advance(1);
     expect((await stopped).usage.latest?.status).toBe(AssistantTurnStatus.TimedOut);
     expect(t.fake.aborts).toHaveLength(1);
+  });
+
+  it('前一轮迟到的消息和文字不恢复当前重试中的时限或占用', async () => {
+    await t.call(updateSettingsOp, { 'attempt.timeoutMinutes': 1 });
+    const id = await create();
+    const delayed: OpencodeEvent[] = [];
+    const off = t.fake.subscribe((event) => {
+      if (
+        (event.type === OpencodeEventType.Message && event.role === 'assistant') ||
+        event.type === OpencodeEventType.TextDelta
+      )
+        delayed.push(event);
+    });
+    t.fake.enqueue(script().text('上一轮'));
+    await send(id);
+    await t.fake.settled();
+    off();
+    expect(delayed.length).toBeGreaterThan(1);
+    const retrying = waitForEvent(t.app.events, ServerEventType.AssistantTranscript, (data) =>
+      data.entries.some((entry) => entry.kind === 'system' && entry.data.detail === '服务繁忙'),
+    );
+    t.fake.enqueue(script().retry('服务繁忙').text('本轮完成'));
+    await send(id);
+    await retrying;
+    expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+    t.fake.replay(delayed);
+    expect.soft((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+    clock.advance(60 * 60_000);
+    expect.soft((await get(id)).busy).toBe(true);
+    t.fake.recoverModel();
+    await t.fake.settled();
+    expect((await get(id)).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
   });
 
   it('模型服务不可用、opencode 重试期间不计入时限，恢复后按剩余时间继续（D163）', async () => {

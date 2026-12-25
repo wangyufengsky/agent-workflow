@@ -16,7 +16,7 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | --- | --- | --- | --- | --- | --- |
 | 单元 | Vitest | 纯逻辑：状态机表、计划校验、调度决策函数、git 输出解析器、配置生成、检查点解析、错误映射、主题对比度 | 无 IO | 被测文件旁 `*.test.ts` | `pnpm test` |
 | 集成 | Vitest | 模块 service 与 HTTP/MCP 接口：从 API 或 MCP 调用到数据库与 Git 结果 | 真实 SQLite（临时文件）、真实 git（临时仓库）、Docker 中的真实 MySQL（项目数据库，需本机 Docker；PostgreSQL、openGauss、SQL Server 可选，24 §7）、FakeOpencode、假 Hosting 服务 | `*.int.test.ts` | `pnpm test:int` |
-| opencode 集成 | Vitest，标记 `@opencode` | runtime 托管、配置注入、插件、事件解析 | 本机真实 opencode 1.19.0，**不调用模型**（只启动、读配置、建会话、发 `noReply` 消息）；唯一例外是 bridge 插件测试（只有模型能让 opencode 调用工具），用免费模型 `TEST_MODEL`（默认 `opencode-go/deepseek-v4.1-flash`，D62）。需要 opencode 运行工具但不必调用模型的测试（如 `opencode.permissions.oc.test.ts` 检查 bash 规则在真实 opencode 上的判定），用测试内的本地 OpenAI 兼容服务按脚本返回工具调用（opencode 内置 `@ai-sdk/openai-compatible`，经 `OPENCODE_CONFIG` 指向的临时配置注册）。测试文件串行运行（`fileParallelism: false`）：每个文件托管自己的 opencode，共用用户的 opencode 数据库，同时启动时会因「database is locked」退出 | `*.oc.test.ts` | `pnpm test:oc`（先构建插件） |
+| opencode 集成 | Vitest，标记 `@opencode` | runtime 托管、配置注入、插件、事件解析 | 本机真实 opencode 1.19.0，**不调用模型**（只启动、读配置、建会话、发 `noReply` 消息）；唯一例外是 bridge 插件测试（只有模型能让 opencode 调用工具），用免费模型 `TEST_MODEL`（默认 `opencode-go/deepseek-v4.1-flash`，D62）。需要 opencode 运行工具但不必调用模型的测试（如 `opencode.permissions.oc.test.ts` 检查 bash 规则在真实 opencode 上的判定，`opencode.ripgrep.oc.test.ts` 在离线环境分别检查执行者的原生 skill 与主会话的目录、指南和业务操作定义），用测试内的本地 OpenAI 兼容服务按脚本返回工具调用（opencode 内置 `@ai-sdk/openai-compatible`，经 `OPENCODE_CONFIG` 指向的临时配置注册）。测试文件串行运行（`fileParallelism: false`）：每个文件托管自己的 opencode，共用用户的 opencode 数据库，同时启动时会因「database is locked」退出 | `*.oc.test.ts` | `pnpm test:oc`（先构建插件） |
 | E2E | Playwright | 关键用户旅程（§5） | 浏览器模式：后端 + FakeOpencode，后端托管构建出的前端（不经 Vite 开发服务器，17 §4.1）；后端由 global setup（`e2e/global-setup.ts`）启动，监听系统分配的端口并回报，多个 worktree 可同时运行（`AW_DEV_API_PORT` 可指定端口，D78）；Electron 模式：打包产物 | `e2e/` | `pnpm e2e` / `pnpm e2e:electron` |
 | live | Vitest，标记 `@live` | 真实模型跑内置流程 | 真实 opencode + 模型 + 示例仓库 | `live/` | `pnpm test:live`（手动，不进 CI） |
 | 性能 | Playwright（`playwright.perf.config.ts`） | M6-02 的三项实测：20 节点计划画布的帧率、5 MB 会话流的首屏时间、10 个并发任务时的帧率与长任务；只输出数字到 `perf-results/`（不提交），不作通过/失败门槛 | 生产构建的前端 + 开发模式后端（FakeOpencode） | `e2e/*.perf.spec.ts` | `pnpm perf`（手动） |
@@ -313,6 +313,8 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 追问后另发第三方消息和定时提醒，分别覆盖独立到达、与父级答复同批排队、停止委派后其他消息继续送达。核实独立回复、重启或中止都不会把其他内容交给父级。父级或用户真正补充后只收到一次结果。自动往返到上限后，准备阶段失败的委派也不能多发一封。
 
 在排队、原生请求准备和已接收三个时间点分别测试停止。子会话停止独立回复，父级保留追问。父级停止单项或整组，子会话继续处理独立消息。核对停止后新信、提交前同步异常和明确拒绝后的下一批。合回时让父子通知和操作结果同时到达，核实在途预览完成后只补查一次，目标已包含改动时不允许重复应用。
+
+分别在最终答复尚未开始流入和只写入长前缀时完成同步请求。核实子会话历史、委派记录和父会话收到的原号相同，随后两次重放不新增历史事件或重复回复。再测多段、无正文、迟到旧轮与另一会话链到上限。换业务时核对本轮授权，取消审查后再发同一确认仍不得启动。真实 OpenCode 脚本端点分别核对普通请求、工具后续回答和显式命令的原生答复归属。
 
 子树补丁同时用 GBK、UTF-8、带空字节的文件对照目标字节。预览后强制暂存忽略文件，确认未复制到目标且保留原树。
 
