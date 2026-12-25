@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { gitStageOp, listConfirmationsOp } from '@aw/shared';
 import { threeCheckouts } from '../packages/server/test/helpers/checkouts.ts';
 import { measure } from './unified-observation.ts';
+import { workspaceReview } from './unified-reviews.ts';
 import { approve, ask, confirmation, idle } from './unified-turn.ts';
 
 test('从独立工作区按口语指令读取当前状态，只暂存被指定的文件', async () => {
@@ -46,3 +47,8 @@ test('从独立工作区按口语指令读取当前状态，只暂存被指定�
     facts.stagedOnlyWB = true;
   });
 });
+
+for (const scope of ['project', 'build'] as const) {
+  test(`review-${scope} · 不点名工具、项目和分支，审查刚改的退款逻辑`, () =>
+    measure(`review-${scope}`, 'gitReviews_start', (probe) => workspaceReview(probe, scope)));
+}
