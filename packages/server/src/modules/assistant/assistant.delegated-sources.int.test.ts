@@ -13,6 +13,10 @@ import {
   ErrorCode,
   getKnowledgeOp,
   listDbConnectionsOp,
+  listKnowledgeOp,
+  listProjectsOp,
+  MCP_APP_TOOLS,
+  McpToolName,
   PermissionMode,
   ServerEventType,
   sendAssistantMessageOp,
@@ -57,6 +61,59 @@ async function link(id: string, name: string) {
   expect((await t.call(setProjectDbConnectionsOp, { id, connectionIds: [db.body.id] })).status).toBe(200);
   return db.body.id;
 }
+it('P4 委派 Build 仍可看本项目和设计，不再推荐新建项目、初始化其他仓库或给出相应参数', async () => {
+  const projects = (await t.call(listProjectsOp, {})).body;
+  const { calls, cards } = await delegate(
+    script()
+      .callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'git-init' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'projects' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'projects_previewGitInit' })
+      .callDeferredTool('projects_create', {})
+      .callDeferredTool('projects_initGit', { repoPath: t.dataDir })
+      .callAppTool('projects_list', {})
+      .callDeferredTool(McpToolName.SearchDesigns, { query: '退款' }),
+  );
+  const unavailable = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(calls).toMatchObject([
+    { isError: false, result: { items: [] } },
+    { isError: false, result: { tools: [{ name: 'projects_get' }], direct: ['projects_list'] } },
+    unavailable,
+    unavailable,
+    unavailable,
+    { isError: false, result: { items: [{ id: projectId }] } },
+    { isError: false, result: { items: [] } },
+  ]);
+  expect(JSON.stringify(calls.slice(2, 5).map(({ result }) => result))).not.toContain('inputSchema');
+  expect(cards).toEqual([]);
+  expect((await t.call(listProjectsOp, {})).body).toEqual(projects);
+});
+
+it('P4 同一项目的数据库调查只在有关联连接时可发现，解除后不能沿用旧定义', async () => {
+  const discover = () => script().callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'investigate_database' });
+  const ask = async (actions: ReturnType<typeof script>) => {
+    const start = t.fake.toolCalls.length;
+    t.fake.enqueue(actions);
+    expect(
+      (
+        await t.call(sendAssistantMessageOp, {
+          id: parent,
+          text: '查看调查能力',
+          context: { page: AssistantPage.Home, params: {} },
+        })
+      ).status,
+    ).toBe(200);
+    await t.fake.settled();
+    return t.fake.toolCalls.slice(start);
+  };
+  expect(await ask(discover())).toMatchObject([{ result: { items: [] } }]);
+  await link(projectId, 'my-db');
+  expect(await ask(discover())).toMatchObject([{ result: { items: [{ name: 'investigate_database' }] } }]);
+  expect((await t.call(setProjectDbConnectionsOp, { id: projectId, connectionIds: [] })).status).toBe(200);
+  expect(
+    await ask(discover().callDeferredTool('investigate_database', { connection: 'my-db', question: '总数' })),
+  ).toMatchObject([{ result: { items: [] } }, { isError: true, result: { code: ErrorCode.McpToolNotAllowed } }]);
+});
+
 it('委派资料按现有关联限制数据库，批准前撤销关联不再允许执行', async () => {
   const mine = await link(projectId, 'my-db');
   const theirs = await link(other, 'other-db');
@@ -318,4 +375,49 @@ it('委派资料允许用户在子会话亲自创建的无项目文稿，分页�
     { isError: false, result: { id: own.body.id, project: null } },
     denied,
   ]);
+});
+
+it('委派创建问答和设计时省略项目使用本子会话的隔离检出，明确指定其他项目仍被拒绝', async () => {
+  const question = '当前项目的文档是什么？';
+  t.fake.enqueue(
+    script().callTool('submit_answer', {
+      answer: '见 [1]',
+      citations: [{ type: 'file', path: 'README.md', start_line: 1, end_line: 1 }],
+    }),
+    { agent: 'aw-researcher' },
+  );
+  const { id, calls, cards } = await delegate(
+    script()
+      .callDeferredTool('knowledge_ask', { projectId: other, question })
+      .callDeferredTool('designs_create', { projectId: other })
+      .callDeferredTool('designs_create', {})
+      .callDeferredTool('knowledge_ask', { question }),
+  );
+  const workspace = t.app.services.assistant.get(id).workspace;
+  if (!workspace) throw new Error('Missing delegated checkout');
+  expect(workspace.id).not.toBe(t.app.services.assistant.get(parent).workspace?.id);
+  expect(
+    calls.filter((call) => call.requestedName === 'knowledge_ask' || call.requestedName === 'designs_create'),
+  ).toMatchObject([
+    { isError: true, result: { code: ErrorCode.ValidationFailed } },
+    denied,
+    { isError: false, result: { status: 'needs_confirmation' } },
+    { isError: false, result: { status: 'researching' } },
+  ]);
+  expect((await t.call(listKnowledgeOp, { projectId: other })).body.items).toEqual([]);
+  const mine = (await t.call(listKnowledgeOp, { projectId })).body.items;
+  expect(mine).toHaveLength(1);
+  const thread = mine[0];
+  if (!thread) throw new Error('Missing delegated question');
+  expect((await t.call(getKnowledgeOp, { id: thread.id })).body).toMatchObject({
+    workspaceId: workspace.id,
+    turns: [{ question, answer: '见 [1]' }],
+  });
+  expect(cards).toMatchObject([{ gitTarget: { projectId, workspaceId: workspace.id } }]);
+  const [card] = cards;
+  if (!card) throw new Error('Missing delegated design confirmation');
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({
+    ok: true,
+    output: { projectId, workspaceId: workspace.id },
+  });
 });

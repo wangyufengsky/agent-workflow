@@ -1,4 +1,5 @@
 import {
+  AssistantToolName,
   AssistantTurnStatus,
   createConversationOp,
   DevelopmentRole,
@@ -101,6 +102,9 @@ it('@opencode 普通、项目、开发与自定义角色在提供方看见的首
       if (role !== 'general' && role !== 'project') expect(sizes.externalToolBytes).toBe(0);
       for (const short of ['user_skill', 'app_tools', 'app_call', 'session_spawn'])
         expect(names).toContain(MCP_ASSISTANT_TOOL_PREFIX + short);
+      expect(names.includes(MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SuggestDevelopment)).toBe(
+        role === 'general' || role === 'project',
+      );
       expect(names).not.toContain('skill');
       for (const short of ['tasks_create', 'git_stage', 'knowledge_ask', 'gitReviews_list', 'decks_updateSlide'])
         expect(names).not.toContain(MCP_ASSISTANT_TOOL_PREFIX + short);

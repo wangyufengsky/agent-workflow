@@ -769,7 +769,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 主会话按需发现和执行（57 U2b、U3）
 
-`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。角色仍可收窄范围。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目或初始化仓库。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |
@@ -801,4 +801,4 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 `knowledge_followUp` 沿用原线程的资料、模型配置和审批模式。不能借原件获得当前会话没有的授权。绑定项目后只在同一项目发起追问。委派还要核对原工作区。知识页仍按自己的权限设置处理。
 
-正式任务复用 HTTP 业务层的检出复核。任务读取区分历史结果和实时目录，预览、人工放行、项目验证与交付均使用任务登记。已进入交付等待的代码以预检提交为准。
+正式任务复用 HTTP 业务层的检出复核。任务读取区分历史结果和实时目录，预览、人工放行、项目验证与交付均使用任务登记。正式任务的 Office 工具在读取前后复核尝试目录，包脚本还在准备副本后复核执行权限。预览按任务检出启动，就绪探测后再次核对。已进入交付等待的代码以预检提交为准。

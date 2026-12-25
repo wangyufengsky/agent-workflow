@@ -129,7 +129,7 @@ export async function runProjectRuntimeCheck(input: RuntimeWorkerInput): Promise
       try {
         const launch = {
           directory,
-          beforeSpawn: trial.assertCheckout,
+          assertCheckout: trial.assertCheckout,
           config: input.preview,
           shell: await locateShell(input.env),
           env: input.env,

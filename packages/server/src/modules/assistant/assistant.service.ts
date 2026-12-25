@@ -96,6 +96,7 @@ import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillRuntime, type SkillsService } from '../skills/index.ts';
 import {
   agentName,
+  conversationToolScope,
   mayCall,
   mayUseSkill,
   selectModel,
@@ -154,6 +155,7 @@ export type AssistantServiceDeps = {
   cleanupDatabaseInvestigations(): Promise<void>;
   memory: AssistantMemory;
   projects: import('../projects/index.ts').ProjectsService;
+  databases: import('../databases/index.ts').DatabasesService;
   slots: ModelSlots;
   dataDir: string;
   /** IANA zone the user's times are given in (15 §2). */
@@ -1884,13 +1886,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         (!turn || turn.delegation.signal.aborted || !c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id)
       )
         throw new AppError(ErrorCode.McpConversationUnresolved, 'No active assistant turn for this session');
-      if (!c.workspaceId) return (name: string) => mayCall(name, undefined, undefined);
+      if (!c.workspaceId) return conversationToolScope(deps, c);
       const agent = turn?.agent ?? agentOf(c);
       if (!agent) return () => false;
       assertDelegationScope(db, c.id, agent.role, c.permissionMode);
       if (active) development.runtime(c);
       const kind = development.info(c.workspaceId).kind;
-      return (name: string) => mayCall(name, kind, agent);
+      return conversationToolScope(deps, c, kind, agent);
     },
     acceptToolInput(c: Conversation) {
       const turn = live.get(c.id)?.turn;
