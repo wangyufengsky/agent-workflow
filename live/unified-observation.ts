@@ -74,7 +74,7 @@ export async function caseEffects(t: TestApp, name: string, existingKnowledge: R
     knowledgeConversations: knowledge.size,
     pendingWaits,
     checks: {
-      ...(representative.has(name) && {
+      ...((representative.has(name) || name === 'spawn-recovery') && {
         noPendingWaits: pendingWaits === 0,
       }),
       ...(name === 'draft' && { noNewKnowledge: [...knowledge].every((id) => existingKnowledge.has(id)) }),
@@ -229,6 +229,7 @@ function observer(
       facts.extraSteps = steps.length ? steps.length - 1 : null;
       facts.directAnswer = steps.length === 1 && sessions.every((s) => !s.calls.length && !s.attempts.length);
     }
+    const review = name === 'review' || name === 'review-project' || name === 'review-build';
     const checks = {
       goal: succeeded,
       ...effectChecks,
@@ -267,7 +268,7 @@ function observer(
         ),
       measured: measuredSessions.every((s) => s.steps.length > 0 && s.steps.every((step) => step.model === TEST_MODEL)),
       specialists:
-        specialists.filter((s) => s.role === AttemptKind.GitReview).length === (name === 'review' ? 1 : 0) &&
+        specialists.filter((s) => s.role === AttemptKind.GitReview).length === (review ? 1 : 0) &&
         specialists.every(
           (s) =>
             s.status === AttemptStatus.Succeeded &&
@@ -278,7 +279,7 @@ function observer(
         [...deniedPermissions, ...deniedSpecialistPermissions].every((status) => status === 200),
       confirmations:
         decisions.size ===
-        (['review', 'slide', 'draft', 'checkout', 'stale-review', 'presentation'].includes(name) ? 1 : 0),
+        (review || ['slide', 'draft', 'checkout', 'stale-review', 'presentation'].includes(name) ? 1 : 0),
       tasks: tasks === (name === 'draft' ? 1 : 0),
       writes: unrelated.length === 0 && unexpectedHistoryWrites.length === 0,
     };

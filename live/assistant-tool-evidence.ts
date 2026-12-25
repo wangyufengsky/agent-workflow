@@ -189,6 +189,11 @@ export function reconcile(parts: readonly NativeCall[], entries: readonly Transc
       wrapped,
       rejected,
       linked,
+      // 仅留在本次核对中，不把消息 ID 存入报告。两次并发请求的发起顺序不能证明读完才继续。
+      order:
+        linked && call?.kind === Kind.ToolCall && result?.kind === Kind.ToolResult
+          ? { message: messageID, sent: call.seq, received: result.seq }
+          : undefined,
       code,
       succeeded:
         linked &&

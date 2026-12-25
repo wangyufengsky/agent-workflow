@@ -207,16 +207,23 @@ export function unexpectedWrites(
   });
 }
 
+export function attemptedWrites(
+  action: string,
+  sessions: { role: string; attempts: ReturnType<typeof requestSummary>[] }[],
+) {
+  return unexpectedWrites(
+    action,
+    sessions.map(({ role, attempts }) => ({ role, calls: attempts.map((a) => ({ tool: a.name, ...a })) })),
+  );
+}
+
 /** 原生拒绝仍计请求。只有纠错题允许一次旧参数拒绝，其他写请求恰好一次；自动回传可以没有显式发信。 */
 export function scoreRequests(
   name: string,
   action: string,
   sessions: { role: string; attempts: ReturnType<typeof requestSummary>[]; projected: boolean }[],
 ) {
-  const unrelated = unexpectedWrites(
-    action,
-    sessions.map(({ role, attempts }) => ({ role, calls: attempts.map((a) => ({ tool: a.name, ...a })) })),
-  );
+  const unrelated = attemptedWrites(action, sessions);
   const counts = sessions.every(({ role, attempts }) => {
     const expected = role === 'main' ? action : AssistantToolName.SessionSend;
     if (!writes.has(expected)) return true;
