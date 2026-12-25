@@ -65,6 +65,7 @@ export function TodayView({
   const [slashOpen, setSlashOpen] = useState(false);
   const [syncTomorrow, setSyncTomorrow] = useState(true);
   const [hasPendingSave, setHasPendingSave] = useState(false);
+  const [loadedDate, setLoadedDate] = useState('');
   const lastLoadedDate = useRef('');
   const lastSyncedRef = useRef<{ date: string; updatedAt: number; content: string } | null>(null);
   const journalDraftRef = useRef(journalDraft);
@@ -78,18 +79,21 @@ export function TodayView({
     }, 450),
   );
 
+  const journalReady = day !== undefined && day.date === date && loadedDate === date;
+
   function flushJournalSave() {
     if (saverRef.current.flush()) setHasPendingSave(false);
   }
 
   useEffect(() => {
-    if (!day) return;
+    if (!day || day.date !== date) return;
     if (lastLoadedDate.current !== day.date) {
       if (lastLoadedDate.current) saverRef.current.flush();
       setHasPendingSave(false);
       setJournalDraft(day.journal.content);
       setCarryDismissed(false);
       lastLoadedDate.current = day.date;
+      setLoadedDate(day.date);
       lastSyncedRef.current = {
         date: day.date,
         updatedAt: day.journal.updatedAt,
@@ -114,7 +118,7 @@ export function TodayView({
         }
       }
     }
-  }, [day, saveJournal.isPending]);
+  }, [day, date, saveJournal.isPending]);
 
   useEffect(
     () => () => {
@@ -124,9 +128,10 @@ export function TodayView({
   );
 
   function scheduleJournalSave(nextText: string) {
+    if (!journalReady || !day) return;
     setJournalDraft(nextText);
     setHasPendingSave(true);
-    saverRef.current.schedule({ date, content: nextText });
+    saverRef.current.schedule({ date: day.date, content: nextText });
   }
 
   function changeDate(nextDate: string) {
@@ -135,6 +140,7 @@ export function TodayView({
   }
 
   function insertSlash(kind: 'meeting' | 'debug' | 'risk') {
+    if (!journalReady || !day) return;
     const snippets = {
       meeting: '### 会议纪要\n- 参与人：\n- 结论：\n- 待跟进：',
       debug: '### 排查线索\n- 现象：\n- 依据：\n- 结论：',
@@ -146,13 +152,13 @@ export function TodayView({
   }
 
   function toggleActivityExcluded(item: WorkbenchActivityItemDTO) {
-    if (!day) return;
+    if (!journalReady || !day) return;
     saverRef.current.cancel();
     setHasPendingSave(false);
     const set = new Set(day.journal.excludedActivityKeys);
     if (set.has(item.key)) set.delete(item.key);
     else set.add(item.key);
-    saveJournal.mutate({ date, content: journalDraft, excludedActivityKeys: [...set] });
+    saveJournal.mutate({ date: day.date, content: journalDraft, excludedActivityKeys: [...set] });
   }
 
   const todos = day?.todos ?? [];
@@ -376,7 +382,8 @@ export function TodayView({
             )}
             <textarea
               className={styles.journalArea}
-              value={journalDraft}
+              value={journalReady ? journalDraft : ''}
+              disabled={!journalReady}
               onBlur={flushJournalSave}
               onChange={(e) => {
                 const value = e.target.value;
@@ -432,6 +439,7 @@ export function TodayView({
                         type="button"
                         className={styles.tlMiniBtn}
                         onClick={() => {
+                          if (!journalReady || !day) return;
                           const line = `- [${item.time}] ${item.title}`;
                           const next = journalDraft.trim() ? `${journalDraft.trimEnd()}\n${line}` : line;
                           scheduleJournalSave(next);

@@ -383,3 +383,71 @@ it('删除模板时回退定时配置引用，且报告生成同步排除已隐�
     t.fake.promptDocument = origPrompt;
   }
 });
+
+it('指定 projectIds 生成报告时，待办输入同步按项目过滤（确定性与 AI 均不混入其他项目）', async () => {
+  app = await createTestApp();
+  const t = app;
+  const { project: projectA } = await addProject(t, { name: 'proj-a' });
+  const { project: projectB } = await addProject(t, { name: 'proj-b' });
+  const today = new Date().toISOString().slice(0, 10);
+
+  await t.call(upsertWorkbenchTodoOp, {
+    date: today,
+    title: '项目A完成事项',
+    projectId: projectA.id,
+    status: WorkbenchTodoStatus.Done,
+  });
+  await t.call(upsertWorkbenchTodoOp, {
+    date: today,
+    title: '项目A进行中事项',
+    projectId: projectA.id,
+    status: WorkbenchTodoStatus.Todo,
+  });
+  await t.call(upsertWorkbenchTodoOp, {
+    date: today,
+    title: '项目B完成事项',
+    projectId: projectB.id,
+    status: WorkbenchTodoStatus.Done,
+  });
+  await t.call(upsertWorkbenchTodoOp, {
+    date: today,
+    title: '项目B进行中事项',
+    projectId: projectB.id,
+    status: WorkbenchTodoStatus.Todo,
+  });
+
+  const reportA = (
+    await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: today,
+      periodEnd: today,
+      projectIds: [projectA.id],
+      useAi: false,
+    })
+  ).body;
+  expect(reportA.content).toContain('项目A完成事项');
+  expect(reportA.content).not.toContain('项目B完成事项');
+  expect(reportA.content).not.toContain('项目B进行中事项');
+
+  let capturedPayload = '';
+  const origPrompt = t.fake.promptDocument;
+  t.fake.promptDocument = async (req) => {
+    capturedPayload = req.text;
+    return JSON.stringify({ content: '## 今日完成\n- 项目A完成事项' });
+  };
+  try {
+    await t.call(generateWorkbenchReportOp, {
+      kind: 'daily',
+      periodStart: today,
+      periodEnd: today,
+      projectIds: [projectA.id],
+      useAi: true,
+    });
+    expect(capturedPayload).toContain('项目A完成事项');
+    expect(capturedPayload).toContain('项目A进行中事项');
+    expect(capturedPayload).not.toContain('项目B完成事项');
+    expect(capturedPayload).not.toContain('项目B进行中事项');
+  } finally {
+    t.fake.promptDocument = origPrompt;
+  }
+});

@@ -23,6 +23,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const [bodyDraft, setBodyDraft] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [hasPendingSave, setHasPendingSave] = useState(false);
+  const [loadedNoteId, setLoadedNoteId] = useState('');
   const loadedId = useRef('');
   const lastSyncedNoteRef = useRef<{ id: string; updatedAt: number; title: string; content: string } | null>(null);
   const titleDraftRef = useRef(titleDraft);
@@ -64,6 +65,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
     query.trim().length > 0 && searchRes ? notes.filter((n) => searchRes.notes.some((hit) => hit.id === n.id)) : notes;
 
   const current = notes.find((n) => n.id === selectedNoteId) ?? shownNotes[0] ?? null;
+  const noteReady = current !== null && loadedNoteId === current.id;
 
   useEffect(() => {
     if (!current) return;
@@ -71,6 +73,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
       if (loadedId.current) saverRef.current.flush();
       setHasPendingSave(false);
       loadedId.current = current.id;
+      setLoadedNoteId(current.id);
       setTitleDraft(current.title);
       setBodyDraft(current.content);
       lastSyncedNoteRef.current = {
@@ -112,7 +115,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   );
 
   function scheduleSave(nextTitle: string, nextBody: string) {
-    if (!current) return;
+    if (!noteReady || !current) return;
     setTitleDraft(nextTitle);
     setBodyDraft(nextBody);
     setHasPendingSave(true);
@@ -261,6 +264,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                       setHasPendingSave(false);
                       deleteNote.mutate(current.id);
                       loadedId.current = '';
+                      setLoadedNoteId('');
                       onSelectNote(null);
                     },
                   },
@@ -271,7 +275,8 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
               <div className={styles.docSheet}>
                 <input
                   className={styles.docTitleInput}
-                  value={titleDraft}
+                  value={noteReady ? titleDraft : ''}
+                  disabled={!noteReady}
                   onBlur={flushNoteSave}
                   onChange={(e) => scheduleSave(e.target.value, bodyDraft)}
                   placeholder={C.noteTitlePlaceholder}
@@ -307,7 +312,8 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                 </div>
                 <textarea
                   className={styles.docBodyInput}
-                  value={bodyDraft}
+                  value={noteReady ? bodyDraft : ''}
+                  disabled={!noteReady}
                   onBlur={flushNoteSave}
                   onChange={(e) => scheduleSave(titleDraft, e.target.value)}
                   placeholder={C.noteBodyPlaceholder}

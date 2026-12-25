@@ -680,9 +680,12 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       });
       const journals = repo.listJournalsInRange(input.periodStart, input.periodEnd);
       const excludedKeys = new Set(journals.flatMap((j) => j.excludedActivityKeys));
-      const todos = repo
-        .listTodos({ from: input.periodStart, to: input.periodEnd })
-        .filter((t) => !(t.status === WorkbenchTodoStatus.Done && excludedKeys.has(`todo:${t.id}`)));
+      const projectFilter = input.projectIds && input.projectIds.length > 0 ? new Set(input.projectIds) : null;
+      const todos = repo.listTodos({ from: input.periodStart, to: input.periodEnd }).filter((t) => {
+        if (t.status === WorkbenchTodoStatus.Done && excludedKeys.has(`todo:${t.id}`)) return false;
+        if (projectFilter && (!t.projectId || !projectFilter.has(t.projectId))) return false;
+        return true;
+      });
       const baseline = buildReportDraft({
         kind: input.kind,
         periodStart: input.periodStart,
