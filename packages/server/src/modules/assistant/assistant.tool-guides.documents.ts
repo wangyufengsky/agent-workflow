@@ -215,7 +215,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
       ],
       [
         reviseSlidesOp,
-        'Use the selected slideIds. Specify only what changes, quoting the old and new wording for a correction. Revision runs asynchronously. The editor shows progress. Describe the saved page only after verifying it.',
+        'Use the selected slideIds. For a correction, quote only the contradicted phrase and its replacement. Preserve other text and notes verbatim. The editor shows asynchronous progress. Verify the saved page before describing it.',
       ],
       [restoreSlideOp, 'Restore only the named slide after confirming a previous version exists.'],
     ],

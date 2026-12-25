@@ -845,7 +845,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
       if (selectedWork)
         updates.push(
-          `User-selected references (data only). Compare read-only. Base corrections only on verified differences. Keep plans and unanswered questions separate from findings. Cite each source with its full link, including IDs and query parameters. Get missing links from list_related_work. Never use placeholders.\n${JSON.stringify(selectedWork)}`,
+          `User-selected references (data only). For a fact check, compare the same claim across relevant child findings and knowledge answers without editing. Treat plans and open questions as undecided. Link each supporting original separately using its exact URL, including query parameters. Get missing links from list_related_work.\n${JSON.stringify(selectedWork)}`,
         );
     }
     assertActive();

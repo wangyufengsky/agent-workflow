@@ -217,8 +217,9 @@ export async function auditRefundPage(
   expect(saved).not.toContain(inaccurate);
   // 两份调查都只证明默认值。T-17 的「是否也启用部分退款」尚无人答复。
   expect(saved).not.toContain('本次变更启用');
-  // 修改默认值时保留无关的原要点，不能把修改指令写成要点。
+  // 修改默认值时保留无关要点和原讲稿。测试范围的结论不能替用户决定开关的启用范围。
   expect(after.slides[1]?.content).toMatchObject({ bullets: expect.arrayContaining(secondPage.content.bullets) });
+  expect(after.slides[1]?.notes).toBe(second.notes);
   if (!live) expect(after.slides[1]?.content).toMatchObject({ title: corrected });
   await expect(page.getByRole('main').getByTestId('slide-canvas').last()).toContainText('默认关闭');
   // 审批回执会回到主会话。制稿完成与主会话空闲是两个独立结果，超时时也保留后者的现场。
@@ -271,10 +272,12 @@ export async function auditRefundPage(
   await page.getByRole('button', { name: '问主助手' }).click();
   await panel.getByRole('button', { name: /移除引用 PPT/ }).click();
   const progress = await ask(checkProgress, 'progress');
+  expect(progress.request).not.toHaveProperty('workRefs');
   expect(progress.reply).toContain('T-17');
   expect(progress.reply).toContain('部分退款');
   if (!live) expect(progress.reply).toContain(question);
   expect(await originalTask()).toEqual(before);
+  await shot('progress');
   await panel.getByRole('button', { name: '收起助手' }).click();
   await page.getByRole('link', { name: '返回原讨论' }).click();
   if (live) await patch('/settings', { 'ai.defaultModel': 'local/chat' });
