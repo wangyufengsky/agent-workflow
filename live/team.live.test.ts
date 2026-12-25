@@ -14,6 +14,7 @@ import {
   InboxKind,
   InboxStatus,
   listConfirmationsOp,
+  listTeamAnalysesOp,
   resolveInboxOp,
   ServerEventType,
   sendAssistantMessageOp,
@@ -161,25 +162,36 @@ describe('@live 团队', () => {
   );
 
   it(
-    '助手：让它分析张三的工作，确认后真实模型分析，结束后助手转述报告',
+    '助手：要求重新分析张三的工作，确认后实际新增一份报告并回到本会话',
     async () => {
       const { body: conversation } = await t.call(createConversationOp, {});
-      const turnEnds = () =>
+      const reports = async () => (await t.call(listTeamAnalysesOp, { id: projectId })).body.items;
+      const before = await reports();
+      // 同一测试文件已可能存在相同成员、日期和提交的报告。明确区分重算和引用既有报告。
+      const turnEnds = (turns: number) =>
         waitForEvent(
           t.app.events,
           ServerEventType.AssistantUpdated,
-          (c) => c.id === conversation.id && !c.busy,
+          (c) => c.id === conversation.id && !c.busy && c.usage.turns >= turns,
           TURN_TIMEOUT_MS,
         );
-      let idle = turnEnds();
+      const idle = turnEnds(1);
       await t.call(sendAssistantMessageOp, {
         id: conversation.id,
-        text: '帮我用 AI 分析一下 Zhang San（zs@corp.com）近 30 天的工作',
+        text: '请用 AI 重新分析 Zhang San（zs@corp.com）近 30 天的工作。已有报告也要重新生成一份，先让我确认。',
         context: { page: 'team', params: { projectId } },
       });
       await idle;
-      const [card] = (await t.call(listConfirmationsOp, { id: conversation.id })).body.items;
-      expect(card).toMatchObject({ operationId: 'team.analyses.create', status: 'pending' });
+      const cards = (await t.call(listConfirmationsOp, { id: conversation.id })).body.items;
+      expect(cards).toHaveLength(1);
+      const [card] = cards;
+      if (!card) throw new Error('Expected a new analysis confirmation');
+      expect(card).toMatchObject({
+        operationId: createTeamAnalysesOp.id,
+        status: 'pending',
+        input: { id: projectId, period: TeamPeriod.Last30Days, members: ['zs@corp.com'] },
+      });
+      expect(await reports()).toEqual(before);
 
       const ended = waitForEvent(
         t.app.events,
@@ -187,12 +199,20 @@ describe('@live 团队', () => {
         (d) => d.attempt.kind === AttemptKind.TeamAnalysis && d.attempt.endedAt !== null,
         TURN_TIMEOUT_MS,
       );
-      idle = turnEnds();
-      await t.call(confirmAssistantCallOp, { id: card?.id ?? '' });
-      await idle;
-      await ended;
-      // The report arrives as the next message: the assistant's turn on it.
-      await turnEnds();
+      // 批准回执和分析完成回传是两个不同的应用回合，监听应先于批准。
+      const delivered = turnEnds(3);
+      const { body } = await t.call(confirmAssistantCallOp, { id: card.id });
+      if (!body.result?.ok) throw new Error('Analysis confirmation failed');
+      const { items } = createTeamAnalysesOp.output.parse(body.result.output);
+      expect(items).toHaveLength(1);
+      const [started] = items;
+      if (!started) throw new Error('Missing analysis');
+      expect(before.map((analysis) => analysis.id)).not.toContain(started.id);
+      await Promise.all([ended, delivered]);
+      const after = await reports();
+      expect(after).toHaveLength(before.length + 1);
+      expect(after[0]).toMatchObject({ id: started.id, projectId, member: 'zs@corp.com', status: 'succeeded' });
+      expect(after.slice(1)).toEqual(before);
 
       const file = join(t.dataDir, ASSISTANT_DIR, ASSISTANT_CONVERSATIONS_DIR, `${conversation.id}.jsonl`);
       const entries: TranscriptEntry[] = (await readFile(file, 'utf8'))
@@ -210,8 +230,8 @@ describe('@live 团队', () => {
         `reports/team-assistant-analysis-${new Date().toISOString().replaceAll(':', '-')}.json`,
         import.meta.url,
       );
-      await writeFile(report, JSON.stringify({ model: TEST_MODEL, replies }, null, 2));
-      expect(replies.at(-1)).toContain('/team/');
+      await writeFile(report, JSON.stringify({ model: TEST_MODEL, analysisId: started.id, replies }, null, 2));
+      expect(replies.at(-1)).toContain(`/team/${projectId}/members/`);
     },
     3 * TURN_TIMEOUT_MS,
   );
