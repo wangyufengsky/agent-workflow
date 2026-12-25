@@ -46,7 +46,7 @@ export function createTaskRequirements(deps: TasksServiceDeps, state: TaskState)
     async coverageTasks(taskIds: readonly string[]) {
       const summaries = state.summaries(state.repo.list({ ids: taskIds }));
       const lastDeliveries = deliveries.latestOf(taskIds);
-      const trees = new Map(worktrees.listByTasks(taskIds).map((tree) => [tree.taskId, tree]));
+      const trees = new Map(worktrees.currentByTasks(taskIds).map((tree) => [tree.taskId, tree]));
       const successfulDeliveries = new Map(
         [...lastDeliveries].flatMap(([taskId, delivery]) =>
           delivery.status === DeliveryStatus.Succeeded ? [[taskId, delivery.id] as const] : [],
@@ -64,9 +64,7 @@ export function createTaskRequirements(deps: TasksServiceDeps, state: TaskState)
             const tree = trees.get(task.id);
             return [
               task.id,
-              task.status === TaskStatus.Cancelled ||
-              tree?.status !== WorktreeStatus.Ready ||
-              !worktrees.isCurrentCheckout(tree)
+              task.status === TaskStatus.Cancelled || !tree
                 ? null
                 : (await runGit(['rev-parse', 'HEAD'], { cwd: tree.path })).stdout.trim(),
             ];

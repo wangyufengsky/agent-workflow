@@ -9,6 +9,7 @@ import {
   getPreviewOp,
   getTaskOp,
   openDevelopmentConversationOp,
+  PreviewState,
   type ProjectPreview,
   ServerEventType,
   snapshotProjectFileOp,
@@ -47,14 +48,14 @@ afterEach(async () => t.close());
 
 /** A task paused for plan review: its worktree is ready and nothing else runs in it. */
 async function taskWithWorktree(options: { preview?: ProjectPreview | null } = {}) {
-  const { project } = await addProject(t, { files: { 'server.mjs': SERVER, 'setup.mjs': SETUP } });
+  const { project, repo } = await addProject(t, { files: { 'server.mjs': SERVER, 'setup.mjs': SETUP } });
   await t.call(updateProjectOp, { id: project.id, preview: options.preview === undefined ? PREVIEW : options.preview });
   const reviewing = taskReaches(t, 'plan_review');
   const task = await createTask(t, { projectId: project.id, workflow: 'bugfix', checkpoints: { confirm_plan: true } });
   await reviewing;
   const worktree = t.app.services.worktrees.findByTask(task.id);
   if (worktree === undefined) throw new Error('No worktree');
-  return { project, task, worktree };
+  return { project, task, worktree, repo };
 }
 
 async function replaceCheckout(path: string) {
@@ -88,19 +89,46 @@ describe('页面预览', () => {
     expect((await t.call(getPreviewOp, { taskId: task.id })).body.state).toBe('stopped');
   });
 
-  it('任务工作树被同路径新目录替换时，不能启动预览、读取附件或获取当前差异', async () => {
+  it('任务预览进程启动后换了分支，就绪时拒绝回传地址并停止该进程', async () => {
     t = await createTestApp();
-    const { project, task, worktree } = await taskWithWorktree();
-    const path = worktree.path;
-    await replaceCheckout(path);
-    const copied = await t.call(snapshotProjectFileOp, { projectId: project.id, taskId: task.id, path: 'setup.mjs' });
-    const diff = await t.call(taskDiffOp, { id: task.id });
-    const preview = await t.call(startPreviewOp, { taskId: task.id });
-    for (const response of [copied, diff, preview])
-      expect.soft(response.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
-    expect.soft(existsSync(join(path, 'setup-runs.txt'))).toBe(false);
-    expect((await t.call(getTaskOp, { id: task.id })).body.id).toBe(task.id);
+    const { task, repo, worktree } = await taskWithWorktree({
+      preview: { ...PREVIEW, command: 'git switch -c unrelated && node server.mjs' },
+    });
+    const response = await t.call(startPreviewOp, { taskId: task.id });
+    const launch = t.app.services.previews.launchDetails(task.id);
+    if (!launch) throw new Error('Missing preview launch');
+    expect(launch.readyStatus).toBe(200);
+    expect(response.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+    expect((await t.call(getPreviewOp, { taskId: task.id })).body).toMatchObject({
+      state: PreviewState.Failed,
+      url: null,
+    });
+    await refuses(launch.readyUrl);
+    expect(await repo.git('-C', worktree.path, 'branch', '--show-current')).toBe('unrelated');
+    expect(await repo.git('branch', '--show-current')).toBe('main');
   });
+
+  it.each(['replace', 'branch', 'backlink'] as const)(
+    '任务检出失效后不能启动预览、读取附件或获取当前差异 %s',
+    async (change) => {
+      t = await createTestApp();
+      const { project, task, worktree, repo } = await taskWithWorktree();
+      const path = worktree.path;
+      if (change === 'replace') await replaceCheckout(path);
+      else if (change === 'branch') await repo.git('-C', path, 'switch', '-c', 'unrelated');
+      else {
+        const metadata = await repo.git('-C', path, 'rev-parse', '--absolute-git-dir');
+        await writeFile(join(metadata, 'gitdir'), `${join(`${path}-other`, '.git')}\n`);
+      }
+      const copied = await t.call(snapshotProjectFileOp, { projectId: project.id, taskId: task.id, path: 'setup.mjs' });
+      const diff = await t.call(taskDiffOp, { id: task.id });
+      const preview = await t.call(startPreviewOp, { taskId: task.id });
+      for (const response of [copied, diff, preview])
+        expect.soft(response.raw.json()).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+      expect.soft(existsSync(join(path, 'setup-runs.txt'))).toBe(false);
+      expect((await t.call(getTaskOp, { id: task.id })).body.id).toBe(task.id);
+    },
+  );
 
   it('前端任务从唯一的子目录启动页面，保留项目级预览配置为空', async () => {
     t = await createTestApp();
@@ -229,7 +257,7 @@ describe('页面预览', () => {
     expect((await t.call(getPreviewOp, { taskId: second.task.id })).body.state).toBe('stopped');
   });
 
-  it('排队时被替换的工作树不能沿用入队时的预览许可', async () => {
+  it.each(['replace', 'branch'] as const)('排队时失效的工作树不能沿用入队时的预览许可 %s', async (change) => {
     t = await createTestApp();
     await t.call(updateSettingsOp, { 'preview.maxRunning': 1 });
     const first = await taskWithWorktree();
@@ -238,7 +266,8 @@ describe('页面预览', () => {
     await previews.start(first.task.id);
     previews.acquire(first.task.id);
     const queued = previews.start(second.task.id, { queue: new AbortController().signal });
-    await replaceCheckout(second.worktree.path);
+    if (change === 'replace') await replaceCheckout(second.worktree.path);
+    else await second.repo.git('-C', second.worktree.path, 'switch', '-c', 'unrelated');
     previews.release(first.task.id);
     await expect(queued).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceUnavailable });
     expect(existsSync(join(second.worktree.path, 'setup-runs.txt'))).toBe(false);

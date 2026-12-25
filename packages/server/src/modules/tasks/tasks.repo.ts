@@ -145,6 +145,22 @@ export function readTaskSkills(db: DbExecutor, id: string): SkillSnapshot[] {
   return skillSnapshotsSchema.parse(JSON.parse(row.skills));
 }
 
+/** 任务主仓库与比对旧侧的固定提交。不需要读取任务结果或技能正文。 */
+export function readTaskCheckouts(db: DbExecutor, taskIds: readonly string[]) {
+  const rows = db
+    .select({
+      id: tasksTable.id,
+      projectId: tasksTable.projectId,
+      repository: projectsTable.repoPath,
+      oldCommit: tasksTable.oldCommit,
+    })
+    .from(tasksTable)
+    .innerJoin(projectsTable, eq(projectsTable.id, tasksTable.projectId))
+    .where(inArray(tasksTable.id, [...taskIds]))
+    .all();
+  return new Map(rows.map(({ id, ...checkout }) => [id, checkout]));
+}
+
 export function readTaskPermissionPolicy(db: DbExecutor, id: string) {
   const task = db
     .select({
