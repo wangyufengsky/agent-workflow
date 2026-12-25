@@ -25,6 +25,7 @@ import {
   ServerEventType,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  updateConversationOp,
   updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -32,6 +33,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { ToolCallStatus } from './opencode.events.ts';
 
 const tool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionSpawn;
 const sendTool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionSend;
@@ -47,6 +49,7 @@ type Request = {
 const writeRequest = '请委派助手修改说明并核对';
 const readRequest = '请只读助手核实变更标记';
 const readGoal = '只读核验变更文件';
+const readProbe = '预期输出：读取原始标记';
 const filePath = 'change.txt';
 const initial = 'BEFORE_DELEGATION';
 const changed = 'AFTER_DELEGATION';
@@ -93,7 +96,7 @@ beforeEach(async () => {
       calls.push({ name: sendTool, args: { targetSessionId: recipient, message: '核对完成' } });
     } else if (direct && text.includes(request) && names.includes(tool)) {
       for (const goal of goals) calls.push({ name: tool, args: { goal, expectedOutput: '列出核查证据' } });
-    } else if (last?.role === 'user' && text.includes('预期输出：读取原始标记')) {
+    } else if (last?.role === 'user' && text.includes(readProbe)) {
       calls.push({ name: 'read', args: { filePath } });
     } else if (direct && text.includes(readRequest)) {
       calls.push({
@@ -258,6 +261,49 @@ it('真实 OpenCode 经本地脚本提供方调用两次 session_spawn，单槽�
   expect(await list()).toHaveLength(2);
 });
 
+// 同一组合法请求由脚本提供方发出。既检查实际收到的工具清单，也检查原生回执和最终文件。
+async function checkNativeWrites(conversationId: string, role: DevelopmentRole) {
+  const writable = role === DevelopmentRole.Build;
+  expect(t.app.services.assistant.get(conversationId)).toMatchObject({
+    agent: { role },
+    permissionMode: PermissionMode.Full,
+    pendingPermissions: [],
+    workspace: { directory: repo.path },
+    usage: { latest: { status: AssistantTurnStatus.Completed } },
+  });
+  const request = requests.find((r) => JSON.stringify(r.messages.at(-1)?.content).includes(readProbe));
+  const names = request?.tools?.map((item) => item.function.name);
+  expect(names).toContain('read');
+  for (const { name } of writeCalls()) expect(names?.includes(name), name).toBe(writable);
+  const { sessionId, directory } = t.app.services.assistant.contextSource(conversationId);
+  if (!sessionId) throw new Error('Missing native session');
+  const history = await t.app.services.opencode.sessionMessages({ sessionId, directory });
+  const tools = history.flatMap((m) => m.parts.filter((part) => part.type === 'tool'));
+  const status = writable ? ToolCallStatus.Completed : ToolCallStatus.Error;
+  expect(tools).toMatchObject([
+    { tool: 'read', state: { status: ToolCallStatus.Completed, output: expect.stringContaining(initial) } },
+    ...writeCalls().map(({ name, args }) => ({ tool: name, state: { status, input: args } })),
+  ]);
+  expect(await readFile(join(repo.path, filePath), 'utf8')).toBe(`${writable ? changed : initial}\n`);
+  if (writable) {
+    expect((await readFile(join(repo.path, 'written.txt'), 'utf8')).trim()).toBe(changed);
+    expect((await readFile(join(repo.path, 'shell.txt'), 'utf8')).trim()).toBe('changed');
+  } else expect(await repo.git('status', '--porcelain')).toBe('');
+}
+
+it.each([DevelopmentRole.Plan, DevelopmentRole.Readonly, DevelopmentRole.Build])(
+  '真实 OpenCode 的 %s 主会话切到完全访问，原生写入、编辑和 Shell 仍按角色执行',
+  async (agentId) => {
+    expect((await t.call(updateConversationOp, { id, agentId })).status).toBe(200);
+    expect((await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full })).status).toBe(
+      200,
+    );
+    await ask(`${readGoal}。${readProbe}`);
+    await checkNativeWrites(id, agentId);
+    expect(await list()).toEqual([]);
+  },
+);
+
 it('真实 OpenCode 的只读下级继承完全访问时能读取原文，仍不能写入、编辑或执行 Shell', async () => {
   expect((await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full })).status).toBe(200);
   await ask(readRequest);
@@ -266,25 +312,7 @@ it('真实 OpenCode 的只读下级继承完全访问时能读取原文，仍不
   await wait(job.childId);
   await wait(id);
   expect(await list()).toMatchObject([{ role: DevelopmentRole.Readonly, outcome: AssistantTurnStatus.Completed }]);
-  expect(t.app.services.assistant.get(job.childId)).toMatchObject({
-    permissionMode: PermissionMode.Full,
-    pendingPermissions: [],
-    workspace: { directory: repo.path },
-  });
-  const child = requests.find((r) => JSON.stringify(r.messages.at(-1)?.content).includes('预期输出：读取原始标记'));
-  const names = child?.tools?.map((item) => item.function.name);
-  expect(names).toContain('read');
-  for (const name of ['write', 'edit', 'bash']) expect(names).not.toContain(name);
-  const { sessionId, directory } = t.app.services.assistant.contextSource(job.childId);
-  if (!sessionId) throw new Error('Missing native session');
-  const history = await t.app.services.opencode.sessionMessages({ sessionId, directory });
-  const tools = history.flatMap((m) => m.parts.filter((part) => part.type === 'tool'));
-  expect(tools).toMatchObject([
-    { tool: 'read', state: { status: 'completed', output: expect.stringContaining(initial) } },
-    ...writeCalls().map(({ name, args }) => ({ tool: name, state: { status: 'error', input: args } })),
-  ]);
-  expect(await readFile(join(repo.path, filePath), 'utf8')).toBe(`${initial}\n`);
-  expect(await repo.git('status', '--porcelain')).toBe('');
+  await checkNativeWrites(job.childId, DevelopmentRole.Readonly);
 });
 
 it('真实 OpenCode 经插件给 session_send 注入原生调用标识，收发双方引用同一条消息', async () => {
