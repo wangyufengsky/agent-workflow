@@ -153,6 +153,7 @@ export const queryKeys = {
   /** One AI review of the Git workbench, read by id (assistant cards open it without the project). */
   gitReview: (reviewId: string) => ['gitReview', reviewId],
   workbenchAll: ['workbench'],
+  workbenchTodos: (date: string) => ['workbench', 'todos', date],
   workbenchDay: (date: string) => ['workbench', 'day', date],
   workbenchReports: (filter: Record<string, string | undefined>) => ['workbench', 'reports', filter],
   workbenchReport: (id: string) => ['workbench', 'report', id],
