@@ -152,6 +152,12 @@ export const CODE_GUIDES: readonly GuideDefinition[] = [
     description: 'Search commits and inspect a revision',
     aliases: '提交历史 提交记录 日志 查提交 谁改的 最近提交 git log history commit',
     tools: [gitLogOp, gitCommitOp],
+    tips: [
+      [
+        gitLogOp,
+        'For project commit counts by contributor over a period, describe team_summary. A log page is not a complete count.',
+      ],
+    ],
     fields: { id: 'project ID', parent: '1-based parent for a merge commit', ref: 'tip of the history to search' },
   },
   {

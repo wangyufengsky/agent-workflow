@@ -128,11 +128,32 @@ it.each([
   ['给 S17 发原话并要求回复', 'session-followup'],
   ['每周跑一次', 'schedules'],
   ['按任务画个流程图', 'flowchart'],
+  ['git commit statistics log contributors', 'team'],
+  ['统计每个成员的提交数', 'team'],
+  ['git log', 'git-history'],
+  ['git commit history', 'git-history'],
   ['只读这个网址，看标题和控制台错误', 'website'],
   ['看看当前标签页的控制台', 'browser'],
   ['selected preview tab console errors', 'browser'],
 ])('支持口语用途 %s', (query, name) => {
   expect(guides.search(query, all).items[0]?.name).toBe(name);
+});
+
+it('查看提交历史时可找到项目成员统计，但不会向无权读取团队数据的角色推荐', () => {
+  const full = guides.describe('git-history', all);
+  expect(full.guide).toContain('team_summary');
+  expect(guides.describe('team_summary', all).guide).toContain('show_chart');
+  const stats = { ...all, visible: new Set(['team_summary']) };
+  expect(guides.describe('team_summary', stats).guide).not.toContain('show_chart');
+  const partial = { ...all, visible: new Set(['git_log']) };
+  expect(guides.describe('git-history', partial).guide).not.toContain('team_summary');
+  expect(guides.search('contributors', partial).items.map((item) => item.name)).not.toContain('team');
+});
+
+it('查工作流版本后可以直接发现画流程图的方法，获取步骤不主动绘图', () => {
+  expect(guides.describe('workflows', all).guide).toContain('show_flowchart');
+  const limited = { ...all, visible: new Set(['workflows_get']) };
+  expect(guides.describe('workflows', limited).guide).not.toContain('show_flowchart');
 });
 
 it('按网址取证与操作选中标签页可从搜索摘要区分，受限角色看不到未授权的入口', () => {

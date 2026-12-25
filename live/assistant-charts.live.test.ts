@@ -48,7 +48,7 @@ afterAll(async () => {
 /** One message in a new conversation; what the assistant called, drew and wrote. */
 async function ask(text: string) {
   const id = await evaluation.conversation('chart');
-  const { reply } = await evaluation.turn(id, 'chart', text);
+  const { reply } = await evaluation.turn(id, 'chart', text, { expectNoNativeApproval: true });
   const entries = await evaluation.entries(id);
   const tools = entries.flatMap((e) =>
     e.kind === 'tool_call' ? [e.data.tool.replace(MCP_ASSISTANT_TOOL_PREFIX, '')] : [],

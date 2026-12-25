@@ -187,6 +187,12 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
     description: 'Choose a workflow and inspect its versions',
     aliases: '工作流列表 工作流版本 工作流详情 可用流程 流程模板 选择流程 workflow versions',
     tools: [listWorkflowsOp, getWorkflowOp, listWorkflowVersionsOp],
+    tips: [
+      [
+        getWorkflowOp,
+        'If asked for a diagram, describe show_flowchart and draw the actual steps and branches from this version.',
+      ],
+    ],
     fields: { id: 'workflow version ID', key: 'stable workflow key' },
     skill: [SkillName.TaskRequirement, 'Picking the workflow', 'Functional testing'],
   },
@@ -213,11 +219,15 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'team',
-    description: 'Inspect team activity and member commits',
-    aliases: '团队统计 团队情况 成员提交 代码贡献 成员趋势 贡献统计 团队活动 代码量 team member contributions',
+    description: 'Git commit statistics by team member over a period',
+    aliases:
+      '团队统计 团队情况 成员提交 代码贡献 成员趋势 贡献统计 团队活动 代码量 提交数 提交次数 各作者 贡献者 contributions contributors commits authors',
     tools: [teamSummaryOp, teamMemberOp, teamCommitsOp],
     tips: [
-      [teamSummaryOp, TEAM_EVIDENCE],
+      [
+        teamSummaryOp,
+        `${TEAM_EVIDENCE}\nFor a requested chart, describe show_chart and use these figures in the returned order.`,
+      ],
       [teamMemberOp, TEAM_EVIDENCE],
       [teamCommitsOp, TEAM_EVIDENCE],
     ],
