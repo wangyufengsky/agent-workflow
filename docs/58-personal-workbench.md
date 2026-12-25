@@ -55,7 +55,7 @@
 | **收工写日报** | 点顶栏「整理日报」 | 服务端显式预载 `workbench-reports` 指南，汇总当天活动与工作志生成独立「AI 草稿卡」；支持切换模板重排、勾选同步明日待办、复制发群或保存为日报 |
 | **周末出周报** | 切到「报告」点「整理周报」 | 聚合本周区间全部真实证据，按项目/业务主题去重归类；依据来源默认折叠成一行淡灰文字可核实；可复制发群纯文本、导出 Word 或做成 PPT |
 | **自然语言改模板** | 在主 Agent 或「模板与定时」输入偏好 | 例如 *“建一个发大群的精简周报模板，加下周风险预警，去掉 commit 细节”*；主 Agent 调 `workbench_upsertTemplate` 经确认卡落库，报告页模板下拉立即可选 |
-| **跨会话召回** | 在任意项目对话问 *“上周账务回调超时排查结论是什么？”* | 主 Agent 经 `app_tools` 按需发现 `workbench-notes`，调 `workbench_search`（FTS5）返回原文引用与笔记直达卡片 |
+| **跨会话召回** | 在任意项目对话问 *“上周账务回调超时排查结论是什么？”* | 主 Agent 经 `app_tools` 按需发现 `workbench-daily`，调 `workbench_search`（FTS5）返回原文引用与笔记直达卡片 |
 
 ---
 
@@ -252,35 +252,39 @@ aw-workbench-export/
 
 完全遵循 [57-unified-main-agent.md §6](57-unified-main-agent.md) 与 [runtime.md (A3–A4)](design/unified-main-agent/runtime.md)：工作台不往任何 Agent 的基础提示词中写入指南，不添加首轮高频直连工具。
 
-### 6.1 能力目录拆分（按意图拆为 2 项）
+### 6.1 能力目录拆分
 
-| 目录项 | 内置 Skill 来源 | 何时值得发现 | 关联操作 |
-| --- | --- | --- | --- |
-| `workbench-notes` | `aw-workbench-notes` | 查旧笔记、查某天记录、管理待办、记随手记/纪要 | 搜索、读某日、列/改待办、保存笔记、追加工作志、删笔记/待办 |
-| `workbench-reports` | `aw-workbench-reports` | 聚合跨项目活动、整理日报/周报、定制报告模板、定稿 | 活动聚合、列/存报告草稿、列/改/删模板、定稿 |
+| 目录项 | 内置 Skill 来源 | 关联操作 |
+| --- | --- | --- |
+| `workbench-daily` | `aw-workbench` | 查某日、追加工作志、管理待办、搜索历史 |
+| `workbench-notes` | `aw-workbench` | 列出、保存、追加和删除笔记 |
+| `workbench-reports` | `aw-workbench` | 聚合跨项目活动、查阅与整理日报和周报、管理模板、定稿 |
 
-### 6.2 完整应用操作清单与 `57D` 策略表（16 个操作，全部按需）
+### 6.2 完整应用操作清单与 `57D` 策略表（17 个操作，全部按需）
+
+工作台属于个人，内容聚合多个项目，无法按一个项目分离。以下角色指用户直接使用的主会话，包括已选择项目和工作区的对话。按 [01 的委派边界](01-product.md#委派中的业务对象)，项目子会话不继承个人工作台，不能发现或调用这三组操作。上级可以在委派里传递需要的摘录。定时列描述第 7 节的定时整理方案，不为一般的定时唤醒授予额外操作。
 
 所有操作通过 `app_tools(search/describe)` 发现、通过 `app_call` 执行，经 `assistant.tool-identity.ts` 在消息流与卡片中还原为真实业务操作名；“总是允许”只挂在具体操作名上，**绝不挂在 `app_call` 上**。
 
 | 分组 | 操作短名 | 风险 | 目标范围 | 确认与授权策略 | 定时唤醒 (`source=schedule`) |
 | --- | --- | --- | --- | --- | --- |
-| 只读检索 (7) | `workbench_search` | `read` | 应用/个人工作台 | 免确认；全部角色（含只读/Plan/子会话）可调用 | 允许 |
+| 只读检索 (8) | `workbench_search` | `read` | 应用/个人工作台 | 主会话按角色开放，读取免确认 | 允许 |
 | 只读检索 | `workbench_getDay` | `read` | 应用/个人工作台 | 同上 | 允许 |
 | 只读检索 | `workbench_activity` | `read` | 应用/个人工作台（含已登记项目只读 Git 提交元信息） | 同上；不读未提交工作树正文 | 允许 |
 | 只读检索 | `workbench_listTodos` | `read` | 应用/个人工作台 | 同上 | 允许 |
 | 只读检索 | `workbench_listNotes` | `read` | 应用/个人工作台 | 同上 | 允许 |
 | 只读检索 | `workbench_listReports` | `read` | 应用/个人工作台 | 同上 | 允许 |
+| 只读检索 | `workbench_getReport` | `read` | 应用/个人工作台 | 同上 | 不在定时整理清单内 |
 | 只读检索 | `workbench_listTemplates` | `read` | 应用/个人工作台 | 同上 | 允许 |
 | 安全写入 / 草稿 (4) | `workbench_appendJournal` | `write` | 应用/个人工作台 | 走操作确认（可设单项总是允许）；**仅追加不覆盖原文**；只读/Plan 禁止 | 禁止 |
 | 安全写入 / 草稿 | `workbench_upsertTodo` | `write` | 应用/个人工作台 | 同上；只读/Plan 禁止 | 禁止 |
 | 安全写入 / 草稿 | `workbench_saveNote` | `write` | 应用/个人工作台 | 同上；仅新建或显式追加；只读/Plan 禁止 | 禁止 |
 | 安全写入 / 草稿 | `workbench_saveReportDraft` | `write` | 应用/个人工作台 | 同上；**仅允许写 `draft`**，禁止覆写 `finalized` | **允许（限定草稿）** |
 | 配置 / 定稿 / 删除 (5) | `workbench_upsertTemplate` | `write` | 应用/个人工作台 | 默认弹结构化确认卡（展示章节与偏好差异）；禁止改内置模板 | 禁止 |
-| 配置 / 定稿 / 删除 | `workbench_deleteTemplate` | `write` | 应用/个人工作台 | 默认确认；内置模板拒绝 | 禁止 |
+| 配置 / 定稿 / 删除 | `workbench_deleteTemplate` | `critical` | 应用/个人工作台 | 默认确认；内置模板拒绝 | 禁止 |
 | 配置 / 定稿 / 删除 | `workbench_finalizeReport` | `write` | 应用/个人工作台 | 默认确认 | 禁止 |
-| 配置 / 定稿 / 删除 | `workbench_deleteNote` | `write` | 应用/个人工作台 | 默认确认 | 禁止 |
-| 配置 / 定稿 / 删除 | `workbench_deleteTodo` | `write` | 应用/个人工作台 | 默认确认 | 禁止 |
+| 配置 / 定稿 / 删除 | `workbench_deleteNote` | `critical` | 应用/个人工作台 | 默认确认 | 禁止 |
+| 配置 / 定稿 / 删除 | `workbench_deleteTodo` | `critical` | 应用/个人工作台 | 默认确认 | 禁止 |
 
 ### 6.3 显式入口预载（消除多余往返）
 
@@ -365,7 +369,7 @@ aw-workbench-export/
 | 阶段 | 范围 | 依赖 |
 | --- | --- | --- |
 | **Phase 1 · 底座与极简 UI MVP** | 5 张表与 FTS5 迁移、`workbench` 服务端模块与确定性活动聚合、操作清单与 REST、`/workbench` V2 极简三视图与随手记、Markdown 导出 | 无，可独立先行 |
-| **Phase 2 · 接入 `57` 主 Agent 按需闭环** | 拆出 `aw-workbench-notes` / `aw-workbench-reports` 内置 Skill 与能力目录项、登记 `57D` 策略表与 `assistant.tool-identity.ts` 投影、打通一键整理日报/周报与自然语言改模板、待办联动主会话/任务、周报转 PPT/Word | `57` 的 U2/U3 `app_tools` + `app_call` 就绪 |
+| **Phase 2 · 接入 `57` 主 Agent 按需闭环** | 登记 `aw-workbench` 内置 Skill 与三组能力目录项、登记 `57D` 策略表与 `assistant.tool-identity.ts` 投影、打通一键整理日报/周报与自然语言改模板、待办联动主会话/任务、周报转 PPT/Word | `57` 的 U2/U3 `app_tools` + `app_call` 就绪 |
 | **Phase 3 · 可选定时草拟与体验精修** | 接入 `createScheduleTimer` 定时草拟、`source = 'schedule'` 最小权限与幂等跳过、全主题与 `1024×700` E2E 走查 | Phase 1 + Phase 2 |
 
 ### 10.2 核心验收标准（遵守 [07 · 测试规范](07-testing-standards.md)）

@@ -12,6 +12,7 @@ import {
   DbType,
   ErrorCode,
   getKnowledgeOp,
+  getWorkbenchDayOp,
   listDbConnectionsOp,
   listKnowledgeOp,
   listProjectsOp,
@@ -29,6 +30,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { type DelegatedFixture, delegatedFixture } from '../../../test/helpers/assistant.delegated-fixture.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 
@@ -420,4 +422,27 @@ it('委派创建问答和设计时省略项目使用本子会话的隔离检出�
     ok: true,
     output: { projectId, workspaceId: workspace.id },
   });
+});
+
+it('P4 项目委派看不到跨项目工作志，主会话仍可按需读写个人工作台', async () => {
+  const date = '2026-03-12';
+  const content = '个人记录 MAIN-3431';
+  const write = await runDeferredTool(t, parent, 'workbench_appendJournal', { date, content });
+  expect(write.isError).toBe(false);
+  const seeded = (await t.call(getWorkbenchDayOp, { date })).body.journal;
+  expect(seeded.content).toContain(content);
+  const main = await runDeferredTool(t, parent, 'workbench_getDay', { date });
+  expect(main).toMatchObject({ isError: false, body: { journal: seeded } });
+  const { calls, cards } = await delegate(
+    script()
+      .callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'workbench_getDay' })
+      .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'aw-workbench' })
+      .callDeferredTool('workbench_getDay', { date })
+      .callDeferredTool('workbench_appendJournal', { date, content: 'child' }),
+  );
+  const unavailable = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(calls).toMatchObject([{ isError: false, result: { items: [] } }, unavailable, unavailable, unavailable]);
+  expect(JSON.stringify(calls)).not.toContain(content);
+  expect(cards).toEqual([]);
+  expect((await t.call(getWorkbenchDayOp, { date })).body.journal).toEqual(seeded);
 });
