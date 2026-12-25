@@ -159,7 +159,9 @@ it('内置指南随试点开关切换，专业通道和用户包保持隔离', (
 
 it('业务方法聚焦版本、双栏、验证与待授权结果', () => {
   const check = (query: string) => guides.describe(query, mixed).guide;
+  expect(check('workbench_saveNote')).toMatch(/explicit.*note.*conversation/i);
   expect(check('decks_create')).toMatch(/artifact\.versions[\s\S]*artifactVersionId/);
+  for (const name of ['decks_get', 'decks_updateSlide']) expect(check(name)).toMatch(/earlier.*deck.*slide.*switch/i);
   expect(check('decks_updateSlide')).toMatch(/two_column.*left.*right.*heading.*bullets.*notes/);
   expect(check('tasks_create')).toMatch(/start=false.*own baseline/);
   expect(check('tasks_create')).toMatch(/attachmentIds.*functionalTest\.caseAttachmentIds.*writes=\[\]/);

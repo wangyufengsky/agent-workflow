@@ -102,6 +102,9 @@ it('审查试点只取复合指南的审查部分，主工作区、隔离工作�
   const review = guides.describe('git-review', pilot);
   expect(review.tools.map((tool) => tool.name)).toEqual(REVIEW);
   expect(review.guide).toContain('previous review');
+  // 备用查询只能在指定编号确实失败后进行。
+  expect(guides.describe('gitReviews_get', pilot).guide).toMatch(/wait.*result.*fallback/i);
+  expect(guides.describe('gitReviews_start', pilot).guide).toMatch(/several.*branch.*ask/i);
   expect(review.guide).toContain('project ID');
   expect(review.guide).toContain('reviewId');
   expect(review.guide).toContain('merge base');

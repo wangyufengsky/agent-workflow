@@ -44,6 +44,8 @@ import {
 } from '@aw/shared';
 import type { GuideDefinition } from './assistant.tool-guides.types.ts';
 
+const SLIDE_REFERENCE =
+  'For an earlier page, reuse its deck ID and slideId even after a tab switch. Titles and page numbers alone are ambiguous.';
 const RESEARCH =
   'On researching, tell the user briefly and end the turn. The answer and citations arrive as a new message.';
 
@@ -183,7 +185,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         getDeckOp,
-        'For an existing presentation, resolve the requested page by its recorded seq and ID. Check its current content, notes and latest run. Preserve frozen materials and the original code source.',
+        `Resolve the requested page by its recorded seq and ID. ${SLIDE_REFERENCE} Check its content, notes and latest run. Preserve frozen materials and the original code source.`,
       ],
       [
         createDeckOp,
@@ -211,7 +213,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         updateSlideOp,
-        `Use the selected deck ID and the actual slideId from the current deck. Preserve untouched content and notes. For ${SlideLayout.TwoColumn}, send title and both left and right objects with their own heading and bullets in content. Send notes alongside content. Read back the same slide to verify the edit.`,
+        `${SLIDE_REFERENCE} Preserve untouched content and notes. For ${SlideLayout.TwoColumn}, send title and both left and right objects with their own heading and bullets in content. Send notes alongside content. Read back the same slide to verify the edit.`,
       ],
       [
         reviseSlidesOp,

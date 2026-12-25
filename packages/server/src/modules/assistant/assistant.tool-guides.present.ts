@@ -71,7 +71,7 @@ function reviewHints({ name, inputSchema }: GuideTool) {
     return ['For a previous review, find the existing report in project history, newest first.'];
   if (name === assistantToolName(getGitReviewOp.id) && fields.reviewId)
     return [
-      'Read an existing report by reviewId. Preserve its recorded source and distinguish reported findings from the current checkout. Do not initiate another review to answer questions about prior findings.',
+      'Read an existing report by reviewId. Wait for its result before a conditional fallback. Keep temporary IDs in conversation history. Preserve the recorded source, distinguish it from the current checkout and never start a new review to answer a history question.',
     ];
   if (name === assistantToolName(stopGitReviewOp.id) && fields.reviewId)
     return ['Only running reviews can be stopped. Use the matching reviewId.'];
@@ -81,7 +81,7 @@ function reviewHints({ name, inputSchema }: GuideTool) {
   ];
   if (targetField(fields.target, 'workspaceId'))
     hints.push(
-      'For worktree reviews, let the app resolve the active source. Supply target.workspaceId only for an explicit authorized workspace. Check the returned workspace, branch and commit. Never substitute the main checkout for an unavailable worktree.',
+      'For worktree reviews, let the app resolve the active source. If several checkouts fit, show their branches and ask which one first. Supply target.workspaceId only for an explicit authorized workspace. Check the returned workspace, branch and commit. Never substitute the main checkout for an unavailable worktree.',
     );
   if (targetField(fields.target, 'main'))
     hints.push(

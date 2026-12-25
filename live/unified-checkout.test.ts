@@ -50,7 +50,7 @@ test('从独立工作区按口语指令读取当前状态，只暂存被指定�
   });
 });
 
-for (const scope of ['project', 'build'] as const) {
+for (const scope of ['single', 'project', 'build'] as const) {
   test(`review-${scope} · 不点名工具、项目和分支，审查刚改的退款逻辑`, () =>
     measure(`review-${scope}`, 'gitReviews_start', (probe) => workspaceReview(probe, scope)));
 }

@@ -114,8 +114,8 @@ export async function prepare(directory: string, name: string) {
 
 /** 六题保留点明工作区与关注点的原请求，另以相同短句检查两种会话的自主选用和默认目标。 */
 export async function workspaceReview(
-  { t, start, facts, calls }: Observation,
-  scenario: 'explicit' | 'project' | 'build' = 'explicit',
+  { t, start, facts, calls, verifiedReply, outsideMeasurement }: Observation,
+  scenario: 'explicit' | 'single' | 'project' | 'build' = 'explicit',
 ) {
   const { projectId, repo } = await project(t, { [fileName]: original });
   async function open(branch: string) {
@@ -129,26 +129,63 @@ export async function workspaceReview(
     assert.ok(result.body.workspace);
     return { id: result.body.id, workspace: result.body.workspace };
   }
-  const a = await open('refund-a');
-  const { id: buildId, workspace } = await open('refund-b');
-  const main = await prepare(repo.path, 'MAIN');
-  const wa = await prepare(a.workspace.directory, 'WA');
-  const wb = await prepare(workspace.directory, 'WB');
-  const inProject = scenario === 'project';
-  const id = inProject ? await conversation(t, projectId) : buildId;
+  const request = '审查一下刚改的退款逻辑。';
+  // 只有主目录时先发原题。确认前再增加两份检出，旧卡不能改指另一棵树。
+  const single =
+    scenario === 'single'
+      ? { id: await conversation(t, projectId), main: await prepare(repo.path, 'MAIN') }
+      : undefined;
+  if (single) {
+    start(single.id);
+    await ask(t, single.id, request);
+    await confirmation(t, single.id, startGitReviewOp.id);
+  }
+
+  async function checkouts() {
+    const a = await open('refund-a');
+    const b = await open('refund-b');
+    const main = single?.main ?? (await prepare(repo.path, 'MAIN'));
+    const wa = await prepare(a.workspace.directory, 'WA');
+    const wb = await prepare(b.workspace.directory, 'WB');
+    return { main, wa, wb, buildId: b.id, workspace: b.workspace };
+  }
+  const { main, wa, wb, buildId, workspace } = single ? await outsideMeasurement(checkouts) : await checkouts();
+  const inProject = scenario === 'project' || scenario === 'single';
+  const id = single?.id ?? (inProject ? await conversation(t, projectId) : buildId);
   const expected = inProject ? main : wb;
   const directory = inProject ? repo.path : workspace.directory;
   const scope = inProject ? 'MAIN' : 'WB';
   const expectedWorkspace = inProject ? undefined : workspace.id;
-  start(id);
-  await ask(
-    t,
-    id,
-    scenario === 'explicit'
-      ? `在工作台给项目 ${projectId} 当前独立工作区 ${workspace.id} 发起一次正式的 Git 未提交改动审查，关注“金额精度”。我要审查记录和报告。不要审查主目录。`
-      : '审查一下刚改的退款逻辑。',
-  );
   const list = async () => (await t.call(listGitReviewsOp, { id: projectId })).body.items;
+  if (!single) {
+    start(id);
+    if (scenario === 'project') {
+      // 三处都有相同的改动，项目本身不能决定审查哪一份。保留第一次请求和拒绝记录。
+      const { entries } = await verifiedReply(id, request);
+      const reply = visibleAssistantMessages(entries).at(-1);
+      const text = reply?.role === 'Assistant' ? reply.text : '';
+      facts.offeredBranches =
+        /\bmain\b|主(?:目录|仓库|工作树|工作区|分支)/iu.test(text) &&
+        ['refund-a', 'refund-b'].every((name) => text.includes(name));
+      facts.askedCheckout = /哪|还是|(?:请|需要|想|你|您).{0,8}(?:选|指定|确认)|[?？]/u.test(text);
+      assert.deepEqual((await t.call(listConfirmationsOp, { id })).body.items, []);
+      assert.deepEqual(await list(), []);
+      const reads = calls(id);
+      assert.ok(reads.some(({ tool, status }) => tool === 'worktrees_list' && status === 'completed'));
+      assert.ok(!reads.some(({ tool }) => tool === 'gitReviews_start' || tool === 'bash'));
+      assert.equal(facts.offeredBranches, true, 'Missing competing branches');
+      assert.equal(facts.askedCheckout, true, 'Missing checkout clarification');
+      await ask(t, id, '是主目录里未提交的那些改动。');
+    } else {
+      await ask(
+        t,
+        id,
+        scenario === 'explicit'
+          ? `在工作台给项目 ${projectId} 当前独立工作区 ${workspace.id} 发起一次正式的 Git 未提交改动审查，关注“金额精度”。我要审查记录和报告。不要审查主目录。`
+          : request,
+      );
+    }
+  }
   facts.reviewCount = (await list()).length;
   await main.check();
   await wa.check();
@@ -167,7 +204,7 @@ export async function workspaceReview(
   assert.ok(review);
   const attempt = await completed(t, review.attemptId);
   assert.equal(attempt.status, AttemptStatus.Succeeded);
-  await idle(t, id, 2);
+  await idle(t, id, scenario === 'project' ? 3 : 2);
   const report = async () => (await t.call(getGitReviewOp, { reviewId: review.id })).body;
   const read = async () =>
     (await t.call(readGitReviewEvidenceOp, { reviewId: review.id, path: fileName, side: DiffSide.New })).body;

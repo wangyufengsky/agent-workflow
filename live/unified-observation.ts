@@ -228,7 +228,7 @@ function observer(
       facts.extraSteps = steps.length ? steps.length - 1 : null;
       facts.directAnswer = steps.length === 1 && sessions.every((s) => !s.calls.length && !s.attempts.length);
     }
-    const review = name === 'review' || name === 'review-project' || name === 'review-build';
+    const review = ['review', 'review-single', 'review-project', 'review-build'].includes(name);
     const checks = {
       goal: succeeded,
       ...effectChecks,
