@@ -99,6 +99,20 @@ export function receipt(
     : undefined;
 }
 
+/** 从本轮已经和原生工具核对过的记录取证。调用时间和成功回执时间分开，避免把并发发起当成先读后写。 */
+export function completedOperations(entries: readonly TranscriptEntry[], ...names: string[]) {
+  return entries.flatMap((entry) => {
+    if (entry.kind !== Kind.ToolCall || !entry.data.tool.startsWith(prefix)) return [];
+    const name = short(entry.data.tool);
+    if (!names.includes(name)) return [];
+    const result = receipt(entries, entry);
+    if (result?.data.status !== 'completed' || errorCode(result.data.output) !== null) return [];
+    const output = mcpBody(result.data.output);
+    if (!output) return [];
+    return [{ name, sent: entry.seq, received: result.seq, input: entry.data.input, output }];
+  });
+}
+
 /** 同一尝试内区分已成功加载、仅发起请求和被拒的 Skill。 */
 export function loadedSkills(entries: readonly TranscriptEntry[]): string[] {
   return entries.flatMap((entry) =>

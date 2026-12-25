@@ -23,7 +23,15 @@ import { script } from '../packages/server/test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { readAssistantGuideRegistry } from '../packages/server/test/helpers/assistant-guide-registry.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { checkedAttempts, loadedSkills, mcpBody, methodIndex, object, reconcile } from './assistant-tool-evidence.ts';
+import {
+  checkedAttempts,
+  completedOperations,
+  loadedSkills,
+  mcpBody,
+  methodIndex,
+  object,
+  reconcile,
+} from './assistant-tool-evidence.ts';
 import { workspaceCorrection } from './unified-recovery-audit.ts';
 import { ask, confirmation, conversation, project } from './unified-turn.ts';
 import { historyCalls, scoreRequests, transcript } from './unified-usage.ts';
@@ -35,6 +43,29 @@ function delivery(tool: string, input: Record<string, unknown>, output: string):
     { kind: Kind.ToolResult, messageId: 'a', seq: 2, ts: 2, data: { ...link, status: 'completed', output } },
   ];
 }
+
+test('业务产物须在来源读取成功后发起，不能借用错误、缺失或错误身份的回执', () => {
+  const name = 'read_sheet';
+  const input = { attachment_id: 'sales' };
+  const proof = (entries: TranscriptEntry[]) => completedOperations(entries, name);
+  const read = delivery(prefix + name, input, '{"sheet":"明细"}');
+  assert.deepEqual(proof(read), [{ name, sent: 1, received: 2, input, output: { sheet: '明细' } }]);
+  assert.deepEqual(proof(delivery(name, input, '{}')), []);
+  assert.deepEqual(proof(delivery(prefix + name, input, JSON.stringify({ code: ErrorCode.ValidationFailed }))), []);
+  assert.deepEqual(proof(read.slice(0, 1)), []);
+  const parallel = read.map((e) => (e.kind === Kind.ToolResult ? { ...e, seq: 4 } : e));
+  const create = delivery(`${prefix}create_docx`, { file: '汇总.docx' }, '{"file":"汇总.docx"}').map((e) => ({
+    ...e,
+    seq: e.seq + 1,
+    messageId: 'b',
+  }));
+  const [output] = completedOperations(create, 'create_docx');
+  assert.ok(output);
+  assert.equal(
+    proof([...parallel, ...create]).some((e) => e.received < output.sent),
+    false,
+  );
+});
 
 test('专业节点只计算有对应成功回执的 Skill，同名工具或其他消息的回执不能替代', () => {
   const entries = delivery('skill', { name: SkillName.FrontendDevelopment }, 'loaded');

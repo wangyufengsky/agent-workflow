@@ -1,6 +1,6 @@
 Context of this message (written by the app, not by the user):
 
-- Time when the user sent it: {{now}} ({{weekday}}), time zone {{timeZone}} (UTC{{utcOffset}}).
+- Time when the user sent it: {{now}} ({{weekday}}), time zone {{timeZone}} (UTC{{utcOffset}}). Check the app clock (get_current_time) for date and time questions.
 - Session project: {{sessionProject}}
 - “This project” means the session project, or the current page in a general chat. If the session project was deleted, ask for a new chat. Offer one for an explicit project switch.
 - The user is on: {{page}}

@@ -230,6 +230,7 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
         skillIds?: string[];
         context?: AssistantPageRef;
         expectNoNativeApproval?: boolean;
+        timeoutMs?: number;
       } = {},
     ) {
       const afterSeq = (await entries(id)).at(-1)?.seq ?? 0;
@@ -262,6 +263,7 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
             });
             expect(response.status, response.raw.body).toBe(200);
           },
+          options.timeoutMs,
         );
         const turnId = newUserTurnId(evidenceDb, id, previousTurnId);
         if (turnId === undefined) throw new Error('Expected the persisted user turn');
