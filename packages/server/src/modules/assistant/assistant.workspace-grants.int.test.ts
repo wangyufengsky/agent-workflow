@@ -14,10 +14,12 @@ import {
   delegateConversationOp,
   ErrorCode,
   openDevelopmentConversationOp,
+  type PermissionRule,
   ServerEventType,
   ExternalMcpStatus as Status,
   sendAssistantMessageOp,
   trustDevelopmentProjectOp,
+  updateConversationOp,
   workspaceToolsOp,
 } from '@aw/shared';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -48,16 +50,28 @@ function server() {
   return config;
 }
 async function send(id: string) {
-  const { status } = await t.call(sendAssistantMessageOp, {
-    id,
-    text: '核对字段',
-    context: { page: AssistantPage.Home, params: {} },
+  // 在请求到达原生端时读取实际权限，不能事后从已经变化的会话猜测。
+  let received: PermissionRule[] | undefined;
+  const submit = t.fake.promptAssistant.bind(t.fake);
+  const transport = vi.spyOn(t.fake, 'promptAssistant').mockImplementationOnce((input) => {
+    received = t.fake.sessions.find((s) => s.id === input.sessionId)?.permission?.slice();
+    return submit(input);
   });
-  expect(status).toBe(200);
-  await t.fake.settled();
-  if (t.app.services.assistant.get(id).busy)
-    await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
-  return t.fake.sessions.find((session) => session.id === t.fake.prompts.at(-1)?.sessionId)?.permission;
+  try {
+    const { status } = await t.call(sendAssistantMessageOp, {
+      id,
+      text: '核对字段',
+      context: { page: AssistantPage.Home, params: {} },
+    });
+    expect(status).toBe(200);
+    await t.fake.settled();
+    if (t.app.services.assistant.get(id).busy)
+      await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    if (!received) throw new Error('No submitted prompt with a permission snapshot');
+    return received;
+  } finally {
+    transport.mockRestore();
+  }
 }
 const readRule = { permission: 'atlas_read', pattern: '*', action: 'allow' };
 
@@ -287,7 +301,7 @@ it('本地服务的独立工作目录被另一目录替换后，重连不继承�
   expect(await send(id)).toContainEqual(readRule);
 });
 
-it.each(['本对话', '独立对话'])('原生会话创建期间%s停用同名 MCP，提交前必须按实际归属复核', async (scope) => {
+it.each(['本对话', '独立对话', '同名新目标'])('原生会话创建期间变更授权，在实际提交前核对 %s', async (scope) => {
   const { id, projectId } = await open();
   const { body: peer } = await t.call(openDevelopmentConversationOp, { projectId, kind: 'direct', agentId: 'build' });
   workspaceService(t.fake, 'atlas', 'read');
@@ -305,13 +319,20 @@ it.each(['本对话', '独立对话'])('原生会话创建期间%s停用同名 M
   const pending = send(id);
   try {
     await entered.promise;
-    expect((await change(scope === '本对话' ? id : peer.id, 'disable')).status).toBe(200);
+    if (scope === '同名新目标') {
+      workspaceService(t.fake, 'atlas', 'read', 'more');
+      expect((await change(id)).status).toBe(200);
+    } else expect((await change(scope === '本对话' ? id : peer.id, 'disable')).status).toBe(200);
   } finally {
     gate.resolve();
     binding.mockRestore();
   }
   const rules = await pending;
-  if (scope === '本对话') {
+  if (scope === '同名新目标') {
+    expect(rules).not.toContainEqual(readRule);
+    expect(rules).not.toContainEqual({ ...readRule, permission: 'atlas_more' });
+    expect(await send(id)).toContainEqual({ ...readRule, permission: 'atlas_more' });
+  } else if (scope === '本对话') {
     expect(rules).not.toContainEqual(readRule);
     expect(await send(peer.id)).toContainEqual(readRule);
   } else {
@@ -347,4 +368,24 @@ it('同目录会话在清单解析中连接同名前缀服务，只撤回真实�
   const permissions = await pending;
   expect(permissions).toContainEqual({ ...readRule, permission: 'git_status' });
   expect(permissions).not.toContainEqual({ ...readRule, permission: 'git_lab_issues' });
+});
+
+it('切到 Plan 或原服务不再列出时仍可撤销自己已存的授权，恢复配置后不再自动允许', async () => {
+  const { id } = await open();
+  workspaceService(t.fake, 'atlas', 'read');
+  expect((await change(id)).status).toBe(200);
+  expect((await t.call(updateConversationOp, { id, agentId: DevelopmentRole.Plan })).status).toBe(200);
+  expect(await view(id)).toMatchObject([{ hasGrant: true, enabled: false, allowed: [] }]);
+  expect((await change(id, 'disable')).status).toBe(200);
+  expect((await t.call(updateConversationOp, { id, agentId: DevelopmentRole.Build })).status).toBe(200);
+  expect(await send(id)).not.toContainEqual(readRule);
+  expect((await change(id)).status).toBe(200);
+  delete t.fake.mcpServers.atlas;
+  delete t.fake.integrations.mcp.atlas;
+  expect((await t.call(workspaceToolsOp, { id })).body).toMatchObject({ servers: [], unavailableGrants: ['atlas'] });
+  const off = await change(id, 'disable');
+  expect(off.status).toBe(200);
+  expect(off.body.unavailableGrants).toBeUndefined();
+  workspaceService(t.fake, 'atlas', 'read');
+  expect(await send(id)).not.toContainEqual(readRule);
 });

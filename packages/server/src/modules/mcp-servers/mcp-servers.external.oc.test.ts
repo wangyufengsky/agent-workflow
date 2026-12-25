@@ -17,6 +17,7 @@ import {
   updateSettingsOp,
   workspaceToolsOp,
 } from '@aw/shared';
+import { toolCost } from '@aw/shared/context';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -85,8 +86,17 @@ async function observe(t: TestApp, probe: Probe, id: string, stage: string, enab
   const turns = probe.model.turns.slice(start);
   const context = await t.call(getAssistantContextOp, { id });
   expect(context.status).toBe(200);
-  expect(context.body.budget).not.toBeNull();
-  console.info('external MCP', stage, JSON.stringify({ turns, externalTokens: context.body.budget?.externalTokens }));
+  const budget = context.body.budget;
+  if (!budget?.toolSizes) throw new Error('Missing context tool budget');
+  const { externalTokens, toolSizes, bytesPerToken } = budget;
+  console.info('external MCP', stage, JSON.stringify({ turns, externalTokens, bytesPerToken }));
+  for (const turn of turns) {
+    expect(toolSizes.externalToolBytes).toBe(turn.external);
+    expect(toolCost(toolSizes, bytesPerToken).knownBytes).toBe(turn.total);
+    // 两个非空定义数组拼在一起时，去掉一对方括号并增加一个逗号。
+    const local = turn.total - (turn.external > 0 ? turn.external - 1 : 0);
+    expect(externalTokens).toBe(Math.ceil(turn.total / bytesPerToken) - Math.ceil(local / bytesPerToken));
+  }
   expect(turns[0]?.names).toEqual(enabled ? ['atlas_read', 'atlas_wait'] : []);
   expect(turns).toHaveLength(enabled ? 2 : 1);
   if (enabled) {

@@ -36,7 +36,6 @@ import {
   OperationRisk,
   PermissionDecision,
   PermissionMode,
-  type PermissionRule,
   producedEntity,
   type RecallInput,
   RuntimeStatus,
@@ -121,13 +120,14 @@ import { isDeferred } from './assistant.tool-guides.ts';
 import { type TurnOrigin, turnContext } from './assistant.turn-context.ts';
 import { type NativeTurn, sendTurnRequest, type TurnOutcome } from './assistant.turn-request.ts';
 import { createAssistantUsage } from './assistant.usage.ts';
+import type { WorkspacePermissions } from './assistant.workspace-mcp.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { confirmationSource, confirmedUserSource, readAssistantHistory } from './assistant-history.ts';
 export type AssistantServiceDeps = {
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
-  workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<PermissionRule[]>;
+  workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<WorkspacePermissions>;
   locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
   skills: SkillsService;
@@ -525,7 +525,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const session = previousSessionId === null ? undefined : { sessionId: previousSessionId, directory: root };
     const applied = session ? await opencode.sessionRules(session) : [];
     assertActive();
-    const permission = turnPermissions(agent, agent ? await deps.workspaceRules(root, c.id, agent.role) : []);
+    let external = agent ? await deps.workspaceRules(root, c.id, agent.role) : undefined;
+    const permission = turnPermissions(agent, external?.rules ?? []);
     assertActive();
     // OpenCode 1.19 的 session.update 追加规则。只比较尾部，避免旧授权在角色降级后重新生效。
     if (session && !isDeepStrictEqual(applied.slice(-permission.length), permission))
@@ -547,6 +548,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       log.info({ conversationId: c.id, sessionId }, 'assistant session created');
     }
     sessions.set(sessionId, c.id);
+    if (external?.refresh) {
+      turn.refreshExternal = async () => {
+        // 连接和授权在创建、附件准备或压缩期间都可能变化。每次重写都严格减少允许项。
+        while (external?.refresh) {
+          const next = await external.refresh();
+          assertActive();
+          const changed = next.rules.length < external.rules.length;
+          external = next;
+          if (!changed) break;
+          await opencode.setPermissions({ sessionId, directory: root, permission: turnPermissions(agent, next.rules) });
+          assertActive();
+        }
+        verifyWriteDirectory(c.id, turn);
+      };
+    }
     return sessionId;
   }
 

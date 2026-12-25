@@ -50,8 +50,13 @@ export function createWorkspaceTools(
         .filter((c) => c.id !== id && c.workspace?.directory === directory)
         .map(({ id, title }) => ({ id, title }));
       const canEnable = assistant.get(id).agent?.role === DevelopmentRole.Build;
-      const saved = canEnable ? grantsFor(db, id) : new Map();
-      const { owned, needsReenable, current } = await catalog.verify(id, saved, { directory, config, servers });
+      const saved = grantsFor(db, id);
+      const unavailableGrants = [...saved.keys()].filter((name) => isExternal(name) && !Object.hasOwn(servers, name));
+      const { owned, needsReenable, current } = await catalog.verify(id, canEnable ? saved : new Map(), {
+        directory,
+        config,
+        servers,
+      });
       if (owned.size && !current()) throw workspaceToolUnavailable();
       const { blocked } = await catalog.resolveTools(directory, owned, config, servers);
       if (!current()) throw workspaceToolUnavailable();
@@ -59,6 +64,7 @@ export function createWorkspaceTools(
         directory,
         shared,
         canEnable,
+        ...(unavailableGrants.length && { unavailableGrants }),
         languages: languagesOf(directory, config),
         servers: Object.entries(servers)
           .filter(([name]) => isExternal(name))
@@ -70,6 +76,7 @@ export function createWorkspaceTools(
               status: state.status,
               source: config.globalNames.includes(name) ? 'global' : 'workspace',
               tools: cached ?? active,
+              ...(saved.has(name) && { hasGrant: true }),
               enabled: Boolean(canEnable && active?.length),
               allowed: canEnable ? (active ?? []) : [],
               ...(needsReenable.has(name) && { needsReenable: true }),

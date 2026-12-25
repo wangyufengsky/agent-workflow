@@ -103,6 +103,7 @@ export const workspaceToolsSchema = z.object({
   directory: key,
   shared: z.array(z.object({ id: key, title: z.string() })),
   canEnable: z.boolean(),
+  unavailableGrants: z.array(key).optional(),
   servers: z.array(
     z.object({
       name: key,
@@ -110,6 +111,7 @@ export const workspaceToolsSchema = z.object({
       status: externalMcpStatusSchema,
       error: z.string().optional(),
       enabled: z.boolean(),
+      hasGrant: z.boolean().optional(),
       needsReenable: z.boolean().optional(),
       tools: workspaceToolNamesSchema.optional(),
       allowed: workspaceToolNamesSchema.optional(),

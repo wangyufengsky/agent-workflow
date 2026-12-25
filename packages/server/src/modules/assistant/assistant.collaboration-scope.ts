@@ -46,6 +46,19 @@ function subtree(roots: SQL) {
   ) SELECT id FROM subtree`;
 }
 
+/** 只让该会话的后代重新核对继承的授权，不影响恰好使用同名服务的其他会话。 */
+export function delegationDescendants(db: DbExecutor, id: string) {
+  const tree = subtree(sql`SELECT child_id FROM ${jobs} WHERE ${eq(jobs.parentId, id)}`);
+  return new Set(
+    db
+      .select({ id: jobs.childId })
+      .from(jobs)
+      .where(sql`${jobs.childId} IN (${tree})`)
+      .all()
+      .map((row) => row.id),
+  );
+}
+
 /** 保护仍在等待答复的工作区本身，也保护经过已结束中间节点的活动委派。 */
 export function hasActiveDelegation(db: DbExecutor, workspaceId: string) {
   const tree = subtree(sql`SELECT id FROM ${chats} WHERE workspace_id = ${workspaceId}`);

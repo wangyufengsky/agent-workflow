@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { AppError, DevelopmentRole, ErrorCode, ExternalMcpStatus as Status } from '@aw/shared';
+import { AppError, DevelopmentRole, ErrorCode, type PermissionRule, ExternalMcpStatus as Status } from '@aw/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -13,7 +13,7 @@ import {
   OpencodeEventType,
   type WorkspaceIntegrations,
 } from '../opencode/index.ts';
-import { isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
+import { delegationDescendants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
 import { createWorkspaceGrants, grantsFor, targetSignature } from './assistant.workspace-grants.ts';
 
 type Definition = { raw: string; bytes: number };
@@ -76,7 +76,9 @@ async function inspect(
 
 // 同上下文回执，超出缓存窗口的会话按未计量处理。
 const MAX_SNAPSHOTS = 64;
-type Snapshot = { directory: string; servers: string[]; bytes?: number };
+type Snapshot = { directory: string; servers: string[]; bytes?: number; connectionsChanged?: boolean };
+type Visibility = Map<string, { signature: string; raw: string }>;
+export type WorkspacePermissions = { rules: PermissionRule[]; refresh?: () => Promise<WorkspacePermissions> };
 
 export function createWorkspaceMcpCatalog(
   db: Db,
@@ -97,12 +99,16 @@ export function createWorkspaceMcpCatalog(
     cache.delete(key(directory, name));
     // 重新检查也可能改变共享前缀的归属。下轮权限解析前不复用该目录旧估值。
     for (const [id, snapshot] of snapshots)
-      if (snapshot !== current && snapshot.directory === directory) snapshots.delete(id);
+      if (snapshot !== current && snapshot.directory === directory) {
+        snapshot.connectionsChanged = true;
+        snapshots.delete(id);
+      }
   }
   function grantChanged(id: string, name: string) {
-    // 子会话与父级取交集。保守作废同一服务的估值，不影响任何连接或授权。
-    for (const [owner, snapshot] of snapshots)
-      if (owner === id || snapshot.servers.includes(name)) snapshots.delete(owner);
+    snapshots.delete(id);
+    if (!snapshots.size) return;
+    const affected = delegationDescendants(db, id);
+    for (const owner of affected) if (snapshots.get(owner)?.servers.includes(name)) snapshots.delete(owner);
   }
   function externalToolBytes(directory: string, id: string, role: DevelopmentRole | undefined) {
     if (role === undefined) return undefined;
@@ -221,9 +227,14 @@ export function createWorkspaceMcpCatalog(
   });
 
   // 预算只读取本轮已经解析的授权结果，不额外连接外部服务，也不再次调用 tools/list。
-  async function rules(directory: string, id: string, role: DevelopmentRole) {
+  async function rules(
+    directory: string,
+    id: string,
+    role: DevelopmentRole,
+    previous?: Visibility,
+  ): Promise<WorkspacePermissions> {
     snapshots.delete(id);
-    if (role !== DevelopmentRole.Build) return [];
+    if (role !== DevelopmentRole.Build) return { rules: [] };
     const saved = grantsFor(db, id);
     // 先登记本次解析。中途撤权或切换目录会移除条目，迟到响应只写它自己的对象。
     const snapshot: Snapshot = { directory, servers: [...saved.keys()] };
@@ -232,19 +243,40 @@ export function createWorkspaceMcpCatalog(
     if (snapshots.size > MAX_SNAPSHOTS && oldest !== undefined) snapshots.delete(oldest);
     if (!saved.size) {
       snapshot.bytes = 0;
-      return [];
+      return { rules: [] };
     }
     const [config, servers] = await Promise.all([
       opencode.workspaceIntegrations(directory),
       opencode.mcpStatus(directory),
     ]);
-    // 同服务的其他会话也会使估值失效，只有实际授权变化才中止本轮下发。
     const { owned, current } = await verify(id, saved, { directory, config, servers });
-    if (!current()) return [];
+    if (!current()) return { rules: [] };
+    // 权限从创建原生会话到真正提交之间只收窄。原始工具和目标同时匹配，防止同名替换。
+    const sources: Visibility = new Map();
+    for (const [name, tools] of owned) {
+      const signature = saved.get(name)?.signature;
+      const keep = tools.filter((raw) => {
+        if (!signature) return false;
+        const tool = workspaceToolName(name, raw);
+        const prior = previous?.get(tool);
+        if (previous && (prior?.signature !== signature || prior.raw !== raw)) return false;
+        sources.set(tool, { signature, raw });
+        return true;
+      });
+      owned.set(name, keep);
+    }
     const result = await resolveTools(directory, owned, config, servers, snapshot);
-    if (!current()) return [];
+    if (!current()) return { rules: [] };
+    const allowed = new Set(result.rules.map((rule) => rule.permission));
+    for (const tool of sources.keys()) if (!allowed.has(tool)) sources.delete(tool);
+    // 若首次查清单期间发生连接切换，按新连接再核一次。反复变化时不下发不确定的工具。
+    if (snapshot.connectionsChanged) return previous ? { rules: [] } : rules(directory, id, role, sources);
+    if (snapshots.get(id) !== snapshot) return { rules: [] };
     snapshot.bytes = result.bytes;
-    return result.rules;
+    return {
+      rules: result.rules,
+      ...(sources.size > 0 && { refresh: () => rules(directory, id, role, sources) }),
+    };
   }
   return {
     externalToolBytes,

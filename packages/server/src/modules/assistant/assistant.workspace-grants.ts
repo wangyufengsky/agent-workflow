@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AppError, ExternalMcpStatus as Status, workspaceToolNamesSchema } from '@aw/shared';
@@ -16,10 +17,20 @@ function entries(record: Record<string, unknown> = {}) {
 export function targetSignature(directory: string, name: string, config: WorkspaceIntegrations) {
   const server = config.mcp[name];
   if (!server || !('type' in server)) return undefined;
-  const target =
-    server.type === 'local'
-      ? [resolve(directory, server.cwd ?? '.'), server.command, entries(server.environment)]
-      : [server.url, entries(server.headers), server.oauth === false ? false : entries(server.oauth)];
+  let target: unknown[];
+  if (server.type === 'local') {
+    // 服务可以有独立于仓库的 cwd。相同的路径名未必还是用户启用时的物理目录。
+    const cwd = resolve(directory, server.cwd ?? '.');
+    try {
+      const physical = realpathSync(cwd);
+      const info = statSync(physical, { bigint: true });
+      if (!info.isDirectory()) return undefined;
+      target = [cwd, physical, String(info.dev), String(info.ino), server.command, entries(server.environment)];
+    } catch {
+      // 已删除或暂时不可读的工作目录没有可核实的目标，其他服务仍可独立启用。
+      return undefined;
+    }
+  } else target = [server.url, entries(server.headers), server.oauth === false ? false : entries(server.oauth)];
   return createHash('sha256')
     .update(JSON.stringify([name, config.globalNames.includes(name), server.type, ...target]))
     .digest('hex');
@@ -112,6 +123,7 @@ export function createWorkspaceGrants(
     const current = () => {
       if (directoryOf(id) !== directory || (parent && !parent.current())) return false;
       const latest = grantsFor(db, id);
+      for (const [name, signature] of targets) if (targetSignature(directory, name, config) !== signature) return false;
       // 当前操作仅涉及选中的服务，其他服务独立启用或停用不应使它失败。
       for (const name of childTargets?.keys() ?? rows.keys())
         if (!isDeepStrictEqual(saved.get(name), latest.get(name))) return false;

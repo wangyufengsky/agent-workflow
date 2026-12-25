@@ -121,7 +121,7 @@ it('预算沿用本轮实际权限和已检查定义，不为读取预算再次�
   try {
     const catalog = readCatalog(database, { COUNT_DISCOVERY: '1' });
     const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
-    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     expect(bytes()).toBeUndefined();
     expect(catalog.externalToolBytes(directory, id, undefined)).toBeUndefined();
     await refresh();
@@ -173,7 +173,7 @@ it('归属冲突仅扣除被阻止的定义，断开连接的服务不占当前�
   try {
     const catalog = readCatalog(database);
     const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
-    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     await refresh();
     const both = bytes();
     service('git_lab', 'issues');
@@ -201,7 +201,7 @@ it('同名服务更改工作目录或移除配置后按新清单核定归属和�
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   try {
     const catalog = readCatalog(database);
-    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
     expect((await refresh()).map((rule) => rule.permission)).toEqual(['git_lab_issues']);
     const original = bytes();
@@ -266,7 +266,7 @@ it('重启后同名服务换目录仍提供同名工具，新目标不继承已�
   const database = openReadOnlyDatabase(join(dataDir, DATABASE_FILE));
   try {
     const catalog = readCatalog(database);
-    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build);
+    const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     expect.soft(await refresh()).toEqual([]);
     expect.soft(catalog.externalToolBytes(directory, id, DevelopmentRole.Build)).toBe(0);
     expect((await change('atlas')).body.servers).toMatchObject([{ name: 'atlas', enabled: true }]);
@@ -291,7 +291,7 @@ it('撤权与权限解析并发时，迟到的清单不能再次发放权限或�
     catalog.invalidate(directory, 'atlas');
     await expect(stale).rejects.toMatchObject({ code: ErrorCode.AssistantWorkspaceToolUnavailable });
     expect(catalog.cachedNames(directory, 'atlas', t.fake.integrations)).toBeUndefined();
-    const inFlight = catalog.rules(directory, id, DevelopmentRole.Build);
+    const inFlight = catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     expect((await t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action: 'disable' })).status).toBe(200);
     catalog.grantChanged(id, 'atlas');
     release.resolve();
