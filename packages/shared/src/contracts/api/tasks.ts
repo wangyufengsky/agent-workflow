@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  FUNCTIONAL_TEST_WRITES_MAX,
   LIST_PAGE_DEFAULT,
   LIST_PAGE_MAX,
   REQUIREMENT_MAX_CHARS,
@@ -81,7 +82,7 @@ export const FUNCTIONAL_TEST_WORKFLOW_KEY = 'functional_test';
 export const functionalTestScopeSchema = browserTestScopeSchema.extend({
   writes: z
     .array(browserTestScopeSchema.shape.writes.element.extend({ serviceId: functionalTestServiceIdSchema.optional() }))
-    .max(20),
+    .max(FUNCTIONAL_TEST_WRITES_MAX),
   caseAttachmentIds: attachmentIdsSchema,
   compoundSelection: projectModuleCompoundSelectionSchema.optional(),
   compoundLaunch: z
