@@ -24,6 +24,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { listAssistantCommands } from './assistant.commands.ts';
 
 let t: TestApp;
 beforeEach(async () => {
@@ -64,6 +65,45 @@ it('续接多页历史时后端仍能处理其他事件，重复请求只生成�
   expect(duplicate.continuation?.cutoffSeq).toBe(length);
   await say(duplicate.id, '继续');
   expect(t.fake.prompts.at(-1)?.text).toContain('最后一条需求');
+});
+
+it.each([false, true])('续接时按实际展开的命令正文给旧资料留空间，长正文 %s', async (large) => {
+  t.fake.models.push({
+    providerId: 'local',
+    modelId: 'compact',
+    name: 'Compact',
+    contextLimit: 32000,
+    inputBudget: 24000,
+  });
+  const source = (await t.call(createConversationOp, { modelPreference: { model: 'local/compact', variant: null } }))
+    .body;
+  await say(source.id, '先前的退款核验 T-103');
+  const { id } = (
+    await t.call(createAssistantContinuationOp, { id: source.id, requestId: crypto.randomUUID(), attachmentIds: [] })
+  ).body;
+  const path = join(t.dataDir, 'context-command.json');
+  const template = large ? `说明 ${'x'.repeat(21_000)}` : '简短说明';
+  await writeFile(path, JSON.stringify({ command: { explain: { template } } }));
+  vi.stubEnv('OPENCODE_CONFIG', path);
+  try {
+    const command = listAssistantCommands().find((item) => item.path === path);
+    if (!command) throw new Error('Missing command');
+    const done = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    const sent = await t.call(sendAssistantMessageOp, {
+      id,
+      text: '/explain',
+      context: { page: 'home', params: {} },
+      command: { id: command.id, arguments: '' },
+    });
+    expect(sent.status).toBe(200);
+    await done;
+    const prompt = t.fake.prompts.at(-1);
+    expect(prompt?.command).toBe(template);
+    expect(prompt?.text.includes('先前的退款核验')).toBe(!large);
+    expect(prompt?.text).toContain('/explain');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it('续接隔离模型会话、固定历史范围，并在来源删除后保留交接', async () => {
