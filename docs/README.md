@@ -53,7 +53,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [52-assistant-workspace.md](52-assistant-workspace.md) | 助手工作区 A 版定稿、取消全局模式、项目会话、协作、浏览器与评审修复 | 全员 |
 | [53-assistant-workspace-goal.md](53-assistant-workspace-goal.md) | A 版 Goal 提示词、三批三个 PR 的分工、验收与独立审查交接 | 开发 / 测试 |
 | [54-assistant-workspace-refinement.md](54-assistant-workspace-refinement.md) | 助手工作区复审后的三批改造计划，含十项审查观察、六项体验目标和视觉验收 | 产品 / 开发 / 测试 |
-| [57-unified-main-agent.md](57-unified-main-agent.md) | 主 Agent、工具发现与工作区目标，含[实施记录](design/unified-main-agent/implementation.md) | 产品 / 开发 / 测试 |
+| [57-unified-main-agent.md](57-unified-main-agent.md) | 主 Agent、工具发现与工作区目标，含[实施记录](design/unified-main-agent/implementation.md)和[主线联合验收](design/unified-main-agent/acceptance.md) | 产品 / 开发 / 测试 |
 | [58-personal-workbench.md](58-personal-workbench.md) | 个人工作台详细设计（评审稿）：每日待办/工作志/专题笔记、FTS5、方案 A Markdown 导出、程序确定性活动聚合、模板与可选定时日报周报、按需接入 57 统一主 Agent 与 [V2 极简交互原型](design/personal-workbench/index.html) | 产品 / 开发 / 测试 |
 
 ## 维护规则
