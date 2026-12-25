@@ -310,6 +310,8 @@ MCP 夹具用 `callDeferredTool` / `runDeferredTool` 发起按需业务，用 `c
 
 T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrency=1 live/unified-conversation.test.ts`。普通、仅选项目、Plan、只读、Build 和自定义角色分别核对实际消息、目录、可见工具回执、确认、专业工作、文件与索引。设计讨论记录额外发现开销，不能替用户执行。真实提供方测试不代理带登录信息的 HTTP 请求，完整定义字节另用 `assistant.inventory.oc` 的本机端点对照。
 
+T03 用 `node --test live/unified-recovery-audit.test.ts` 核对计分，再以相同的插件构建运行 `node --test live/unified-recovery.test.ts`。用两个项目各一份真实历史和独立随机的阻塞、次要工单号。核对首轮澄清、次轮指定的项目、报告及阻塞项，不能凭空报号。允许沿用首轮已读的完整回执。两轮之间新增报告的六题查询仍须重新读取。逐轮以首次对外发布的空闲状态区分迟到事件，最后核对原生回复与应用回执。
+
 ### 子会话与回执
 
 用真实 Git 与 SQLite 验证共享写队列、单槽两项委派和一次追问。原目录失效、目标推进、冲突和活动后代须同时核对父树、子树和无关检出。合回后另测清理失败、忽略文件及未应用的暂存内容。模拟断线时保留数据目录并重建服务。分别核对请求、消息的收发者、业务副作用、待办、子会话与结果个数，覆盖回执事件丢失、旧版已完结回合缺委派终态以及同毫秒相邻两轮。

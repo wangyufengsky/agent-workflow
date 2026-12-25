@@ -127,9 +127,23 @@ export async function verifiedReply<T>(
 ) {
   const before = latestTurnId(db, id);
   const entries: TranscriptEntry[] = [];
+  // 同一次观察可以横跨用户轮和多次回传。记录各轮首次公布终态的位置，不让后续刷新移动边界。
+  const idleAt = new Map<number, number>();
   const steps: OpencodeEvent[] = [];
   let check: (() => void) | undefined;
   const offApp = t.app.events.subscribe((event) => {
+    if (event.type === ServerEventType.AssistantUpdated && event.data.id === id) {
+      const turn = event.data.usage.latest;
+      if (
+        !event.data.busy &&
+        turn &&
+        turn.id > before &&
+        turn.endReason === AssistantTurnEvent.Idle &&
+        !idleAt.has(turn.id)
+      )
+        idleAt.set(turn.id, entries.length);
+      return;
+    }
     if (event.type !== ServerEventType.AssistantTranscript || event.data.conversationId !== id) return;
     entries.push(...event.data.entries);
     check?.();
@@ -142,7 +156,6 @@ export async function verifiedReply<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const result = await run();
-    const atIdle = entries.length;
     // 回信与用户输入可能相隔很短，必须在发起用户轮前订阅。回信只认最后一个应用回合的原生消息。
     const turn = source === 'user' ? newUserTurnId(db, id, before) : latestTurnId(db, id);
     assert.ok(turn && turn > before);
@@ -150,6 +163,8 @@ export async function verifiedReply<T>(
     assert.equal(identity.source, source);
     assert.equal(identity.status, AssistantTurnStatus.Completed);
     assert.equal(identity.endReason, AssistantTurnEvent.Idle);
+    const atIdle = idleAt.get(turn);
+    assert.ok(atIdle !== undefined, 'Missing published idle boundary');
     const snapshot = await nativeTurnSnapshot(t, id, identity);
     assert.ok(snapshot.messages.length && snapshot.messages.every((m) => m.info.role !== 'assistant' || !m.info.error));
     await new Promise<void>((resolve, reject) => {
@@ -161,12 +176,13 @@ export async function verifiedReply<T>(
     });
     assert.ok(!entries.some((entry) => entry.kind === TranscriptEntryKind.Error));
     const current = scopedEntries(snapshot, entries);
+    const initial = scopedEntries(snapshot, entries.slice(0, atIdle));
     checkedAttempts(snapshot.tools, current);
     return {
       result,
       entries: current,
-      lateEntries: entries.length - atIdle,
-      atIdle: scopedEntries(snapshot, entries.slice(0, atIdle)),
+      lateEntries: current.length - initial.length,
+      atIdle: initial,
       nativeText: snapshot.texts
         .filter((p) => p.kind === 'text')
         .map((p) => p.text)

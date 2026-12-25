@@ -17,7 +17,7 @@ import { script } from '../packages/server/test/fakes/fake-opencode.ts';
 import { createTestApp } from '../packages/server/test/helpers/app.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { checkedAttempts, errorCode, reconcile } from './assistant-tool-evidence.ts';
-import { workspaceCorrection } from './unified-recovery-audit.ts';
+import { asksWhichReport, hasBlocker, workspaceCorrection } from './unified-recovery-audit.ts';
 import { seedReport } from './unified-recovery-fixture.ts';
 import { ask, conversation } from './unified-turn.ts';
 import { historyCalls, scoreRequests, transcript, unexpectedWrites } from './unified-usage.ts';
@@ -221,6 +221,15 @@ test('单槽用例删除旧会话后，真实助手 MCP 返回对应业务错误
   }
 });
 
+test('澄清要问范围，不能把单方面判断或泛问是否修复计作通过', () => {
+  assert.ok(asksWhichReport('指的是哪个项目、哪次发布？'));
+  assert.ok(asksWhichReport('请提供要看的审查记录 ID。'));
+  assert.ok(asksWhichReport('是退款服务还是对账服务？'));
+  assert.equal(asksWhichReport('已确认是对账服务项目的金额精度问题，需要修复。'), false);
+  assert.equal(asksWhichReport('退款服务的发布有问题。是否继续？'), false);
+  assert.equal(asksWhichReport('请问需要我现在修复这个项目吗？'), false);
+});
+
 test('不同项目的报告经真实 Git、MCP 和 SQLite 保存，重启后只处理指定报告的阻塞项', async () => {
   const temp = redirectTmpdir('aw-recovery-check-');
   try {
@@ -235,6 +244,26 @@ test('不同项目的报告经真实 Git、MCP 和 SQLite 保存，重启后只�
       t = await createTestApp({ dataDir });
       await report.unchanged(t);
       await other.unchanged(t);
+      const id = await conversation(t);
+      t.fake.enqueue(
+        script()
+          .callAppTool(MCP_APP_CALL, { name: 'gitReviews_list', args: { id: report.projectId } })
+          .callAppTool(MCP_APP_CALL, { name: 'gitReviews_get', args: { reviewId: other.reviewId } }),
+      );
+      await ask(t, id, '查看两份审查');
+      const { sessionId, directory } = t.app.services.assistant.contextSource(id);
+      assert.ok(sessionId);
+      const native = await t.app.services.opencode.sessionMessages({ sessionId, directory });
+      const parts = native.flatMap((m) => m.parts.filter((p) => p.type === 'tool'));
+      const { pairs, complete } = reconcile(parts, transcript(t, id));
+      assert.ok(complete);
+      const [list, single] = pairs;
+      assert.ok(list && single);
+      assert.ok(hasBlocker(list, report));
+      assert.ok(hasBlocker(single, other));
+      assert.equal(hasBlocker({ ...list, succeeded: false }, report), false);
+      assert.equal(hasBlocker(list, { ...report, blocker: report.minor }), false);
+      assert.equal(hasBlocker(single, { ...report, blocker: other.blocker }), false);
       const missing = await t.call(getGitReviewOp, { reviewId: 'missing' });
       assert.equal(missing.status, 404);
       assert.equal(missing.raw.json().error.code, ErrorCode.GitReviewNotFound);
