@@ -21,6 +21,7 @@ import {
   InboxKind,
   InboxStatus,
   isFrontendWorkflow,
+  keepsReviewSteps,
   lockedChanges,
   NodeStatus,
   PERF_DIAGNOSE_WORKFLOW_KEY,
@@ -52,6 +53,7 @@ import { SessionPurpose } from '../opencode/index.ts';
 import { planGraphFromSubmission, validateSubmission } from '../plans/index.ts';
 import type { Worktree } from '../worktrees/index.ts';
 import { mergeIntoWorktree } from './tasks.changes.ts';
+import { requiresVersionReviewDiff } from './tasks.code-review.ts';
 import { assertComparisonStepsKept, comparisonPlan } from './tasks.comparison.ts';
 import { collectPerformanceMetrics } from './tasks.performance.ts';
 import type { Task } from './tasks.repo.ts';
@@ -134,7 +136,16 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
     nodes.materialize(materializeInput(task, plan, workflow));
   }
 
-  /** A paused task's plan may change only steps that have not started (09 §2); NODE_NOT_EDITABLE otherwise. */
+  function assertReportStepsKept(task: Task, workflow: WorkflowDTO, graph: PlanGraph): void {
+    assertComparisonStepsKept(workflow, graph, task.comparisonReplay);
+    if (!requiresVersionReviewDiff(workflow)) return;
+    // 已确认计划包含后续追加的返工。待确认草稿本身不能充当判断它是否完整的依据。
+    const original = plans.confirmed(task.id)?.graph ?? workflow.definition.template;
+    if (!original || !keepsReviewSteps(original, graph))
+      throw new AppError(ErrorCode.NodeNotEditable, 'Keep the version review and its revisions in order');
+  }
+
+  /** 暂停时只允许修改尚未启动的步骤（09 §2）。 */
   function assertStartedStepsKept(task: Task, graph: PlanGraph): void {
     const confirmed = plans.confirmed(task.id);
     if (confirmed === undefined) throw new Error(`Paused task ${task.key} has no confirmed plan`);
@@ -622,7 +633,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
         });
       }
       const workflow = workflows.get(task.workflowId);
-      assertComparisonStepsKept(workflow, draft.graph, task.comparisonReplay);
+      assertReportStepsKept(task, workflow, draft.graph);
       if (task.status === TaskStatus.Paused) {
         // Steps may have started finishing since the draft was saved; check again against what runs now.
         assertStartedStepsKept(task, draft.graph);
@@ -668,7 +679,7 @@ export function createTaskLifecycle(deps: TasksServiceDeps, state: TaskState) {
       }
       if (task.status === TaskStatus.Paused) assertStartedStepsKept(task, graph);
       const workflow = workflows.get(task.workflowId);
-      assertComparisonStepsKept(workflow, graph, task.comparisonReplay);
+      assertReportStepsKept(task, workflow, graph);
       const problems = validatePlanGraph(graph, planEditRules(workflow.definition, latest.graph));
       if (problems.length > 0) throw new AppError(ErrorCode.PlanInvalid, 'Plan graph is invalid', { problems });
       return plans.createDraft({

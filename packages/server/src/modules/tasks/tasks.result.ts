@@ -5,8 +5,10 @@ import {
   ErrorCode,
   InboxKind,
   InboxStatus,
+  isCodeReviewStep,
   isFrontendWorkflow,
   isPerformanceVerifyNode,
+  isTaskCodeReview,
   NodeStatus,
   PERF_BASELINE_NODE_KEY,
   PERF_DIAGNOSE_WORKFLOW_KEY,
@@ -18,6 +20,7 @@ import {
 } from '@aw/shared';
 import { diffCommits, runGit } from '../git/index.ts';
 import type { Node } from '../nodes/index.ts';
+import { latestFinishedCodeReview } from './tasks.code-review.ts';
 import { taskDiffBase } from './tasks.diff.ts';
 import { frontendVerified } from './tasks.frontend.ts';
 import { assertCleanDiagnosis } from './tasks.performance.ts';
@@ -56,8 +59,15 @@ export function createTaskResults(deps: TasksServiceDeps, state: TaskState) {
     }));
     const workflow = workflows.get(task.workflowId);
     const report = workflow.deliverable === WorkflowDeliverable.Report;
-    const leaves = new Set(leavesOf(done.map((d) => d.node)).map((n) => n.key));
-    const summarized = report ? nodeSummaries.filter((s) => leaves.has(s.key)) : nodeSummaries;
+    // 跳过中间步骤会让旧审查也成为叶节点。审查只取最近完成的一轮，其他末步仍保留。
+    const review = isTaskCodeReview(workflow) ? latestFinishedCodeReview(steps) : undefined;
+    const summaryKeys = new Set(
+      leavesOf(done.map((d) => d.node))
+        .filter((node) => !review || !isCodeReviewStep(node))
+        .map((node) => node.key),
+    );
+    if (review) summaryKeys.add(review.key);
+    const summarized = report ? nodeSummaries.filter((s) => summaryKeys.has(s.key)) : nodeSummaries;
     const assumed = inbox
       .list({ taskId, kind: InboxKind.Question }, InboxStatus.Resolved)
       .flatMap((item) => (item.response !== null && 'assumed' in item.response ? [item.response.value] : []));

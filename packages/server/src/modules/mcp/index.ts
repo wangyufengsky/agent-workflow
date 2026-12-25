@@ -117,7 +117,7 @@ export function createMcpModule({
   filesDirOf,
   log,
 }: McpModuleDeps) {
-  const guides = createSubmissionGuides(tasks, events, functionalTests.phase);
+  const guides = createSubmissionGuides(tasks, events, functionalTests.phase, designSubmissions);
   const tools: McpToolDefinition[] = [
     getTaskContextTool(tasks, debug, functionalTests),
     guides.tool,
@@ -144,7 +144,7 @@ export function createMcpModule({
     submitBrowserReportTool(tasks),
     submitReviewTool(acceptance),
     askUserTool(tasks),
-    reportProgressTool(attempts, tasks),
+    reportProgressTool(attempts, tasks, guides.reviewDraftSaved),
     dbListConnectionsTool(tasks, knowledge, designSubmissions),
     dbDescribeTool(tasks, knowledge, designSubmissions),
     dbQueryTool(tasks, knowledge),

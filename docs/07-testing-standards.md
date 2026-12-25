@@ -159,6 +159,8 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 - `collaboration-journey.electron.spec.ts` 用空数据目录、真实 OpenCode、脚本模型、临时 Git 项目及本机网站。由用户输入发起两项委派、一次知识问答、一份 PPT 和一个任务。核对完整旅程中的协作数、待处理、来源、任务回跳、网页交还、重启和另一副本删除来源后的业务数据。
 - 旧库用实施前代码在临时目录生成，停机后成套复制数据库、会话和附件。在升级副本检查来源跨页、浏览排除、归档、委派和设置，核对原文件与附件摘要。结构不兼容时，用原版本和同一时点的完整副本验证恢复，单独保留新版本的增量。
 
+版本审查用两个真实起点验证即时纠错、重新读取指引与后续草稿一致。待验收的报告与已完成结论分开，驳回后新草稿不显示旧版。带清单返工时主会话回传摘要须有最新结论和核验意见。功能测试用双服务夹具区分合法缺省、指定非默认目标和拼错目标，检查落库服务、写入规则及拒绝时零副作用。
+
 ## 6. live 测试
 
 Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅使用合成数据。用本机 JDK 17+ 编译转换器，由 Python 3 调用 Java CLI。测试经 ZIP 预览和导入、真实模型自主生成代码、一次具名动作授权、乱序结果重组、文件下载逐格比对，并在新对话重绑模板。覆盖 A 与 C、B 与 D 分别写 E 和 F，以及真正的 AC 与 BD 两列写 EF 的宽表。宽表用相差 1 的超大整数文本检查精度。另测跨工作簿主键关联与整数汇总。在文档任务中绑定同一 Skill，首版提交后批注修订一格，独立下载前后版本核验，禁止重复调用转换动作。桌面端先 `pnpm build`，再执行 `pnpm exec playwright test excel-script.electron --project electron`。工作簿及回执在 `live/reports/excel-script/`，桌面截图在 `screenshots/electron/excel-script/`。
@@ -176,6 +178,7 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 - 团队 `live/team.live.test.ts`（T-04、T-06）：`ts-stats` 上一位成员的两个提交，真实模型生成成员分析，断言分析完成、报告引用的都是这位成员的提交并通过校验；助手在团队页被问「近 30 天谁提交最多？谁表现最好？」，断言调用了 `team_summary`、回复含成员名，回复写到 `live/reports/team-assistant-<时间>.json` 供人看是否打分排名；再让助手分析一位成员、确认卡片后真实模型分析，结束后断言助手转述了报告并附成员页链接（`team-assistant-analysis-<时间>.json`）。
 - 应用助手 `live/assistant.live.test.ts`（A-09）：让助手查明天的日期并列出项目，断言调用了 `get_current_time` 与 `projects_list`、回复含明天的日期与项目名，报告写到 `live/reports/assistant-<时间>.json`。
 - 助手画图 `live/assistant-charts.live.test.ts`（V-06，35 §10）：三位成员（3 / 2 / 1 个提交）的仓库，让助手统计最近 30 天每个成员的提交数并画柱状图，断言调用了 `team_summary` 与 `show_chart`、柱状图里各成员的数值与提交历史一致；再让它把内置「修 Bug」流程画成流程图，断言调用了 `show_flowchart` 且至少 3 个节点、2 条连线。报告写到 `live/reports/assistant-charts-<时间>.json`。
+- 双服务验收 `live/assistant-project-compound.live.test.ts` 检查指定 IDEA 组合的配置指纹与目标服务，批准前仅有一个请求。两项服务均就绪后验证真实 HTTP 状态、返回字段及报告。`assistant.tool-guides.methods.int.test.ts` 同时检查有无创建权限时的引导。
 - 功能测试 `live/functional-testing.live.test.ts`：导入原用例，用已提交的 OpenAPI 契约纠正转写字段后复测，保留另一个真实失败，核对 Skill、各阶段工具、报告计数和版本。
 - 文档处理 `live/document-processing.live.test.ts`：应用助手和任务评审员分别委派对原附件的条款提取，两端都检查工具回执和结果中的随机条款编号。
 - 识图（U-04，`live/image-analysis.live.test.ts`）：把随机错误码写进 Chromium 生成的 PNG，用纯文本模型提问，断言通过图像处理员返回同一错误码。默认使用 `opencode-go/glm-5.3` 发起，由 `opencode-go/deepseek-v4.1-flash` 读图；可用 `AW_LIVE_TEXT_MODEL`、`AW_LIVE_IMAGE_MODEL` 指定其他模型。
@@ -286,6 +289,8 @@ Excel 脚本验收运行 `pnpm test:live live/excel-script.live.test.ts`。仅�
 
 ### 正式任务检出回归
 
+`assistant.project-starts.int.test.ts` 在通用、项目和独立开发会话中核对正式任务、批量、拆解、定时任务的项目。无绑定、页面与会话不一致、空值、错名和显式越界分别验收。检查批准对象、独立基准及三份真实检出。子会话另检跨项目委派。
+
 交付到另一棵检出时，用含相同提交和分支的独立克隆分别在预检前、进入合并后替换原路径。验证两仓库的分支、文件、索引和任务状态，另测合法链接检出、工作台复核期间切换分支和临时目标被替换后的清理。
 
 在同一 SHA 换分支、旧侧游离到另一提交、修改 Git 回链、抢占保留分支和恢复路径。验证拒绝放行、可拒绝原审批、其他任务继续。交付等待期间分别更换来源提交、写未跟踪文件、切换目标分支与修改索引。检查实际提交、目录、索引及错误状态。变基正例还要核对工作树移除和分支清理。
@@ -349,3 +354,13 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 工作区阅读与分屏回归使用 `workspace-acceptance.browser.spec.ts` 和 `workspace-results.browser.spec.ts`。保留与新建入口同名的历史，展开长列表后分别确认两者。最小窗口以键盘打开 PPT 封面编辑器，标题与保存按钮完整可见。切页、保存与全屏切换按原页分别核对草稿。
 
 外部 MCP 用隔离 SQLite、临时目录、真实 stdio 与本机 HTTP 清单检查旧库绑定、父级撤权、同名服务换目录或目标、清单竞争与分支间的独立授权。原生会话创建时暂停，改变授权，核对请求送达时的真实权限。用 OpenCode 本机端点逐轮比较工具定义字节与插件预算，同时检查连接身份、取消、媒体的会话归属和退出后的模型槽。真实 Electron 在工具页切换角色，验证停用与保留其他授权。
+
+正式任务的审查流程用 `tasks.code-review.int.test.ts` 核对实际交给评审员的步骤含有方法名称、错误位置被拒和有效发现落库。用临时 Git 仓库核对指定其他分支、任务启动后基础分支推进、草稿纠错与按反馈修订。用冻结的旧版定义和自定义副本检查提交方式不变。
+
+用 `tasks.version-review.int.test.ts` 验证编辑计划可保留审查并增补工作，替换审查和跳过首审、返工均被拒，重试后提交新的报告。`pro-plan.browser.spec.ts` 检查撤销删除和两种主题下的校验反馈，失败的审查只能重跑。普通步骤保留跳过能力。版本审查提交漏填摘要时，不得把仅通过格式校验的 SHA 记作已验证起点。
+
+真实版本审查另在 `live/workflows.live.test.ts` 核对成功的原生 Skill 回执，与任务检出上的 Git 起点和终点逐一比对，只报告修改过的文件。
+
+项目设计的单章生成覆盖普通与内置交易模板。通过 MCP 传错章节后，核对新查询与拒绝结果中的示例仍指向原目标。临时源码与示例对应，提交后读回章节、源码、图和引用。退款样例按手选与 AI 大纲两条路径检查档案有证据、关联自己章节的非空独立业务流程图，不能把调用外部网关推断成已实现资源事务。
+
+多章交易大纲另覆盖自定章重复认领文件的拒绝、重查指引和后续改写。移除重复归属后，交易、关联图和引用必须保留。生成中项目失效时检验原业务错误码。

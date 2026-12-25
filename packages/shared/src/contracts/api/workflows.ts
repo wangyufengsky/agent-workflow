@@ -86,11 +86,13 @@ export type WorkflowSummaryDTO = z.infer<typeof workflowSummarySchema>;
 export const workflowSchema = workflowSummarySchema.extend({ definition: workflowDefinitionSchema });
 export type WorkflowDTO = z.infer<typeof workflowSchema>;
 
+const editableDefinition = workflowDefinitionSchema.omit({ reviewScope: true });
+
 export const updateWorkflowRequestSchema = z.object({
   id: z.string(),
   name: z.string().trim().min(1).optional(),
   description: z.string().optional(),
-  definition: workflowDefinitionSchema.optional(),
+  definition: editableDefinition.optional(),
 });
 export type UpdateWorkflowRequest = z.infer<typeof updateWorkflowRequestSchema>;
 
@@ -103,7 +105,7 @@ export const createWorkflowRequestSchema = z
     description: z.string().optional(),
     planning: workflowPlanningSchema.optional(),
     deliverable: workflowDeliverableSchema.optional(),
-    definition: workflowDefinitionSchema.optional(),
+    definition: editableDefinition.optional(),
   })
   .superRefine(requireNewOrCopy(['planning', 'deliverable', 'definition']));
 export type CreateWorkflowRequest = z.infer<typeof createWorkflowRequestSchema>;
@@ -111,7 +113,7 @@ export type CreateWorkflowRequest = z.infer<typeof createWorkflowRequestSchema>;
 /** `POST /workflows/validate`: the editor's check before saving. */
 export const validateWorkflowRequestSchema = z.object({
   planning: workflowPlanningSchema,
-  definition: workflowDefinitionSchema,
+  definition: editableDefinition,
 });
 export const validateWorkflowResponseSchema = z.object({ problems: z.array(workflowProblemSchema) });
 export type ValidateWorkflowResponse = z.infer<typeof validateWorkflowResponseSchema>;

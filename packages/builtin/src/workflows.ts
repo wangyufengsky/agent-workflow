@@ -78,8 +78,7 @@ const finalVerify = (instructions: string, focus: string) => ({
   position: RequiredStepPosition.Last,
 });
 
-const reviewReading =
-  '用 read（filePath、offset、limit）读取正在核对的具体代码段。每确认一处问题，就用 agent-workflow_report_progress 附带 code_review，给出完整 scope 和截至当前的 findings（含具体行号）；任务页会按行展示。最后用 agent-workflow_submit_result 提交完整 code_review 和 summary。';
+const reviewReading = `读取任务上下文后，用 skill 工具加载 ${SkillName.CodeReview}，按本步范围审查。用 read（filePath、offset、limit）核对具体代码段。按本步 agent-workflow_get_submission_guide 的约定交付。未开放 code_review 时只提交 summary，写明完整结论。允许 code_review 时，每确认一处问题用 agent-workflow_report_progress 提交完整 scope 和截至当前的 findings（含行号），最后用 agent-workflow_submit_result 提交完整 code_review 和 summary。`;
 
 /** A read-only workflow of one reviewer step whose report is the task's result. */
 const reportOnly = (key: string, title: string, instructions: string) => ({
@@ -285,7 +284,7 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
       [
         reviewReading,
         '按需求描述的范围审查代码。先解析并记录实际读取的完整 Git 提交 SHA，基于这些提交读取文件和差异。',
-        '调用 agent-workflow_submit_result，summary 写审查结论，code_review 给出 scope 和 findings。审查分支或提交区间用 diff，填写比较的 from 和 to；目录或全仓库审查用 files，填写 commit 及仓库相对 directory（全仓库传空串）。',
+        'summary 写审查结论。如本步允许 code_review，给出 scope 和 findings。审查分支或提交区间用 diff，填写比较的 from 和 to；目录或全仓库审查用 files，填写 commit 及仓库相对 directory（全仓库传空串）。',
         '每条问题给出严重程度、类别、仓库相对路径、行号或范围、影响及建议。差异中的删除行用 old 侧，其余用 new 侧。只报告能在审查版本中验证的问题；没有发现时提交空数组。',
       ].join('\n'),
     ),
@@ -373,19 +372,22 @@ export const BUILTIN_WORKFLOWS: readonly BuiltinWorkflow[] = [
     description: '对比当前版本与指定日期或提交时的版本，只审查这段时间新增与修改的代码',
     planning: WorkflowPlanning.Fixed,
     deliverable: WorkflowDeliverable.Report,
-    definition: reportOnly(
-      'review',
-      '版本比对审查',
-      [
-        reviewReading,
-        '对比任务基础分支的当前版本（HEAD）与需求中指定的起点，只审查这段时间新增与修改的代码。',
-        '1. 确定起点：需求写的是日期时，用 `git log --first-parent --before="<日期> 00:00" -1 --format=%H HEAD` 找到那天开始前的最后一个提交；写的是提交、标签或分支时直接用它。',
-        '2. 用 `git diff --stat <起点> HEAD` 与 `git diff <起点> HEAD` 阅读改动，用 `git log --first-parent --format="%h %ad %s" --date=short <起点>..HEAD` 了解每次改动的目的（提交数也从这里数），需要时读改动周围的代码。',
-        '只用 `git log`、`git diff`、`git show` 与读文件，一次运行一条命令，不用管道串联；其他 git 命令会打断用户请求许可。',
-        '3. 在 summary 开头写明比对范围：起点（提交、日期、标题）、终点（HEAD）、提交数与改动文件数；然后产出问题清单，每条写明严重程度（blocker / major / minor）、位置（文件与行）、说明与修改建议。',
-        '只报这段时间引入的真实问题，起点之前就存在的问题不报，不提风格偏好。',
-      ].join('\n'),
-    ),
+    definition: {
+      reviewScope: 'diff',
+      ...reportOnly(
+        TASK_CODE_REVIEW_NODE_KEY,
+        '版本比对审查',
+        [
+          reviewReading,
+          '终点固定为 get_task_context 返回的 workspace.baseCommit，只审查需求指定的起点到该终点之间的改动。',
+          '1. 需求写的是日期时，用 `git log --first-parent --before="<日期> 00:00" -1 --format=%H <终点>` 找到那天开始前的最后一个提交。写的是提交、标签或分支时，用 `git log -1 --format=%H <指定版本>` 核实起点。无法确定时向用户确认，不能猜测。',
+          '2. 用 `git diff --stat <起点> <终点>` 与 `git diff <起点> <终点>` 阅读改动，用 `git log --first-parent --format="%h %ad %s" --date=short <起点>..<终点>` 了解每次改动的目的并统计提交数。需要时读改动周围的代码。',
+          '只用 `git log`、`git diff`、`git show` 与读文件，一次运行一条命令，不用管道串联。其他 git 命令会打断用户请求许可。',
+          '3. 在 summary 开头写明起点（提交、日期、标题）、终点、提交数与改动文件数。问题清单每条写明严重程度（blocker / major / minor）、位置（文件与行）、说明与修改建议。',
+          '本步允许 code_review 时，草稿和终稿的 code_review.scope 均用 diff，from 和 to 分别填起点与终点的完整 SHA。只报告这段差异引入的问题，优先定位到改动行。未修改的文件只能作佐证，不报既有问题或风格偏好。',
+        ].join('\n'),
+      ),
+    },
   },
   {
     key: BuiltinWorkflowKey.SecurityReview,

@@ -83,18 +83,21 @@ import type { GuideDefinition } from './assistant.tool-guides.types.ts';
 
 const DELIVERY_GUIDE = `For acceptance or delivery readiness questions, use app_tools describe with "${SkillName.TaskDelivery}" before answering, including for a draft.`;
 
+export const FUNCTIONAL_TASK_GUIDE =
+  'For a new HTTP or functional acceptance test, describe task-create and use tasks_create with functionalTest. A module trial does not run the requested HTTP assertions.';
+
 export const TASKS_GUIDES: readonly GuideDefinition[] = [
   {
     name: 'task-create',
-    description: 'Turn requirements into a formal workflow task',
+    description: 'Create a workflow task or start a functional test for a target service',
     aliases:
-      '新建任务 发起任务 创建任务 草稿 先别启动 只保存 怎么提需求 拆需求 功能测试 浏览器测试 性能优化 验收标准 选择工作流 requirement create task save draft functional test',
+      '新建任务 发起任务 创建任务 草稿 先别启动 只保存 怎么提需求 拆需求 功能测试 浏览器测试 性能优化 验收标准 选择工作流 接口验收 组合验收 requirement create task save draft functional test compound http',
     tools: [createTaskOp],
     support: [getProjectModulesOp, listWorkflowsOp],
     tips: [
       [
         createTaskOp,
-        'Create a formal task only on request. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor an ordinary development task use app_call with name workflows_list and args {} to choose a workflow. A clear request needs no preliminary shell or file inspection.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
+        'Create a formal task only on request. Omit projectId for this conversation’s project. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor an ordinary development task use app_call with name workflows_list and args {} to choose a workflow. A clear request needs no preliminary shell or file inspection.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
       ],
     ],
     fields: {
@@ -237,7 +240,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         functionalTestReadOp,
-        'Cite the saved run, case version and failing assertion. Separate an observed failing endpoint from a suspected cause and mask log details.',
+        `Cite the saved run, case version and failing assertion. Separate an observed failing endpoint from a suspected cause and mask log details.\n${FUNCTIONAL_TASK_GUIDE}`,
       ],
       [
         functionalTestReportReadOp,

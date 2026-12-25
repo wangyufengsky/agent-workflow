@@ -1,13 +1,18 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import {
+  AssistantConfirmationStatus,
   AssistantPage,
   type AssistantPageRef,
   AssistantTurnStatus,
+  assistantToolName,
+  confirmAssistantCallOp,
+  listConfirmationsOp,
   MCP_APP_CALL,
   MCP_APP_TOOLS,
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
+  type OperationContract,
   ServerEventType,
   sendAssistantMessageOp,
 } from '@aw/shared';
@@ -21,12 +26,11 @@ import { callTool, type ToolOutcome } from './mcp.ts';
 
 type TestTurn = { text?: string; context?: AssistantPageRef };
 
-/** 给隔离的用例发起真实用户回合。按服务端绑定的会话取唯一一次调用，不能让专员或自动回传代答。 */
-async function run(
+/** 给隔离的用例发起真实用户回合。只取服务端绑定的会话调用，不能让专员或自动回传代答。 */
+export async function runAssistantTurn(
   t: TestApp,
   id: string,
   step: FakeScript,
-  entry: string,
   { text = '执行本轮指定操作', context = { page: AssistantPage.Home, params: {} } }: TestTurn = {},
 ) {
   const { assistant } = t.app.services;
@@ -42,7 +46,11 @@ async function run(
   assert.equal(done.usage.latest.status, AssistantTurnStatus.Completed);
   const { sessionId } = assistant.contextSource(id);
   assert.ok(sessionId);
-  const calls = t.fake.toolCalls.slice(before).filter((c) => c.sessionId === sessionId);
+  return t.fake.toolCalls.slice(before).filter((c) => c.sessionId === sessionId);
+}
+
+async function run(t: TestApp, id: string, step: FakeScript, entry: string, turn: TestTurn = {}) {
+  const calls = await runAssistantTurn(t, id, step, turn);
   assert.equal(calls.length, 1);
   const [call] = calls;
   assert.ok(call && call.name === entry);
@@ -59,6 +67,37 @@ export async function runDeferredTool(
   const call = await run(t, id, script().callDeferredTool(name, args), MCP_APP_CALL, turn);
   assert.equal(call.requestedName, name);
   return { isError: call.isError, body: z.record(z.string(), z.unknown()).parse(call.result) };
+}
+
+export async function pendingApprovals(t: TestApp, id: string) {
+  const { body } = await t.call(listConfirmationsOp, { id });
+  return body.items.filter((card) => card.status === AssistantConfirmationStatus.Pending);
+}
+
+/** 核对唯一待批操作与目标。将批准留给用例，便于先检查写入前状态和订阅后续事件。 */
+export async function requestApproval<I extends z.ZodObject, O extends z.ZodType>(
+  t: TestApp,
+  id: string,
+  operation: OperationContract<I, O>,
+  input: z.input<I>,
+  turn: TestTurn,
+) {
+  const call = await runDeferredTool(t, id, assistantToolName(operation.id), input, turn);
+  assert.equal(call.isError, false, JSON.stringify(call.body));
+  assert.equal(call.body.status, 'needs_confirmation');
+  const cards = await pendingApprovals(t, id);
+  assert.equal(cards.length, 1);
+  const [card] = cards;
+  assert.ok(card);
+  assert.equal(card.id, call.body.confirmation_id);
+  assert.equal(card.operationId, operation.id);
+  assert.partialDeepStrictEqual(card.input, input);
+  return async () => {
+    const { body } = await t.call(confirmAssistantCallOp, { id: card.id });
+    assert.ok(body.result?.ok, JSON.stringify(body.result));
+    await t.fake.settled();
+    return operation.output.parse(body.result.output);
+  };
 }
 
 export async function describeTool(t: TestApp, id: string, name: string) {

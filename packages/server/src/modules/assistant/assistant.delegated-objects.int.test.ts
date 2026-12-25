@@ -75,6 +75,23 @@ it('相同项目的草稿沿用原审批，双项目比较、未关联库和待�
   expect((await t.call(listTasksOp, {})).body.items).toHaveLength(1);
 });
 
+it('子会话省略项目只补齐自身授权的项目，显式越界仍在读取基准前拒绝', async () => {
+  const task = { workflowId: await workflowId(t, 'bugfix'), requirement: '只建草稿', start: false };
+  const { calls, cards } = await delegate(
+    script()
+      .callDeferredTool('tasks_create', { ...task, projectId: other })
+      .callDeferredTool('tasks_create', { ...task, projectId: 'missing-project' })
+      .callDeferredTool('tasks_create', task),
+  );
+  expect(calls).toMatchObject([
+    denied,
+    denied,
+    { isError: false, result: { project: { id: projectId }, status: TaskStatus.Draft } },
+  ]);
+  expect(cards).toEqual([]);
+  expect((await t.call(listTasksOp, {})).body.items).toHaveLength(1);
+});
+
 it('交付保留任务的基准，项目设置和其他工作区的写入不能借用子会话的完全访问', async () => {
   const mine = await draft(projectId);
   const theirs = await draft(other);

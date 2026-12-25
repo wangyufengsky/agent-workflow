@@ -117,6 +117,8 @@ opencode 检测：设置 `opencode.binaryPath` 非空时只用该路径，否则
 | PUT | `/roles/:id` | `{ name?, description?, prompt?, model? }`；内置 409 `ROLE_READONLY` |
 | DELETE | `/roles/:id` | 内置 409 `ROLE_READONLY`；被列出的流程（最新版本的允许角色、规划者、必经步骤、模板）引用，或被任务的步骤与会话使用过 → 409 `ROLE_IN_USE`；成功 204 |
 
+内置版本比对的流程详情可以返回 `definition.reviewScope: "diff"`。该声明随任务引用的版本固定，创建、复制和编辑自定义流程均不保存它。对应任务详情的 `codeReview.requireDiff` 为 `true`，其他任务省略此字段。保存和确认调整后的计划须保留主审查与历次返工的标识、类型及相对顺序。破坏此约束或跳过上述步骤返回 409 `NODE_NOT_EDITABLE`。
+
 删除流程与角色需要知道任务的使用情况，由 tasks 模块实现（同删除项目）。
 
 ## 5. 任务
@@ -218,7 +220,7 @@ type TaskDetailDTO = {
 };
 ```
 
-文档与表格、详细设计、需求拆解的任务详情通过 `artifact` 提供可预览版本及标注历史。仓库文档版本按文件独立编号，记录 `repository.path` 与 `repository.commit`，重命名时用 `repository.originalPath` 关联历史。标注绑定所选文档的最新版本，交付使用任务整体的最新快照 ID 并核对每份文档。修订提交删除的文档保留历史快照，交付时核对该路径仍为删除状态。代码审查、版本比对审查和安全审查通过 `codeReview` 提供总结和结构化报告。编写中可带 `draft`（当前尝试最近一次通过定位校验的完整报告）。方案设计通过 `proposal.text` 提供当前正文，初始为 null，提交后使用步骤提交的正文。审查报告的每条发现带验证后的文件路径与提交；历史文字报告的 `report` 为 null。预览用 `GET /tasks/:id/artifacts/:versionId?sheet=`，原件用同路径的 `/raw`，下轮修改用 `POST /tasks/:id/revise-artifact`（`versionId` 和 `notes`），见 [39 §8.4](39-office-files.md#84-文档与表格任务工作台)。
+文档与表格、详细设计、需求拆解的任务详情通过 `artifact` 提供可预览版本及标注历史。仓库文档版本按文件独立编号，记录 `repository.path` 与 `repository.commit`，重命名时用 `repository.originalPath` 关联历史。标注绑定所选文档的最新版本，交付使用任务整体的最新快照 ID 并核对每份文档。修订提交删除的文档保留历史快照，交付时核对该路径仍为删除状态。代码审查、版本比对审查和安全审查通过 `codeReview` 提供总结和结构化报告。编写中 `draft` 只取当前执行尝试最近一次通过定位校验的报告。自动检查或等待人工验收时，`draft` 展示本次提交的完整报告。驳回后不重用它。验收完成前 `report` 和 `summary` 仍是最近完成的结果。方案设计通过 `proposal.text` 提供当前正文，初始为 null，提交后使用步骤提交的正文。审查报告的每条发现带验证后的文件路径与提交；历史文字报告的 `report` 为 null。预览用 `GET /tasks/:id/artifacts/:versionId?sheet=`，原件用同路径的 `/raw`，下轮修改用 `POST /tasks/:id/revise-artifact`（`versionId` 和 `notes`），见 [39 §8.4](39-office-files.md#84-文档与表格任务工作台)。
 
 详细设计和需求拆解的文档预览在编写或修订步骤运行期间读取 `GET /tasks/:id/nodes/:nodeId/document-draft`。返回 `{ draft: null }` 或 `{ draft: { path, text, truncated } }`。可选查询参数 `path` 定位到已改动的指定文件，省略时选最近编辑的文档。草稿来自任务工作区中已写入的 Markdown 或纯文本，正式版本仍由步骤提交产生。
 
@@ -259,7 +261,7 @@ type ReviewCommentsDTO = {
 | GET | `/tasks/:id/plans/:version` | 某版本完整内容 |
 | POST | `/tasks/:id/plan/confirm` | `{ version }`；`plan_review → running`，或暂停调整中确认草稿（重新物化，见 09 §2；任务保持 `paused`，已开始的节点期间被改动 409 `NODE_NOT_EDITABLE`）。`version` 不是当前草稿 → 409 `PLAN_VERSION_CONFLICT` |
 | POST | `/tasks/:id/plan/replan` | `{ feedback }`；`plan_review → planning`（AI 在原规划会话中按反馈修改） |
-| PUT | `/tasks/:id/plan/draft` | `{ baseVersion, graph }`；用户编辑产生新草稿版本（`source=user`，沿用基础版本的说明与假设，取代原草稿）。`plan_review` 时任意编辑（「需要你处理」中的确认确认的是当前草稿）；`paused` 时只能改动、删除未开始的节点（`details.nodes` 列出被改动的已开始节点），否则 409 `NODE_NOT_EDITABLE`；`baseVersion` 不是最新版本 → 409 `PLAN_VERSION_CONFLICT`；其他状态 409 `STATE_TRANSITION_INVALID`。校验与计划画布相同：`validatePlanGraph(graph, planEditRules(definition, base))`（允许角色另含计划中已有的角色，如系统节点的 developer），失败 400 `PLAN_INVALID`。返回新 `PlanDTO` |
+| PUT | `/tasks/:id/plan/draft` | `{ baseVersion, graph }`；用户编辑产生新草稿版本（`source=user`，沿用基础版本的说明与假设，取代原草稿）。`plan_review` 时可编辑非固定部分（「需要你处理」中的确认确认的是当前草稿）；`paused` 时只能改动、删除未开始的节点（`details.nodes` 列出被改动的已开始节点），否则 409 `NODE_NOT_EDITABLE`；`baseVersion` 不是最新版本 → 409 `PLAN_VERSION_CONFLICT`；其他状态 409 `STATE_TRANSITION_INVALID`。校验与计划画布相同：`validatePlanGraph(graph, planEditRules(definition, base))`（允许角色另含计划中已有的角色，如系统节点的 developer），失败 400 `PLAN_INVALID`。返回新 `PlanDTO` |
 | GET | `/tasks/:id/nodes/:nodeId` | `NodeDetailDTO`：定义、状态、结果、检查结果、尝试列表、提交 sha、本节点 diff 统计 |
 | GET | `/tasks/:id/nodes/:nodeId/diff` | 本节点提交的 diff 文件列表 `DiffDTO`（`commit_sha^..commit_sha`，在项目仓库中读取，worktree 删除后仍可用）；没有提交的节点 `{ base: null, files: [] }` |
 | GET | `/tasks/:id/nodes/:nodeId/diff/file?path=` | 本节点提交中单文件的 unified diff `FileDiffDTO`；没有提交 → 404 `NOT_FOUND` |
@@ -993,6 +995,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由服务器从当前会话和委派记录派生，不接受输入中的权限或过滤器。超出范围返回现有 `ASSISTANT_DELEGATION_SCOPE` 错误。对单次授权的确认，`alwaysAllow: true` 返回校验失败且不消费原卡。
 
 ### 正式任务检出的复核
+
+任务、批次、需求拆解和定时任务的创建接口仍要求 `projectId`。助手在进入业务操作前补齐的项目会出现在确认输入中。
 
 现有任务和节点接口沿任务记录定位。工作树身份、登记分支或比对旧侧失效时报 `ASSISTANT_WORKSPACE_UNAVAILABLE`。PR 反馈恢复时保留分支已检出返回 `GIT_BRANCH_IN_USE`。拒绝操作与历史输出不需要恢复对目录的写权限。交付成功与自动移除结果分别读取任务和工作树状态。
 

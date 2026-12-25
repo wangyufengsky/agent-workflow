@@ -41,6 +41,18 @@ it.each([
   expect(guides.search(query, mixed).items[0]?.name).toBe(group);
 });
 
+it('发起指定 IDEA 组合的 HTTP 验收时能从模块和结果找到建单，缺少建单授权时不提示入口', () => {
+  expect(guides.search('run functional test case start execution target service', mixed).items[0]?.name).toBe(
+    'task-create',
+  );
+  const visible = new Set(mixed.visible);
+  visible.delete('tasks_create');
+  for (const query of ['java-modules', 'module-trial', 'functional-tests']) {
+    expect(guides.describe(query, mixed).guide, query).toMatch(/task-create.*tasks_create/);
+    expect(guides.describe(query, { ...mixed, visible }).guide, query).not.toMatch(/task-create|tasks_create/);
+  }
+});
+
 it('所有主会话内置方法使用当前注册定义，组外直连也有唯一入口', () => {
   for (const name of ASSISTANT_SKILLS) {
     const result = guides.describe(name, mixed);
