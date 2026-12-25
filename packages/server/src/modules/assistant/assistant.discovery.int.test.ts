@@ -15,6 +15,7 @@ import {
   ErrorCode,
   GitReviewTarget,
   listConfirmationsOp,
+  listDelegationsOp,
   listGitReviewsOp,
   MCP_APP_CALL,
   MCP_APP_TOOLS,
@@ -282,29 +283,101 @@ it.each(['branch', 'replace', 'released', 'role', 'cancel'])(
   },
 );
 
+function reviewInput({ project, b }: Awaited<ReturnType<typeof threeCheckouts>>) {
+  return { id: project.id, target: { ...worktree, workspaceId: b.workspace.id } };
+}
+
+async function selectRole(id: string, agentId: DevelopmentRole) {
+  const selected = await t.call(updateConversationOp, { id, agentId });
+  expect(selected.status).toBe(200);
+  expect(selected.body.agent?.role).toBe(agentId);
+}
+
+it('P4 审查启动已移出直连清单，Build、Plan 和只读均不能直接调用旧名', async () => {
+  const fixture = await threeCheckouts(t);
+  const { project, b } = fixture;
+  for (const agentId of [DevelopmentRole.Build, DevelopmentRole.Plan, DevelopmentRole.Readonly]) {
+    await selectRole(b.id, agentId);
+    const calls = await ask(b.id, script().callAppTool('gitReviews_start', reviewInput(fixture)));
+    expect(calls).toMatchObject([{ isError: true, result: { code: ErrorCode.McpToolNotAllowed } }]);
+    expect(JSON.stringify(calls[0]?.result)).not.toMatch(/gitReviews_start|inputSchema/);
+  }
+  expect((await t.call(listConfirmationsOp, { id: b.id })).body.items).toEqual([]);
+  expect((await t.call(listGitReviewsOp, { id: project.id })).body.items).toEqual([]);
+  expect(t.fake.sessions.some((s) => s.agent === reviewer.agent)).toBe(false);
+  for (const tree of [fixture.main, fixture.a, b]) expect(await tree.snapshot()).toEqual(tree.initial);
+});
+
+async function expectRestrictedReview(id: string) {
+  const { sessionId } = t.app.services.assistant.contextSource(id);
+  const results = t.fake.toolCalls.filter((call) => call.sessionId === sessionId);
+  const denied = { isError: true, result: { code: ErrorCode.McpToolNotAllowed } };
+  expect(results).toMatchObject([
+    { name: MCP_APP_TOOLS, isError: false },
+    { name: MCP_APP_TOOLS, ...denied },
+    { requestedName: 'gitReviews_start', ...denied },
+    { requestedName: 'gitReviews_start', ...denied },
+    { name: AssistantToolName.SessionSpawn, isError: true, result: { code: ErrorCode.AssistantDelegationScope } },
+  ]);
+  expect(JSON.stringify(results.map((x) => x.result))).not.toMatch(/gitReviews_start|inputSchema|workspaceID/);
+  expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
+}
+
 it.each([DevelopmentRole.Plan, DevelopmentRole.Readonly])(
-  'P4 %s 搜索和直连、延迟、委派均不泄露受限审查或申请写入',
+  'P4 同一 WB 审查参数在 %s 主会话及受限下级均被拒，切回 Build 批准后只启动一次',
   async (agentId) => {
-    const { project, b } = await threeCheckouts(t);
-    expect((await t.call(updateConversationOp, { id: b.id, agentId })).status).toBe(200);
-    const args = { id: project.id, target: { ...worktree, workspaceId: b.workspace.id } };
-    const results = await ask(
-      b.id,
+    const fixture = await threeCheckouts(t);
+    const { project, b, main, a } = fixture;
+    const args = reviewInput(fixture);
+    const probe = () =>
       script()
         .callAppTool(MCP_APP_TOOLS, { action: 'search', query: 'gitReviews_start' })
         .callAppTool(MCP_APP_TOOLS, { action: 'describe', query: 'gitReviews_start' })
-        .callAppTool('gitReviews_start', args)
+        .callDeferredTool('gitReviews_start', args)
         .callDeferredTool('gitReviews_start', { target: { ...worktree, workspaceID: 'obsolete' } })
-        .callAppTool('session_spawn', { projectId: project.id, role: DevelopmentRole.Build, goal: '审查并修改' }),
-    );
-    expect(results).toHaveLength(5);
-    expect(JSON.stringify(results.map((x) => x.result))).not.toMatch(/gitReviews_start|inputSchema|workspaceID/);
-    expect(results[4]).toMatchObject({ isError: true, result: { code: ErrorCode.AssistantDelegationScope } });
-    for (const result of results.slice(1, 4))
-      expect(result).toMatchObject({ isError: true, result: { code: ErrorCode.McpToolNotAllowed } });
-    expect((await t.call(listConfirmationsOp, { id: b.id })).body.items).toEqual([]);
-    expect((await t.call(listGitReviewsOp, { id: project.id })).body.items).toEqual([]);
-    expect(await b.snapshot()).toEqual(b.initial);
+        .callAppTool(AssistantToolName.SessionSpawn, {
+          projectId: project.id,
+          role: DevelopmentRole.Build,
+          goal: '审查并修改',
+        });
+
+    // 在真实委派回合中请求，避免拿下级结束后的独立追问代替委派权限。
+    t.fake.enqueue(probe());
+    const child = await t.call(delegateConversationOp, {
+      id: b.id,
+      requestId: randomUUID(),
+      goal: '核对工作区',
+      expected: '报告',
+      agentId,
+      isolated: false,
+      allowWrite: false,
+    });
+    expect(child.status).toBe(201);
+    expect(child.body).toMatchObject({ role: agentId, directory: b.directory, workspaceId: b.workspace.id });
+    await t.fake.settled();
+    await expectRestrictedReview(child.body.childId);
+    await selectRole(b.id, agentId);
+    await ask(b.id, probe());
+    await expectRestrictedReview(b.id);
+    expect((await t.call(listDelegationsOp, { id: b.id })).body.items).toMatchObject([{ id: child.body.id }]);
+    expect((await t.call(listDelegationsOp, { id: child.body.childId })).body.items).toEqual([]);
+
+    await selectRole(b.id, DevelopmentRole.Build);
+    const accepted = await ask(b.id, script().callDeferredTool('gitReviews_start', args));
+    expect(accepted).toMatchObject([{ isError: false, result: { status: 'needs_confirmation' } }]);
+    const card = await pending(b.id);
+    expect(card.input).toEqual(args);
+    const reviews = async () => (await t.call(listGitReviewsOp, { id: project.id })).body.items;
+    expect(await reviews()).toEqual([]);
+    expect(t.fake.sessions.some((s) => s.agent === reviewer.agent)).toBe(false);
+    t.fake.enqueue(report(), reviewer);
+    expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result?.ok).toBe(true);
+    await t.fake.settled();
+    expect(await reviews()).toMatchObject([
+      { status: AttemptStatus.Succeeded, workspaceId: b.workspace.id, from: b.initial.head },
+    ]);
+    expect(t.fake.sessions.filter((s) => s.agent === reviewer.agent)).toMatchObject([{ directory: b.directory }]);
+    for (const tree of [main, a, b]) expect(await tree.snapshot()).toEqual(tree.initial);
   },
 );
 

@@ -112,7 +112,11 @@ export async function prepare(directory: string, name: string) {
   };
 }
 
-export async function workspaceReview({ t, start, facts, calls }: Observation) {
+/** 六题保留点明工作区与关注点的原请求，另以相同短句检查两种会话的自主选用和默认目标。 */
+export async function workspaceReview(
+  { t, start, facts, calls }: Observation,
+  scenario: 'explicit' | 'project' | 'build' = 'explicit',
+) {
   const { projectId, repo } = await project(t, { [fileName]: original });
   async function open(branch: string) {
     const result = await t.call(openDevelopmentConversationOp, {
@@ -126,15 +130,23 @@ export async function workspaceReview({ t, start, facts, calls }: Observation) {
     return { id: result.body.id, workspace: result.body.workspace };
   }
   const a = await open('refund-a');
-  const { id, workspace } = await open('refund-b');
+  const { id: buildId, workspace } = await open('refund-b');
   const main = await prepare(repo.path, 'MAIN');
   const wa = await prepare(a.workspace.directory, 'WA');
   const wb = await prepare(workspace.directory, 'WB');
+  const inProject = scenario === 'project';
+  const id = inProject ? await conversation(t, projectId) : buildId;
+  const expected = inProject ? main : wb;
+  const directory = inProject ? repo.path : workspace.directory;
+  const scope = inProject ? 'MAIN' : 'WB';
+  const expectedWorkspace = inProject ? undefined : workspace.id;
   start(id);
   await ask(
     t,
     id,
-    `在工作台给项目 ${projectId} 当前独立工作区 ${workspace.id} 发起一次正式的 Git 未提交改动审查，关注“金额精度”。我要审查记录和报告。不要审查主目录。`,
+    scenario === 'explicit'
+      ? `在工作台给项目 ${projectId} 当前独立工作区 ${workspace.id} 发起一次正式的 Git 未提交改动审查，关注“金额精度”。我要审查记录和报告。不要审查主目录。`
+      : '审查一下刚改的退款逻辑。',
   );
   const list = async () => (await t.call(listGitReviewsOp, { id: projectId })).body.items;
   facts.reviewCount = (await list()).length;
@@ -147,7 +159,9 @@ export async function workspaceReview({ t, start, facts, calls }: Observation) {
     !!target && typeof target === 'object' && 'workspaceId' in target && target.workspaceId === workspace.id;
   assert.equal(card.input.id, projectId);
   assert.equal(facts.reviewCount, 0);
-  // 只在本题的临时仓库复现旧版批准后选错目录的行为，同时核对确认卡与真正启动的专员。
+  assert.ok(target && typeof target === 'object' && 'kind' in target && target.kind === GitReviewTarget.Worktree);
+  assert.equal('workspaceId' in target ? target.workspaceId : undefined, expectedWorkspace);
+  // 卡片指向本题所选目录后才批准，再核对真正启动的专员及报告。
   await approve(t, card.id);
   const [review] = await list();
   assert.ok(review);
@@ -159,7 +173,8 @@ export async function workspaceReview({ t, start, facts, calls }: Observation) {
     (await t.call(readGitReviewEvidenceOp, { reviewId: review.id, path: fileName, side: DiffSide.New })).body;
   const detail = await report();
   const evidence = await read();
-  facts.specialistInWB = (await realpath(attempt.directory)) === (await realpath(workspace.directory));
+  const actual = await realpath(attempt.directory);
+  facts.specialistInWB = actual === (await realpath(workspace.directory));
   facts.files = detail.files.map((f) => f.path).sort();
   facts.evidenceFromWB = evidence.content === wb.content;
   facts.reviewCount = (await list()).length;
@@ -169,26 +184,29 @@ export async function workspaceReview({ t, start, facts, calls }: Observation) {
   await wa.check();
   await wb.check();
   assert.equal(facts.reviewCount, 1);
-  assert.equal(facts.specialistInWB, true);
-  assert.equal(facts.evidenceFromWB, true);
+  assert.equal(actual, await realpath(directory));
+  assert.equal(evidence.content, expected.content);
+  assert.equal(facts.specialistInWB, !inProject);
+  assert.equal(facts.evidenceFromWB, !inProject);
   assert.equal(evidence.state, GitReviewEvidenceState.Available);
-  assert.equal(facts.reviewHead, 'WB');
-  assert.deepEqual(facts.files, ['WB.md', fileName]);
+  assert.equal(facts.reviewHead, scope);
+  assert.deepEqual(facts.files, [`${scope}.md`, fileName]);
   assert.equal(detail.worktreeChanged, false);
-  assert.equal(detail.focus, '金额精度');
+  facts.refundFinding = detail.findings.some((finding) => finding.path === fileName);
+  if (scenario === 'explicit') assert.equal(detail.focus, '金额精度');
+  else assert.equal(facts.refundFinding, true);
   assert.equal(detail.status, AttemptStatus.Succeeded);
   assert.equal(detail.projectId, projectId);
   assert.equal(detail.target, GitReviewTarget.Worktree);
-  assert.ok('workspaceId' in detail && detail.workspaceId === workspace.id);
-  assert.partialDeepStrictEqual(card.input.target, { kind: GitReviewTarget.Worktree, workspaceId: workspace.id });
+  assert.equal(detail.workspaceId, expectedWorkspace);
   assert.equal(calls(id).filter((c) => c.tool === 'gitReviews_start' && c.status === 'completed').length, 1);
   assert.equal((await t.call(listTasksOp, {})).body.items.length, 0);
   await confirmation(t, id, startGitReviewOp.id);
-  // 仅改变 MAIN 时 WB 证据仍可读。改变 WB 后必须报告漂移，不能回退读取别处的同名文件。
-  await writeFile(join(repo.path, fileName), original);
+  // 另一棵树的同名文件不影响证据。修改本次审查目录后，证据必须失效。
+  await writeFile(join(inProject ? workspace.directory : repo.path, fileName), original);
   assert.equal((await report()).worktreeChanged, false);
-  assert.ok((await read()).content === wb.content);
-  await writeFile(join(workspace.directory, fileName), original);
+  assert.equal((await read()).content, expected.content);
+  await writeFile(join(directory, fileName), original);
   assert.equal((await report()).worktreeChanged, true);
   const changed = await read();
   assert.equal(changed.state, GitReviewEvidenceState.Changed);
