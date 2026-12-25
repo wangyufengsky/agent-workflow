@@ -387,8 +387,8 @@ it('删除模板时回退定时配置引用，且报告生成同步排除已隐�
 it('指定 projectIds 生成报告时，待办输入同步按项目过滤（确定性与 AI 均不混入其他项目）', async () => {
   app = await createTestApp();
   const t = app;
-  const { project: projectA } = await addProject(t, { name: 'proj-a' });
-  const { project: projectB } = await addProject(t, { name: 'proj-b' });
+  const { project: projectA } = await addProject(t);
+  const { project: projectB } = await addProject(t);
   const today = new Date().toISOString().slice(0, 10);
 
   await t.call(upsertWorkbenchTodoOp, {
