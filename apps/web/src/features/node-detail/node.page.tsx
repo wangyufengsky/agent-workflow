@@ -10,7 +10,7 @@ import { NODE_PAGE_COPY as C, NODE_COPY, TASK_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { TaskOrigin } from '../assistant/collaboration-origin.tsx';
 import { NodeSourceQuestion } from '../assistant/node-source-question.tsx';
-import { taskSteps } from '../assistant/work-position.ts';
+import { rememberOpenStep, taskSteps } from '../assistant/work-position.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import { InboxCard } from '../inbox/inbox-card.tsx';
 import { ClampedText } from '../stream/clamped-text.tsx';
@@ -115,10 +115,11 @@ export function NodePage() {
       {header}
       <div className={styles.layout}>
         <Tabs
+          onValueChange={(value) => rememberOpenStep(taskId, nodeId, value)}
           items={[
-            { value: 'process', label: NODE_COPY.process, content: process },
-            { value: 'output', label: NODE_COPY.output, content: <Output node={n} /> },
-            { value: 'changes', label: NODE_COPY.changes, content: <Changes node={n} /> },
+            { value: NodeTab.Process, label: NODE_COPY.process, content: process },
+            { value: NodeTab.Output, label: NODE_COPY.output, content: <Output node={n} /> },
+            { value: NodeTab.Changes, label: NODE_COPY.changes, content: <Changes node={n} /> },
           ]}
         />
         <aside className="col">

@@ -314,10 +314,8 @@ test('任务卡直达阻塞问题，另一入口提交一次，待处理和消�
     await expect(assistant.getByRole('group', { name: '讨论引用' })).toContainText('T-');
     await assistant.getByRole('button', { name: /移除引用/ }).click();
     await page.getByRole('link', { name: '返回原讨论' }).click();
-    await page
-      .getByTestId('related-work')
-      .getByRole('button', { name: /日结汇率错了/ })
-      .click();
+    const taskTitle = page.getByTestId('related-work').getByRole('button', { name: /日结汇率错了/ });
+    await taskTitle.click();
     await expect(page).toHaveURL((url) => url.searchParams.get('node') === step);
     await page.getByRole('link', { name: '返回原讨论' }).click();
     await openBeside(card);
@@ -360,6 +358,16 @@ test('任务卡直达阻塞问题，另一入口提交一次，待处理和消�
     expect(resolved).toHaveLength(1);
     await expect(collaboration).toBeVisible();
     await expect(card).toContainText('已完成 2 / 2 步');
+
+    await detail.getByRole('button', { name: /定位根因/ }).click();
+    const drawer = page.getByRole('dialog', { name: '定位根因', exact: true });
+    const output = drawer.getByRole('tab', { name: '产出' });
+    await output.click();
+    await taskTitle.click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('node') === step);
+    await expect(output).toHaveAttribute('aria-selected', 'true');
+    await expect(drawer.getByRole('tabpanel')).toContainText('按收盘汇率');
+    await page.screenshot({ path: test.info().outputPath('task-step.png'), animations: 'disabled', scale: 'css' });
   } finally {
     await patchSettings(request, { 'ai.askOnUncertainty': false });
   }

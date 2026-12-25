@@ -42,7 +42,7 @@ import { CollaborationOrigin } from './collaboration-origin.tsx';
 import styles from './collaboration-task.module.css';
 import { followAssistant } from './handoff.ts';
 import { ResultDetails } from './result-details.tsx';
-import { taskSteps } from './work-position.ts';
+import { rememberOpenStep, taskSteps } from './work-position.ts';
 import diffStyles from './workspace-changes.module.css';
 import { DiffMeter, filterChangeRows, splitFilePath, summarizeDiffStats } from './workspace-changes.tsx';
 import type { WorkspaceTab } from './workspace-state.ts';
@@ -446,7 +446,7 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
   const [diffDialog, showDiffDialog] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'diff'>('overview');
   const open = (id: string, tab: NodeTab = NodeTab.Process) => {
-    taskSteps.set(task.id, { node: id, tab });
+    rememberOpenStep(task.id, id, tab);
     select({ id, tab });
   };
   const pending = task.openInbox
