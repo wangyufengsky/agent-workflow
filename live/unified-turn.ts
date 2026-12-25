@@ -118,7 +118,13 @@ export async function settled(t: TestApp, attempts: Set<string>) {
 }
 
 /** idle 可能早于最后一批 SSE。按本轮原生终态收齐文字、工具和步骤，避免拿上轮 ID 或半个 ID 判分。 */
-export async function verifiedReply(t: TestApp, db: DatabaseSync, id: string, text: string) {
+export async function verifiedReply<T>(
+  t: TestApp,
+  db: DatabaseSync,
+  id: string,
+  source: 'user' | 'app',
+  run: () => Promise<T>,
+) {
   const before = latestTurnId(db, id);
   const entries: TranscriptEntry[] = [];
   const steps: OpencodeEvent[] = [];
@@ -135,11 +141,13 @@ export async function verifiedReply(t: TestApp, db: DatabaseSync, id: string, te
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await ask(t, id, text);
+    const result = await run();
     const atIdle = entries.length;
-    const turn = newUserTurnId(db, id, before);
-    assert.ok(turn);
+    // 回信与用户输入可能相隔很短，必须在发起用户轮前订阅。回信只认最后一个应用回合的原生消息。
+    const turn = source === 'user' ? newUserTurnId(db, id, before) : latestTurnId(db, id);
+    assert.ok(turn && turn > before);
     const identity = identityOf(db, id, turn);
+    assert.equal(identity.source, source);
     assert.equal(identity.status, AssistantTurnStatus.Completed);
     assert.equal(identity.endReason, AssistantTurnEvent.Idle);
     const snapshot = await nativeTurnSnapshot(t, id, identity);
@@ -154,7 +162,16 @@ export async function verifiedReply(t: TestApp, db: DatabaseSync, id: string, te
     assert.ok(!entries.some((entry) => entry.kind === TranscriptEntryKind.Error));
     const current = scopedEntries(snapshot, entries);
     checkedAttempts(snapshot.tools, current);
-    return { entries: current, lateEntries: entries.length - atIdle };
+    return {
+      result,
+      entries: current,
+      lateEntries: entries.length - atIdle,
+      atIdle: scopedEntries(snapshot, entries.slice(0, atIdle)),
+      nativeText: snapshot.texts
+        .filter((p) => p.kind === 'text')
+        .map((p) => p.text)
+        .join(''),
+    };
   } finally {
     offApp();
     offNative();
