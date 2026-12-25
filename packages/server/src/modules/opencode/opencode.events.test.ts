@@ -87,9 +87,27 @@ describe('opencode 全局事件解析', () => {
       messageId: 'msg_1538b5d19001aSulM6ndvCetJc',
       partId: 'prt_1538b723d001f2I80CqDGxK1Ua',
       reason: 'tool-calls',
-      tokens: { input: 9736, output: 63 },
+      tokens: { input: 9736, output: 63, reasoning: 132, cache: { read: 0, write: 0 } },
       cost: 0,
     });
+  });
+
+  it('同一会话的后续步骤按上游实际记录保留缓存命中', () => {
+    const next = parsed.filter((event) => event.type === E.StepFinished)[1];
+    expect(next?.tokens).toEqual({ input: 219, output: 12, reasoning: 13, cache: { read: 9728, write: 0 } });
+  });
+
+  it('缺少缓存及推理明细的旧报告仍能按原口径计入用量', () => {
+    const tokens = { input: 11, output: 19 };
+    const step = parseGlobalEvent({
+      payload: {
+        type: 'message.part.updated',
+        properties: {
+          part: { type: 'step-finish', sessionID: 'old', messageID: 'request', id: 'last', cost: 0, tokens },
+        },
+      },
+    });
+    expect(step?.type === E.StepFinished && step.tokens).toEqual(tokens);
   });
 
   it('权限答复事件保留请求和决定，让自动获批的卡片同步关闭', () => {

@@ -54,7 +54,29 @@ export function observedSteps() {
   type Step = Extract<OpencodeEvent, { type: 'step_finished' }>;
   const pending = new Map<string, Step>();
   const key = (session: string, message: string, part: string) => JSON.stringify([session, message, part]);
+  function additional(fixtures?: ReadonlySet<string>) {
+    const extra = [...pending.values()].filter((step) => !fixtures?.has(step.sessionId));
+    if (!extra.length) return null;
+    function total(select: (tokens: Step['tokens']) => number | undefined) {
+      let sum = 0;
+      for (const step of extra) {
+        const value = select(step.tokens);
+        if (value === undefined) return null;
+        sum += value;
+      }
+      return sum;
+    }
+    return {
+      steps: extra.length,
+      inputWithoutCache: total((t) => t.input),
+      output: total((t) => t.output),
+      cacheRead: total((t) => t.cache?.read),
+      cacheWrite: total((t) => t.cache?.write),
+      reasoning: total((t) => t.reasoning),
+    };
+  }
   return {
+    additional,
     record(step: Step) {
       pending.set(key(step.sessionId, step.messageId, step.partId), step);
     },
@@ -72,21 +94,12 @@ export function observedSteps() {
       autoCompactions: number;
       fixtures: ReadonlySet<string>;
     }) {
-      const extra = [...pending.values()].filter((step) => !fixtures.has(step.sessionId));
+      const remainder = additional(fixtures);
       return {
         settled,
-        complete: settled && measured && !autoCompactions && !extra.length,
+        complete: settled && measured && !autoCompactions && !remainder,
         autoCompactions,
-        additional: extra.length
-          ? {
-              steps: extra.length,
-              inputWithoutCache: extra.reduce((sum, s) => sum + s.tokens.input, 0),
-              output: extra.reduce((sum, s) => sum + s.tokens.output, 0),
-              cacheRead: null,
-              cacheWrite: null,
-              reasoning: null,
-            }
-          : null,
+        additional: remainder,
       };
     },
   };

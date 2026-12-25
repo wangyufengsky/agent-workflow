@@ -12,6 +12,7 @@ import type { Observation } from './unified-observation.ts';
 import { audit } from './unified-recovery-audit.ts';
 import type { seedReport } from './unified-recovery-fixture.ts';
 import { conversation } from './unified-turn.ts';
+import { observedSteps } from './unified-usage.ts';
 
 /** 二十轮均为实际用户轮，压缩后按初始报告号复查。用户只改处理状态，不在追问中透露新值。 */
 export async function longHistory(probe: Observation, report: Awaited<ReturnType<typeof seedReport>>) {
@@ -83,9 +84,9 @@ export async function longHistory(probe: Observation, report: Awaited<ReturnType
   const before = await sample('turn20');
   const count = managed().length;
   facts.managedBeforeManual = count;
-  const privateSteps = new Map<string, { input: number; output: number }>();
+  const privateSteps = observedSteps();
   const stop = t.app.services.opencode.subscribe((event) => {
-    if (event.type === 'step_finished' && event.sessionId !== sessionId) privateSteps.set(event.partId, event.tokens);
+    if (event.type === 'step_finished' && event.sessionId !== sessionId) privateSteps.record(event);
   });
   try {
     assert.equal((await t.call(compactAssistantOp, { id })).status, 204);
@@ -102,7 +103,7 @@ export async function longHistory(probe: Observation, report: Awaited<ReturnType
   } finally {
     stop();
     // AW 的临时摘要会话结束即删除。单独列出原生事件能证实的费用，不把未知缓存填成零。
-    facts.privateSummary = { steps: [...privateSteps.values()], cacheRead: null, cacheWrite: null };
+    facts.privateSummary = privateSteps.additional();
   }
   await outsideMeasurement(async () => {
     await report.unchanged(t);
