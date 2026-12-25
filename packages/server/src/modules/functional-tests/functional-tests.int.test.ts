@@ -160,10 +160,23 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
         },
       ],
     };
-    const first = await must(author, McpToolName.TestCaseSave, definition);
+    // 新用例由应用分配 ID。把自拟编号当成旧草稿时拒绝，防止误建或覆盖。
+    const invented = await call(author, McpToolName.TestCaseSave, { ...definition, id: 'TODO-01' });
+    expect(invented.body.code).toBe(ErrorCode.NotFound);
+    const first = await must(author, McpToolName.TestCaseSave, { ...definition, title: '待办初稿' });
+    const amended = await must(author, McpToolName.TestCaseSave, { ...definition, id: first.id });
+    expect(amended).toMatchObject({ id: first.id, number: first.number, version: 1, title: definition.title });
     const saved = await must(author, McpToolName.TestRunRead, {});
-    expect(saved).toMatchObject({ cases: [{ id: first.id, version: 1 }], runs: [], executions: [] });
+    expect(saved).toMatchObject({
+      cases: [{ id: first.id, version: 1, title: definition.title }],
+      runs: [],
+      executions: [],
+    });
     const directory = await mcp.listTools();
+    const save = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestCaseSave));
+    expect(save?.inputSchema.properties?.id).toMatchObject({
+      description: expect.stringMatching(/omit.*new.*returned.*draft.*source\.originalId/i),
+    });
     const reader = directory.tools.find((entry) => entry.name.endsWith(McpToolName.TestRunRead));
     expect(reader?.description).toContain('{}');
     expect(reader?.description).toMatch(/omit.*runId/i);

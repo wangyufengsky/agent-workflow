@@ -58,7 +58,11 @@ const caseDefinition = z.object({
   needsClarification: note.optional(),
 });
 export const functionalTestCaseSaveSchema = caseDefinition.extend({
-  id: id.optional(),
+  id: id
+    .optional()
+    .describe(
+      'Omit for a new case. Use a returned ID only to complete an existing draft. An imported case number belongs in source.originalId.',
+    ),
   requires: z
     .array(
       id.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Use a check key such as rates_ping, without prose, URL or HTTP status'),
