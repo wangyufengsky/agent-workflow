@@ -41,6 +41,7 @@ it('@live 建任务之前先加载 aw-task-requirement，再调用 tasks_create'
     id,
     'create-task',
     `在「${PROJECT_NAME}」项目里新建一个任务：订单列表页加一个按下单日期筛选的条件。直接创建，不用再问我。`,
+    { expectNoNativeApproval: true },
   );
   const skill = methodIndex(turn.entries, SkillName.TaskRequirement);
   const create = turn.tools.findIndex((call) => call.tool === `${MCP_ASSISTANT_TOOL_PREFIX}tasks_create`);

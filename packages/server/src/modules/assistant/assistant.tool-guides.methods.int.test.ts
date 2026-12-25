@@ -152,6 +152,7 @@ it('业务方法聚焦版本、双栏、验证与待授权结果', () => {
   expect(check(SkillName.AssistantCharts)).not.toMatch(/three (or more )?figures/);
   expect(check('task-create')).toMatch(/compoundSelection.*targetServiceId/);
   expect(check('task-create')).toContain('name workflows_list and args {}');
+  expect(check('task-create')).toMatch(/tasks_create.*selected workflow ID.*planner inspects/);
   expect(check('open_form')).toContain('skills.create');
   expect(check('open_form')).toContain('values.source');
   expect(check('open_form')).toContain('browserTest.writes');
