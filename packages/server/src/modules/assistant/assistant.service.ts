@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   ASSISTANT_CONVERSATIONS_DIR,
+  ASSISTANT_DELIVERY_STOPPED,
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantPageRef,
@@ -470,7 +471,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   function assertDeliveryActive(state: Live) {
     if (state.stopping || !opencode.isConnected())
-      throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
+      throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission', {
+        reason: ASSISTANT_DELIVERY_STOPPED,
+      });
   }
 
   // 交付核对和进入队列都可能失败。此时没有回合替输入框恢复空闲或处理准备期间的来信。

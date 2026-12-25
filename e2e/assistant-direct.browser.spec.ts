@@ -1,5 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { assistantConversationSchema, ErrorCode } from '@aw/shared';
 import { type APIRequestContext, expect, type Locator, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -116,4 +120,99 @@ test('侧栏在原业务页指定项目和当前目录的新分支，直接回�
   await page.keyboard.press('Escape');
   await expect(scope).toBeFocused();
   await expect(page).toHaveURL(/\/settings/);
+});
+
+test('自然确认等待同仓库的另一工作区创建时能停止，原聊天可以继续且没有新分支', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  const project = await createProject(request, null);
+  const requirement = '修改日结标题';
+  const branch = 'fix/waiting-for-lock';
+  await queueAssistantTurn(request, [
+    appTool('suggest_development', { requirement, branch, recommendation: 'direct', reason: '只改标题' }),
+    { type: 'text', text: '用独立分支修改日结标题，可以开始吗？' },
+  ]);
+  await page.goto(`/?assistantProjectId=${project.id}`);
+  const input = page.getByRole('textbox', { name: '告诉助手，或开始任务' });
+  const source = assistantConversationSchema.parse(await send(page, input, requirement));
+  const feed = page.getByTestId('home-messages');
+  await expect(feed).toContainText('可以开始吗');
+  const stop = page.getByRole('button', { name: '停止', exact: true });
+  await expect(stop).toHaveCount(0);
+
+  // 让另一会话的真实 Git 检出暂时持有仓库锁。只阻挡首个 hook，错误创建第二棵树时也能收尾。
+  const started = Promise.withResolvers<void>();
+  let held: ServerResponse | undefined;
+  const gate = createServer((_, res) => {
+    if (held) res.end();
+    else {
+      held = res;
+      started.resolve();
+    }
+  });
+  gate.listen(0, '127.0.0.1');
+  const base = `${API_BASE}/assistant/development`;
+  try {
+    await once(gate, 'listening');
+    const address = gate.address();
+    if (!address || typeof address === 'string') throw new Error('Missing checkout listener');
+    await writeFile(
+      join(project.repoPath, '.git', 'hooks', 'post-checkout'),
+      `#!/usr/bin/env node\nrequire('node:http').get('http://127.0.0.1:${address.port}', r => r.resume());\n`,
+      { mode: 0o755 },
+    );
+    const other = request
+      .post(`${base}/conversations`, {
+        headers: AUTH,
+        data: { projectId: project.id, kind: 'isolated', agentId: 'build', branch: 'fix/other' },
+      })
+      .then(async (res) => {
+        expect(res.status()).toBe(201);
+        const conversation = assistantConversationSchema.parse(await res.json());
+        ownConversation(conversation.id);
+        if (!conversation.workspace) throw new Error('Missing independent workspace');
+        return conversation.workspace;
+      });
+    try {
+      const early = await Promise.race([started.promise, other]);
+      expect(early).toBeUndefined();
+      const url = `${API_BASE}/assistant/conversations/${source.id}`;
+      await input.fill('好的，开始吧！');
+      await input.press('ControlOrMeta+Enter');
+      await expect(stop).toBeEnabled();
+      const confirmation = page.waitForResponse(
+        (r) => r.url() === `${url}/messages` && r.request().method() === 'POST',
+      );
+      const stopping = page.waitForRequest((r) => r.url() === `${url}/abort` && r.method() === 'POST');
+      await stop.click();
+      const abort = await stopping;
+      await expect(stop).toBeDisabled();
+      held?.end();
+      expect((await abort.response())?.ok()).toBe(true);
+      const canceled = await confirmation;
+      expect(canceled.status()).toBe(409);
+      expect((await canceled.json()).error.code).toBe(ErrorCode.AssistantBusy);
+      await expect(stop).toHaveCount(0);
+      await expect(input).toHaveValue('好的，开始吧！');
+      await expect(page.getByText('准备已停止，消息未发出。')).toBeVisible();
+      const branches = execFileSync('git', ['branch', '--list', '--format=%(refname:short)'], {
+        cwd: project.repoPath,
+        encoding: 'utf8',
+      });
+      expect(branches.trim().split('\n').sort()).toEqual(['fix/other', 'main']);
+      await queueAssistantTurn(request, [{ type: 'text', text: '继续讨论标题' }]);
+      const chat = assistantConversationSchema.parse(await send(page, input, '先讨论，不要改'));
+      expect(chat.id).toBe(source.id);
+      expect(chat.workspace).toEqual(source.workspace);
+      await expect(feed).toContainText('继续讨论标题');
+    } finally {
+      if (held && !held.writableEnded) held.end();
+      const workspace = await other;
+      expect((await request.delete(`${base}/workspaces/${workspace.id}`, { headers: AUTH })).ok()).toBe(true);
+    }
+  } finally {
+    gate.close();
+  }
 });
