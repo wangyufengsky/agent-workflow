@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AssistantTurnEvent,
   AssistantTurnStatus,
   abortAssistantOp,
   compactAssistantOp,
@@ -20,13 +21,16 @@ import {
   getAssistantHistoryOp,
   getAssistantTodosOp,
   getAssistantTurnDiffOp,
+  getConversationOp,
   getEnvironmentOp,
   OPENCODE_ASSISTANT_AGENT,
   openDevelopmentConversationOp,
   PermissionDecision,
   PermissionMode,
   previewAssistantHistoryOp,
+  RuntimeStatus,
   redoAssistantTurnOp,
+  restartRuntimeOp,
   ServerEventType,
   saveDevelopmentAgentOp,
   sendAssistantMessageOp,
@@ -52,6 +56,7 @@ const reviewerTools: string[][] = [];
 const rejectedPermissions: string[] = [];
 const continuationRequests: Array<z.infer<typeof requestSchema>['messages']> = [];
 const CONTINUATION_TEST = 'VERIFY_CONTINUATION_HANDOFF';
+let lastUserRequest: z.infer<typeof requestSchema> | undefined;
 const slotTaken = Promise.withResolvers<void>();
 const afterTodoWrite = Promise.withResolvers<void>();
 const modelRequests: Array<{ model: string; effort: string | undefined }> = [];
@@ -82,9 +87,11 @@ function scriptedModel(): Server {
   let recovered = false;
   return createServer((req, res) => {
     void (async () => {
-      const { messages, tools, model, reasoning_effort } = await bodyOf(req);
+      const request = await bodyOf(req);
+      const { messages, tools, model, reasoning_effort } = request;
       for (const tool of tools) advertisedTools.add(tool.function.name);
       const last = messages.at(-1);
+      if (last?.role === 'user' && tools.length) lastUserRequest = request;
       const text =
         typeof last?.content === 'string' ? last.content : (last?.content ?? []).map((p) => p.text ?? '').join('');
       if (last?.role === 'user' && text.includes('VERIFY_DEVELOPMENT'))
@@ -740,4 +747,79 @@ it('@opencode 按消息分支只保留当时上下文，连续撤销与恢复保
   expect(parent).not.toMatch(/BY_ASSISTANT|CHILD_ONLY/);
   expect((await t.call(getAssistantHistoryOp, { id })).body.redoTurn).toBeNull();
   expect(await repo.git('show', ':原 文件.txt')).toBe('staged');
+});
+
+it('@opencode 撤销后压缩并切换模型，运行时在等待批准时重启，只读续聊保留证据与待办', async () => {
+  const { project, repo } = await addProject(t, { files: { 'order.txt': 'WORKSPACE_FACT_7182' } });
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: DevelopmentWorkspaceKind.Direct,
+    agentId: DevelopmentRole.Build,
+    permissionMode: PermissionMode.Full,
+  });
+  // 唯一证据来自真实文件读取，之后的提示和待办均不重复该值。
+  const read = await say(id, { name: 'read', arguments: { filePath: join(repo.path, 'order.txt') } });
+  expect(read?.data).toMatchObject({ status: 'completed', output: expect.stringContaining('WORKSPACE_FACT_7182') });
+  const filePath = join(repo.path, 'draft.txt');
+  await say(id, { name: 'write', arguments: { filePath, content: 'DISCARDED_ORDER_534' } });
+  expect(await readFile(filePath, 'utf8')).toBe('DISCARDED_ORDER_534');
+  const { turnId } = (await t.call(getAssistantTurnDiffOp, { id })).body;
+  if (!turnId) throw new Error('Missing draft turn');
+  const { revision } = (await t.call(previewAssistantHistoryOp, { id, turnId, redo: false })).body;
+  expect((await t.call(undoAssistantTurnOp, { id, turnId, revision })).status).toBe(200);
+  expect(existsSync(filePath)).toBe(false);
+
+  const todos = [{ content: '核对原始订单收据', priority: 'high', status: 'in_progress' }];
+  await say(id, { name: 'todowrite', arguments: { todos } });
+  expect(lastUserRequest?.model).toBe('model');
+  const history = JSON.stringify(lastUserRequest?.messages);
+  expect(history).toContain('核对原始订单收据');
+  expect(history).toContain('WORKSPACE_FACT_7182');
+  expect(history).not.toContain('DISCARDED_ORDER_534');
+  expect((await t.call(compactAssistantOp, { id })).status).toBe(204);
+  expect((await t.call(getAssistantContextOp, { id })).body.compactions).toBe(1);
+  const saved = (await t.call(getAssistantTodosOp, { id })).body.items;
+  expect(saved).toEqual(todos);
+
+  const modelPreference = { model: 'aw-assistant-scripted/second', variant: 'deep' };
+  expect((await t.call(updateConversationOp, { id, modelPreference })).status).toBe(200);
+  expect((await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Ask })).status).toBe(200);
+  const pending = waitForEvent(
+    t.app.events,
+    ServerEventType.AssistantUpdated,
+    (c) => c.id === id && c.pendingPermissions.some((p) => p.permission === 'edit'),
+    60_000,
+  );
+  const context = { page: 'home', params: {} } as const;
+  const write = { name: 'write', arguments: { filePath, content: '等待确认' } };
+  expect(
+    (await t.call(sendAssistantMessageOp, { id, text: `${TOOL_PREFIX}${JSON.stringify(write)}`, context })).status,
+  ).toBe(200);
+  expect((await pending).usage.latest?.model).toBe(modelPreference.model);
+  expect((await t.call(restartRuntimeOp, {})).body.status).toBe(RuntimeStatus.Ready);
+  expect((await t.call(getConversationOp, { id })).body).toMatchObject({
+    pendingPermissions: [],
+    usage: { latest: { status: AssistantTurnStatus.Interrupted, endReason: AssistantTurnEvent.RuntimeLost } },
+  });
+
+  expect((await t.call(updateConversationOp, { id, agentId: DevelopmentRole.Readonly })).status).toBe(200);
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 60_000);
+  expect((await t.call(sendAssistantMessageOp, { id, text: '继续', context })).status).toBe(200);
+  expect(await idle).toMatchObject({
+    agent: { role: DevelopmentRole.Readonly },
+    permissionMode: PermissionMode.Ask,
+    usage: { latest: { status: AssistantTurnStatus.Completed } },
+  });
+  expect(lastUserRequest).toMatchObject({ model: 'second', reasoning_effort: 'high' });
+  expect(lastUserRequest?.messages.at(-1)?.content).toContain(JSON.stringify(saved));
+  expect(lastUserRequest?.messages.at(-1)?.content).toMatch(/继续$/);
+  expect(JSON.stringify(lastUserRequest?.messages)).toContain('WORKSPACE_FACT_7182');
+  expect(JSON.stringify(lastUserRequest?.messages)).not.toContain('DISCARDED_ORDER_534');
+  const tools = lastUserRequest?.tools.map((tool) => tool.function.name);
+  expect(tools).toContain('read');
+  for (const name of ['write', 'edit', 'bash']) expect(tools).not.toContain(name);
+  expect((await t.call(getAssistantTodosOp, { id })).body.items).toEqual(todos);
+  expect(await repo.git('status', '--porcelain')).toBe('');
 });
