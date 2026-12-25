@@ -1,5 +1,7 @@
 import { ClickhouseProblem, ErrorCode, SKILL_SELECTION_MAX } from '@aw/shared';
 
+export const DELIVERY_STOPPED_COPY = '准备已停止，消息未发出。';
+
 /** User-facing message per error code (08 §5.2); every code has one, `errors.test.ts` keeps the tables in step. */
 export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.ValidationFailed]: '输入的内容不符合要求，请检查后重试。',

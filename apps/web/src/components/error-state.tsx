@@ -1,4 +1,5 @@
 import {
+  ASSISTANT_DELIVERY_STOPPED,
   clickhouseProblemSchema,
   ErrorCode,
   errorInfoSchema,
@@ -9,7 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type ReactNode, useState } from 'react';
 import { ApiError, callOperation } from '../api/client.ts';
 import { COMMON_COPY } from '../copy/common.ts';
-import { CLICKHOUSE_ERROR_COPY, ERROR_COPY } from '../copy/errors.ts';
+import { CLICKHOUSE_ERROR_COPY, DELIVERY_STOPPED_COPY, ERROR_COPY } from '../copy/errors.ts';
 import { ONBOARDING_COPY } from '../copy/onboarding.ts';
 import { environmentQuery, useCredentialMutation } from '../features/onboarding/environment.queries.ts';
 import { Button } from './button.tsx';
@@ -35,8 +36,10 @@ export function ErrorState({
   const info = error instanceof ApiError ? error : errorInfoSchema.safeParse(error).data;
   const driver = info?.code === ErrorCode.DbClickhouseDriverUnavailable ? info.details : undefined;
   const reason = clickhouseProblemSchema.safeParse(driver?.reason).data;
+  const stopped = info?.code === ErrorCode.AssistantBusy && info.details?.reason === ASSISTANT_DELIVERY_STOPPED;
   const message =
     own ??
+    (stopped ? DELIVERY_STOPPED_COPY : undefined) ??
     (reason && CLICKHOUSE_ERROR_COPY[reason]) ??
     (info === undefined ? COMMON_COPY.backendUnreachable : ERROR_COPY[info.code]);
   const summary = error instanceof Error ? error.message : (info?.message ?? String(error));

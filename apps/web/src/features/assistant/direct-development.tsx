@@ -32,9 +32,13 @@ export function CommitDialog({
 }) {
   const chat = useAsk();
   const text = C.commitRequest(paths);
-  const status = useQuery(changesQuery(conversation));
+  const status = useQuery({ ...changesQuery(conversation), refetchOnMount: 'always' });
   const branch = status.data?.branch ?? null;
-  const delivery = useDelivery(branch, null, 'commit');
+  const delivery = useDelivery(
+    conversation.workspace,
+    status.isError || status.isFetching ? undefined : status.data,
+    'commit',
+  );
   return (
     <Dialog
       open
@@ -45,9 +49,9 @@ export function CommitDialog({
           <Button onClick={close}>{COMMON_COPY.cancel}</Button>
           <Button
             variant="primary"
-            disabled={!delivery.value || !status.data || conversation.busy || chat.isPending}
+            disabled={!delivery.request || conversation.busy || chat.isPending}
             onClick={() => {
-              chat.sendTo(conversation, text, [], [], close, undefined, delivery.value);
+              if (delivery.request) chat.sendTo(conversation, text, [], [], close, undefined, delivery.request);
             }}
           >
             {C.commit}
