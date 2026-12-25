@@ -28,6 +28,7 @@ import {
   getSettingsOp,
   incrementalUpdateDesignOp,
   listConfirmationsOp,
+  listTasksOp,
   MCP_APP_CALL,
   MCP_APP_TOOLS,
   MCP_SESSION_ARG,
@@ -503,6 +504,31 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     });
   });
 
+  it.each([PermissionMode.Ask, PermissionMode.Assisted])(
+    '%s：只读功能验收用建单请求展示范围，批准前不建单，取消也没有落库任务',
+    async (permissionMode) => {
+      const { project } = await addProject(t);
+      expect((await t.call(setConversationPermissionModeOp, { id: conversationId, permissionMode })).status).toBe(200);
+      const functionalTest = { target: '/', writes: [], caseAttachmentIds: [] };
+      const { body } = await call('tasks_create', {
+        projectId: project.id,
+        requirement: '只读检查默认费率接口的 HTTP 状态和金额',
+        functionalTest,
+      });
+      const { body: cards } = await t.call(listConfirmationsOp, { id: conversationId });
+      expect(cards.items).toHaveLength(1);
+      expect(body).toMatchObject({ status: 'needs_confirmation', confirmation_id: cards.items[0]?.id });
+      expect(cards.items[0]).toMatchObject({
+        operationId: createTaskOp.id,
+        risk: OperationRisk.Critical,
+        input: { projectId: project.id, functionalTest },
+      });
+      expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+      expect((await decide(String(body.confirmation_id), 'cancel')).status).toBe(200);
+      expect((await t.call(listTasksOp, {})).body.items).toEqual([]);
+    },
+  );
+
   it('已有任务全局放行时，功能测试仍需逐次确认授权范围', async () => {
     const { project } = await addProject(t);
     await t.call(updateSettingsOp, { 'assistant.alwaysAllow': [createTaskOp.id] });
@@ -527,6 +553,8 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     const tool = await describeTool(t, conversationId, 'tasks_create');
     expect(tool?.inputSchema.required).not.toContain('workflowId');
     expect(tool?.description).toContain('Omit workflowId');
+    expect(tool.description).toMatch(/ask and assisted.*confirmation card.*no task.*approval/i);
+    expect(tool.description).toMatch(/full.*local.*immediately.*ask.*before/i);
     const { body } = await call('tasks_create', { ...base, functionalTest });
     expect(body).toMatchObject({ status: 'needs_confirmation' });
     expect(await entityRefs()).toEqual([]);

@@ -47,6 +47,16 @@ const RISK_NOTE: Record<OperationRisk, string> = {
   [OperationRisk.Critical]: ' May be difficult to undo. Follows the approval mode within the authorized scope.',
 };
 
+const TASK_CREATION_NOTE =
+  ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds.' +
+  ' For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId.' +
+  ' Omit workflowId to select the built-in functional test directly.' +
+  ' Put expected behavior in requirement.' +
+  ' For a requested functional test with a clear scope, in ask and assisted modes call tasks_create to show the confirmation card, even when the user asks to confirm first.' +
+  ' It creates no task before approval.' +
+  ' In full mode a local test can start immediately.' +
+  ' If the user wants prior confirmation, ask in chat before that call.';
+
 export type OperationToolDeps = {
   scopeInput(conversation: Conversation, operationId: string, input: Record<string, unknown>): Record<string, unknown>;
   dispatch: Confirmations['dispatch'];
@@ -81,9 +91,7 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
         name: assistantToolName(contract.id),
         description:
           `${contract.description}.${RISK_NOTE[assistantOperationPolicy(contract, {}).risk]}` +
-          (contract.id === createTaskOp.id
-            ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
-            : ''),
+          (contract.id === createTaskOp.id ? TASK_CREATION_NOTE : ''),
         input: assistantOperationInput(contract),
         async handler(given, { conversation, signal }) {
           const scoped = deps.scopeInput(conversation, contract.id, given);
