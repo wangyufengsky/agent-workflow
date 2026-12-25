@@ -65,6 +65,9 @@ test('主输入框自然确认，刷新后在原对话的独立分支开发并�
   expect(c.id).toBe(source.id);
   expect(c.workspace).toMatchObject({ kind: 'isolated', branch: 'fix/title' });
   await expect(feed).toContainText('已修改标题');
+  const scope = page.getByRole('button', { name: /^当前工作环境/ });
+  await expect(scope).toHaveAccessibleName(/独立工作区 .*fix\/title .*可修改/);
+  await expect(scope).toContainText('可修改');
   await expect(feed).toContainText(requirement);
   await expect(feed).toContainText('标题说明.txt');
   await expect(page).toHaveURL(new RegExp(source.id));
@@ -102,5 +105,15 @@ test('侧栏在原业务页指定项目和当前目录的新分支，直接回�
   expect(c.id).toBe(source.id);
   expect(c.workspace).toMatchObject({ directory: project.repoPath, branch: 'fix/docs' });
   await expect(panel).toContainText('已修改标题');
+  const scope = panel.getByRole('button', { name: /^当前工作环境/ });
+  await expect(scope).toContainText('主目录');
+  await expect(scope).toContainText('可修改');
+  await panel.screenshot({ path: test.info().outputPath('workspace-sidebar.png'), animations: 'disabled' });
+  await scope.click();
+  const details = page.getByRole('dialog', { name: '当前工作环境' });
+  await expect(details).toContainText(project.repoPath);
+  await expect(details).toContainText('fix/docs');
+  await page.keyboard.press('Escape');
+  await expect(scope).toBeFocused();
   await expect(page).toHaveURL(/\/settings/);
 });

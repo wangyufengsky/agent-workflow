@@ -25,7 +25,7 @@ import {
   developmentDeliverySchema,
 } from './assistant-development.ts';
 import { assistantSourceBindingSchema } from './assistant-source.ts';
-import { workspaceReferenceSchema } from './assistant-workbench.ts';
+import { workspaceChangesSchema, workspaceReferenceSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { transcriptEntrySchema } from './attempts.ts';
 import { bashGrantSchema } from './inbox.ts';
@@ -184,6 +184,12 @@ export const createConversationRequestSchema = z.object({
 
 export const sendAssistantMessageRequestSchema = z.object({
   delivery: developmentDeliverySchema.optional(),
+  /** 交付弹窗实际显示的来源，旧客户端未发送时由服务端在接收时固定。 */
+  deliverySource: workspaceChangesSchema
+    .pick({ branch: true, commit: true })
+    .extend({ workspaceId: z.uuid() })
+    .strict()
+    .optional(),
   delegationId: z.string().min(1).optional(),
   workspaceFiles: z.array(workspaceReferenceSchema).optional(),
   command: assistantCommandSchema.optional(),

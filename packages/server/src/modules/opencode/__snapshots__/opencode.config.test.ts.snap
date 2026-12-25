@@ -10109,9 +10109,7 @@ exports[`opencode 配置生成 > 注入两套 MCP、基础与临时 agent 与 br
         "todowrite": "allow",
         "webfetch": "ask",
       },
-      "prompt": "<protocol-assistant.md>
-
-When changing code, inspect the relevant files first and verify your changes in this workspace.",
+      "prompt": "<protocol-assistant.md>",
     },
     "aw-development-plan": {
       "description": "agent-workflow development plan",
@@ -10150,9 +10148,7 @@ When changing code, inspect the relevant files first and verify your changes in 
         "todoread": "allow",
         "todowrite": "allow",
       },
-      "prompt": "<protocol-assistant.md>
-
-Inspect code without modifying it. Propose an editable implementation plan with paths, steps and verification commands.",
+      "prompt": "<protocol-assistant.md>",
     },
     "aw-development-readonly": {
       "description": "agent-workflow development readonly",
@@ -10191,9 +10187,7 @@ Inspect code without modifying it. Propose an editable implementation plan with 
         "todoread": "allow",
         "todowrite": "allow",
       },
-      "prompt": "<protocol-assistant.md>
-
-Analyze this workspace without changing files or running commands. Explain findings with file references.",
+      "prompt": "<protocol-assistant.md>",
     },
     "aw-document-processor": {
       "description": "document processor",

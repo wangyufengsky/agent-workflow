@@ -55,6 +55,7 @@ import { type TransferDraft, transferChangeMessage, useTransferFields } from '..
 
 import { EmptyUsage, UsageButton } from '../assistant/usage-line.tsx';
 import { useAsk, useDraftPermission } from '../assistant/use-ask.ts';
+import { WorkingEnvironment } from '../assistant/working-environment.tsx';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
 import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
@@ -581,6 +582,7 @@ export function HomeComposer({
         <div className={styles.actions}>{slash.controls}</div>
         {changeMode.isError && <ErrorState error={changeMode.error} />}
         {mode === undefined && model.notice}
+        {mode === undefined && <WorkingEnvironment conversation={conversation} projects={projects} />}
         <textarea
           {...slash.props}
           ref={input}
@@ -887,6 +889,7 @@ export function HomeComposer({
 
           {!initiativeMode && (
             <PermissionPicker
+              agentRole={mode === undefined ? conversation?.agent?.role : undefined}
               scope={mode !== undefined ? 'task' : 'conversation'}
               value={mode === undefined ? chatMode : taskMode}
               disabled={changeMode.isPending}

@@ -1,20 +1,50 @@
-import { type DevelopmentDelivery, developmentDeliverySchema } from '@aw/shared';
+import {
+  type AssistantWorkspaceDTO,
+  type DevelopmentDelivery,
+  developmentDeliverySchema,
+  type WorkspaceChanges,
+} from '@aw/shared';
 import { useState } from 'react';
-import { DIRECT_COPY as C } from '../../copy/development.ts';
+import { DIRECT_COPY as C, DEVELOPMENT_COPY } from '../../copy/development.ts';
+
+import { offManagedBranch } from './workspace-state.ts';
 
 export function useDelivery(
-  branch: string | null,
-  base: string | null,
+  workspace: AssistantWorkspaceDTO | undefined,
+  status: WorkspaceChanges | undefined,
   initial: DevelopmentDelivery['mode'] = 'local',
 ) {
   const [mode, setMode] = useState(initial);
   const [target, setTarget] = useState<string>();
   const merge = mode === 'merge' || mode === 'mergePush';
-  const destination = target ?? (branch === base ? '' : (base ?? ''));
+  const branch = status?.branch;
+  const destination = target ?? '';
   const same = merge && !!branch && destination.trim() === branch;
   const value = developmentDeliverySchema.safeParse(merge ? { mode, target: destination } : { mode });
+  const reason =
+    workspace && offManagedBranch(workspace, branch)
+      ? DEVELOPMENT_COPY.backToBranch(workspace.branch)
+      : !workspace || !status
+        ? C.unknownBranch
+        : !branch && (merge || mode === 'push')
+          ? C.needBranch
+          : same
+            ? C.sameBranch
+            : !value.success
+              ? C.validTarget
+              : undefined;
   return {
-    value: same ? undefined : value.data,
+    reset() {
+      setMode(initial);
+      setTarget(undefined);
+    },
+    request:
+      !reason && workspace && status && value.success
+        ? {
+            delivery: value.data,
+            deliverySource: { workspaceId: workspace.id, branch: status.branch, commit: status.commit },
+          }
+        : undefined,
     fields: (
       <>
         <label className="field">
@@ -37,7 +67,15 @@ export function useDelivery(
             <input className="input" value={destination} onChange={(e) => setTarget(e.target.value)} />
           </label>
         )}
-        <span className="hint">{same ? C.sameBranch : C.once}</span>
+        <div className="col" aria-live="polite">
+          {!reason && branch !== undefined && (
+            <strong>
+              {C.route} · {C.deliveryPath(mode, branch ?? DEVELOPMENT_COPY.detached, destination.trim())}
+            </strong>
+          )}
+          {status?.commit && <code>{status.commit.slice(0, 10)}</code>}
+          <span className="hint">{reason ?? C.once}</span>
+        </div>
       </>
     ),
   };

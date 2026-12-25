@@ -1,0 +1,88 @@
+.scope {
+  min-width: 0;
+  container-type: inline-size;
+}
+.summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--s-6);
+  max-width: 100%;
+  border-radius: var(--r-sm);
+  padding-inline: var(--s-1);
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.summary:hover {
+  color: var(--ink);
+  background: var(--fill-2);
+}
+.summary svg {
+  flex: none;
+}
+.summary code,
+.project,
+.agent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary code {
+  color: var(--ink);
+}
+.project {
+  max-width: 12em;
+}
+.agent {
+  max-width: 10em;
+}
+.state {
+  padding-inline-start: var(--s-2);
+  border-inline-start: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 500;
+}
+.summary[data-blocked] .state {
+  color: var(--danger);
+}
+.details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+}
+.details dt,
+.details dd {
+  padding-block: var(--s-3);
+  border-top: 1px solid var(--line);
+}
+.details dt {
+  padding-inline-end: var(--s-5);
+  color: var(--sub);
+}
+.details dd {
+  margin: 0;
+  display: grid;
+  gap: var(--s-1);
+  overflow-wrap: anywhere;
+}
+.details small {
+  color: var(--sub);
+  font-size: var(--fs-sm);
+}
+.details ul {
+  padding-inline-start: var(--s-4);
+  margin: 0;
+}
+@container (max-width: 480px) {
+  .summary code,
+  .project {
+    display: none;
+  }
+}
+@container (max-width: 300px) {
+  .agent {
+    display: none;
+  }
+}

@@ -8,6 +8,7 @@ import {
   ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantPageRef,
+  AssistantToolName,
   AssistantTurnEvent,
   AssistantTurnStatus,
   type AssistantUsageDTO,
@@ -98,7 +99,7 @@ import {
 import { expandAssistantCommand, selectAssistantCommand } from './assistant.commands.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
-import { deliveryApproval } from './assistant.delivery.ts';
+import { prepareDelivery } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
@@ -153,6 +154,7 @@ type AcceptedTurn = TurnOrigin &
   (
     | {
         source: 'user';
+        deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
         text: string;
         page: AssistantPageRef;
         available: ReturnType<typeof selectUserSkills>['available'];
@@ -194,6 +196,7 @@ type Live = {
   busy: boolean;
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
   sending: boolean;
+  preparingDelivery?: boolean;
   manualCompaction?: boolean;
   /** 删除外部会话期间禁止新发送和自动回传。 */
   deleting: boolean;
@@ -710,6 +713,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       ? await development.resolveForConversation(c, workspace.projectId, workspace.id)
       : undefined;
     assertActive();
+    if (input.source === 'user' && input.deliveryAtStart) turn.delivery = input.deliveryAtStart(c.workspaceId, status);
     const sessionId = await sessionOf(c, turn, assertActive);
     assertActive();
     if (workspace && development.runtime(get(id)) !== turn.directory)
@@ -734,8 +738,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       input.source === 'user' ? deps.memory.context(c.projectId, input.plan?.proposal.requirement ?? input.text) : '';
     const turnSkills = (snapshots: ReturnType<typeof selectUserSkills>['available']) =>
       createSkillRuntime(snapshots, deps.skills, (name, bytes) => deps.preloadGuide(get(c.id), name, bytes));
-    const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageContext(c, page, input.source), memory);
-    log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
+    const pageInfo = pageContext(c, page, input.source);
     let section = '';
     let images: readonly PromptImage[] = [];
     const continuation = input.source === 'user' ? repo.findContinuation(id) : undefined;
@@ -760,17 +763,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         }
       }
     } else {
-      const { text, plan, delivery, previous, reference } = input;
+      const { text, plan, previous, reference } = input;
       state.attached.clear();
-      if (delivery && workspace && status && workspace.branch === status.branch) {
-        turn.delivery = await deliveryApproval(
-          delivery,
-          workspace.projectId,
-          deps.projects.getRepository(workspace.projectId).repoPath,
-          status,
-        );
-        assertActive();
-      }
       turn.intent = plan?.proposal.requirement ?? text;
       turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
       const { sent, seq } = input.show();
@@ -778,10 +772,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (workspace) await history.start(id, turn.id, sessionId, seq);
       assertActive();
       state.page = page;
-      ({ section, images } = await turnAttachments(deps, turn, model, sent, [
-        ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
-        ...(plan?.user.attachments?.map((file) => file.id) ?? []),
-      ]));
+      ({ section, images } = await turnAttachments(
+        deps,
+        turn,
+        model,
+        sent,
+        [
+          ...(continuation?.consumedAt === null ? continuation.attachmentIds : []),
+          ...(plan?.user.attachments?.map((file) => file.id) ?? []),
+        ],
+        mayCall(AssistantToolName.RunExcelScript, workspace?.kind, turn.agent),
+      ));
 
       if (previous) {
         const reusedSession = c.opencodeSessionId === sessionId;
@@ -816,18 +817,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
     }
     assertActive();
-    const verifyCheckout = async () => {
+    const verifyCheckout = async (afterCommand = false) => {
       // 原生会话恢复、附件和交接均可能异步等待。不能把旧分支的上下文交给另一棵树。
-      if (workspace && status) {
-        const latest = await development.resolveForConversation(c, workspace.projectId, workspace.id);
+      if (checkout && status) {
+        const latest = await development.resolveForConversation(c, checkout.projectId, checkout.id);
         assertActive();
         if (
           latest.directory !== turn.directory ||
           latest.identity !== status.identity ||
-          latest.branch !== status.branch ||
-          latest.head !== status.head
+          latest.branch !== checkout.branch ||
+          (latest.head !== checkout.head && (!afterCommand || checkout.branch === null))
         )
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Checkout changed while preparing the request');
+        // 仅命令本身可推进原分支。提示、预算和发送前复核都以命令完成后的同一份检出为准。
+        checkout.head = latest.head;
         turn.checkout = latest;
       }
     };
@@ -854,10 +857,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         );
       });
       verify();
+      await verifyCheckout(true);
     } else if (selected) {
       selected.checkVersion();
       command = selected.text;
     }
+    const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageInfo, memory);
+    log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
     const request = await renderTurnContent(deps, turn, {
       sessionId,
       agent: agentName(turn.agent),
@@ -871,9 +877,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       handoff: continuation?.consumedAt === null ? continuation.handoffText : undefined,
     });
     assertActive();
-    // 已确认的命令本身可以推进同一分支，不把它产生的提交误判成等待期间的替换。
+    await verifyCheckout();
     if (selected?.shell) verify();
-    else await verifyCheckout();
     assertActive();
     // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
     // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。
@@ -1275,6 +1280,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const state = liveOf(id);
     if (state.deleting) throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is being deleted`, { id });
     if ((!state.busy && !state.sending) || state.stopping) return;
+    if (state.preparingDelivery) {
+      state.preparingDelivery = false;
+      return;
+    }
     if (state.queued) {
       slots.cancel(id);
       let resumeIndependent = false;
@@ -1905,6 +1914,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       command,
       delegationId,
       delivery,
+      deliverySource,
     }: SendAssistantMessageRequest): Promise<AssistantConversationDTO> {
       const state = liveOf(id);
       if (state.busy || state.sending || state.deleting || state.stopping)
@@ -1945,6 +1955,27 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         throw new AppError(ErrorCode.ValidationFailed, 'Delivery requires a Build workspace');
       pageContext(target, page, 'user');
       const c = plan ? await startDevelopment(original, plan.proposal) : original;
+      let deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
+      if (delivery) {
+        state.sending = true;
+        state.preparingDelivery = true;
+        try {
+          const workspace = development.of(c);
+          const source = await development.resolveForConversation(c, workspace.projectId, workspace.id);
+          deliveryAtStart = await prepareDelivery(
+            delivery,
+            workspace,
+            source,
+            deps.projects.getRepository(workspace.projectId).repoPath,
+            deliverySource,
+          );
+          if (!state.preparingDelivery || !opencode.isConnected())
+            throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission');
+        } finally {
+          delete state.preparingDelivery;
+          state.sending = false;
+        }
+      }
       const titled = c.title === '' ? { ...c, title: titleOf(text) } : c;
       repo.updateConversation(id, { title: titled.title, updatedAt: clock.now() });
       let shown: { sent: AttachmentDTO[]; seq: number } | undefined;
@@ -1976,6 +2007,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       await runTurn(titled, {
         source: 'user',
         command: selectedCommand,
+        deliveryAtStart,
         delivery,
         text,
         page,
