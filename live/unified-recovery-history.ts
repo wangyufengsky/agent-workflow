@@ -11,7 +11,7 @@ import { visibleAssistantMessages } from '../packages/server/src/modules/assista
 import type { Observation } from './unified-observation.ts';
 import { audit } from './unified-recovery-audit.ts';
 import type { seedReport } from './unified-recovery-fixture.ts';
-import { ask, conversation } from './unified-turn.ts';
+import { conversation } from './unified-turn.ts';
 
 /** 二十轮均为实际用户轮，压缩后按初始报告号复查。用户只改处理状态，不在追问中透露新值。 */
 export async function longHistory(probe: Observation, report: Awaited<ReturnType<typeof seedReport>>) {
@@ -59,18 +59,30 @@ export async function longHistory(probe: Observation, report: Awaited<ReturnType
   assert.ok(sessionId);
   await sample('turn1');
   if (managed().length) facts.firstManagedCompactionTurn = 1;
+  // 不靠回合完成数推断中间任务正确。日志只留批次序号和次数，不保留对话或原始数据。
+  const batches = { correct: 0, mismatches: [] as number[], toolCalls: 0 };
+  facts.batches = batches;
   for (let turn = 2; turn <= 20; turn++) {
     const records = Array.from({ length: 8 }, (_, i) => {
       const amount = turn * 100 + i;
       return `R${turn}-${i + 1} 应退 ${amount} 分，实退 ${amount - (i === turn % 8 ? 1 : 0)} 分`;
     });
-    await ask(t, id, `核对第 ${turn - 1} 批。只回复有差额的流水编号，无需操作项目。\n${records.join('\n')}`);
+    const { entries } = await verifiedReply(
+      id,
+      `核对第 ${turn - 1} 批。只回复有差额的流水编号，无需操作项目。\n${records.join('\n')}`,
+    );
+    const answer = visibleAssistantMessages(entries).at(-1);
+    const ids = answer?.role === 'Assistant' ? answer.text.match(/R\d+-\d+/g) : null;
+    if (ids?.length === 1 && ids[0] === `R${turn}-${(turn % 8) + 1}`) batches.correct++;
+    else batches.mismatches.push(turn - 1);
+    batches.toolCalls += entries.filter((e) => e.kind === TranscriptEntryKind.ToolCall).length;
     if (turn === 5) await sample('turn5');
     if (facts.firstManagedCompactionTurn === undefined && managed().length) facts.firstManagedCompactionTurn = turn;
   }
 
   const before = await sample('turn20');
   const count = managed().length;
+  facts.managedBeforeManual = count;
   const privateSteps = new Map<string, { input: number; output: number }>();
   const stop = t.app.services.opencode.subscribe((event) => {
     if (event.type === 'step_finished' && event.sessionId !== sessionId) privateSteps.set(event.partId, event.tokens);
@@ -129,4 +141,5 @@ export async function longHistory(probe: Observation, report: Awaited<ReturnType
   assert.equal(facts.freshReceipt, true);
   assert.equal(facts.latestStatus, true);
   await report.unchanged(t, GitFindingStatus.Resolved);
+  assert.deepEqual(batches, { correct: 19, mismatches: [], toolCalls: 0 });
 }

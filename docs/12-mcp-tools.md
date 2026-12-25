@@ -793,6 +793,8 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 主会话发起专业工作（57C）
 
+`tasks_create`、`batches_create`、`initiatives_create`、`schedules_create` 可以省略 `projectId`，此时取发起会话绑定的项目。无绑定必须提供项目 ID。显式指定其他项目、空值及错拼字段不回退到会话项目。先核对归属，再解析正式工作的基准和版本。
+
 `knowledge_ask`、`designs_create`、`designs_listTemplates`、`decks_create` 在需要代码时共用 `workspaceId` 或 `main: true`。同项目默认补当前工作区，没有当前工作区且有多项可选时需要明确选择。任务、产物、问答、设计、审查资料可决定 PPT 的项目归属，审批前解析归属，批准后按原对象读取快照。纯文本、文件、网页文稿不凭对话环境获得项目代码。助手只能在已授权范围内使用资料，不能用原对象的 ID 改换原对象的代码来源。
 
 ### 委派业务对象

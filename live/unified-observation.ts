@@ -115,6 +115,15 @@ function observer(t: TestApp) {
       workspace: chat.workspace?.kind ?? (chat.projectId ? 'project' : 'none'),
       turns: turns.all(chat.id),
       calls: historyCalls(entries).map(({ at, ...data }) => ({ ...data, ms: at - started - omitted(at) })),
+      // 只记录目录请求类型和任务归属关系，避免保存原始查询、命令、项目 ID 或工具入参。
+      discovery: pairs
+        .filter((p) => p.name === MCP_APP_TOOLS)
+        .map(({ args }) => (args.action === 'search' ? 'search' : args.action === 'describe' ? 'describe' : 'other')),
+      taskProjects: pairs
+        .filter((p) => p.name === 'tasks_create')
+        .map(({ args }) =>
+          args.projectId === undefined ? 'omitted' : args.projectId === chat.projectId ? 'bound' : 'other',
+        ),
       attempts: pairs.map((p) => p.summary),
       projected: complete,
       status: chat.usage.latest?.status,

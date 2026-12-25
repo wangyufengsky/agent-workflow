@@ -48,7 +48,7 @@ const RISK_NOTE: Record<OperationRisk, string> = {
 };
 
 export type OperationToolDeps = {
-  beforeInput(conversation: Conversation, operationId: string, input: Record<string, unknown>): void;
+  scopeInput(conversation: Conversation, operationId: string, input: Record<string, unknown>): Record<string, unknown>;
   dispatch: Confirmations['dispatch'];
   /**
    * Operations whose outcome arrives later as a message (a knowledge question, 18 §4a): what the tool returns
@@ -86,8 +86,8 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
             : ''),
         input: assistantOperationInput(contract),
         async handler(given, { conversation, signal }) {
-          deps.beforeInput(conversation, contract.id, given);
-          const input = deps.completions.get(contract.id)?.(given) ?? given;
+          const scoped = deps.scopeInput(conversation, contract.id, given);
+          const input = deps.completions.get(contract.id)?.(scoped) ?? scoped;
           await deps.prechecks.get(contract.id)?.(conversation.id, input);
           return deps.dispatch(conversation.id, contract.id, input, deps.deferred.get(contract.id), undefined, signal);
         },

@@ -94,7 +94,7 @@ export const TASKS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         createTaskOp,
-        'Create a formal task only on request. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor an ordinary development task use app_call with name workflows_list and args {} to choose a workflow. A clear request needs no preliminary shell or file inspection.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
+        'Create a formal task only on request. Omit projectId for this conversation’s project. A draft uses start=false. Confirm its actual draft status before reporting success. A task runs on its own baseline and does not inherit pending edits from this conversation.\nFor an ordinary development task use app_call with name workflows_list and args {} to choose a workflow. A clear request needs no preliminary shell or file inspection.\nFor a functional test include all supplied files in attachmentIds. Only user-designated cases go in functionalTest.caseAttachmentIds. Use [] for generated cases and writes=[] for read-only. Omit workflowId for the built-in functional workflow. Use the retryInput after correcting a rejected draft and request fresh authorization.',
       ],
     ],
     fields: {

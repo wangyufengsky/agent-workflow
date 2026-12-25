@@ -2,10 +2,12 @@ import { z } from 'zod';
 import { AssistantForm, AssistantPage } from '../../enums/assistant.ts';
 import { deckExportFormatSchema } from '../../enums/deck.ts';
 import { runtimeStatusSchema } from '../../enums/system.ts';
+import { createBatchOp } from '../../operations/batches.ts';
 import { createDbConnectionOp, updateDbConnectionOp } from '../../operations/databases.ts';
 import { assistantInputSchema, type OperationContract } from '../../operations/define.ts';
-import { getInitiativeOp } from '../../operations/initiatives.ts';
+import { createInitiativeOp, getInitiativeOp } from '../../operations/initiatives.ts';
 import { createProjectOp, setProjectHostingOp } from '../../operations/projects.ts';
+import { createScheduleOp } from '../../operations/schedules.ts';
 import { createSkillOp } from '../../operations/skills.ts';
 import { createTaskOp, getPlanOp } from '../../operations/tasks.ts';
 import { assistantPageRefSchema } from '../api/assistant.ts';
@@ -19,8 +21,19 @@ export const assistantTaskInputSchema = createTaskOp.input
   .partial({ workflowId: true })
   .strict();
 
+/** 正式工作的默认项目在读取基准前补齐。没有工作树选择，HTTP 仍要显式传项目。 */
+export const assistantProjectStarts = [createTaskOp, createBatchOp, createInitiativeOp, createScheduleOp] as const;
+
 export function assistantOperationInput(contract: OperationContract) {
-  return contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract);
+  const input: z.ZodObject =
+    contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract);
+  const start = assistantProjectStarts.find((op) => op.id === contract.id);
+  if (!start) return input;
+  return input.extend({
+    projectId: start.input.shape.projectId
+      .optional()
+      .describe('Omit in a project conversation. Otherwise copy the exact AW project ID from projects_list.'),
+  });
 }
 
 /** `get_current_time` (15 §3): the user's local time, so the model can answer「明天几号」without guessing. */

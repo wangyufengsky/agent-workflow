@@ -5,13 +5,13 @@ import {
   askKnowledgeOp,
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
+  assistantProjectStarts,
   assistantToolName,
   attachmentIdsSchema,
   createAssistantMemoryOp,
   createBatchOp,
   createInitiativeOp,
   createProjectOp,
-  createScheduleOp,
   createTaskOp,
   createTaskRequestSchema,
   ErrorCode,
@@ -181,7 +181,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ]),
     ),
   });
-  const projectStarts = [createTaskOp.id, createBatchOp.id, createInitiativeOp.id, createScheduleOp.id];
+  const projectStarts: readonly string[] = assistantProjectStarts.map((op) => op.id);
   function designProject(projectId: string | null): string {
     if (projectId === null)
       throw new AppError(ErrorCode.McpToolNotAllowed, 'Project design tools require a project conversation');
@@ -192,14 +192,24 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     [
       ...operationTools(deps.operations, {
         dispatch: confirmations.dispatch,
-        beforeInput(conversation, id, input) {
-          // 预检也可能读取目录或补齐其他项目的基线。先限制委派目的地。
-          if (
-            projectStarts.includes(id) &&
-            input.projectId !== conversation.projectId &&
-            jobFor(deps.db, conversation.id)
-          )
-            throw denied();
+        scopeInput(conversation, id, input) {
+          if (!projectStarts.includes(id)) return input;
+          // 只在项目字段缺省时采用会话绑定。页面与工作树都不能改写正式任务的项目或默认分支。
+          const projectId = input.projectId === undefined ? conversation.projectId : input.projectId;
+          const mismatch = conversation.projectId !== null && conversation.projectId !== projectId;
+          if (mismatch && jobFor(deps.db, conversation.id)) throw denied();
+          if (!projectId || mismatch)
+            throw new AppError(ErrorCode.ValidationFailed, 'Choose the project for this task', {
+              issues: [
+                {
+                  path: ['projectId'],
+                  message: conversation.projectId
+                    ? 'Omit projectId to use the bound project, or start a conversation for the target project'
+                    : 'Supply the exact project ID from projects_list',
+                },
+              ],
+            });
+          return { ...input, projectId };
         },
         deferred: new Map(KNOWLEDGE_QUESTION_OPS.map((id) => [id, relay.researching])),
         completions: new Map([
@@ -259,16 +269,6 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
               [
                 id,
                 async (conversationId: string, input: Record<string, unknown>) => {
-                  const { projectId } = conversations.get(conversationId);
-                  if (projectId !== null && projectId !== input.projectId)
-                    throw new AppError(ErrorCode.ValidationFailed, 'Start a conversation for the target project', {
-                      issues: [
-                        {
-                          path: ['projectId'],
-                          message: 'Use the bound project, or start a new conversation for the target project',
-                        },
-                      ],
-                    });
                   if (id === createTaskOp.id && input.browserTest !== undefined)
                     throw new AppError(ErrorCode.ValidationFailed, 'Set the browser test scope on the task form');
                   if (id === createTaskOp.id || id === createInitiativeOp.id)

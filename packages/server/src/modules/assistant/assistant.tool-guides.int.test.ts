@@ -104,6 +104,8 @@ it('审查试点只取复合指南的审查部分，主工作区、隔离工作�
   expect(review.guide).toContain('project ID');
   expect(review.guide).toContain('reviewId');
   expect(review.guide).toContain('merge base');
+  expect(review.guide).toContain('The reviewer gathers the diff');
+  expect(guides.describe('gitReviews_get', pilot).guide).not.toContain('submit the target');
   expect(review.guide).not.toMatch(/designs_|decks_create|Look up potential impact/);
   expect(guides.describe(SkillName.DesignGitReview, pilot)).toEqual(review);
   expect(guides.describe('design-impact', pilot).guide).not.toContain('freshness');
