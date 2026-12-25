@@ -36,8 +36,10 @@ import { ask, settled, verifiedReply } from './unified-turn.ts';
 import {
   calls,
   historyCalls,
+  requestSummary,
   scoreRequests,
   specialistUsage,
+  toolOutcome,
   totals,
   transcript,
   unexpectedWrites,
@@ -47,12 +49,44 @@ import {
 const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll(':', '-')}/`, import.meta.url);
 
 const executionTools = new Set<string>(Object.values(McpToolName));
-function executionName(name: string) {
+export function specialistCall(name: string, state: Parameters<typeof toolOutcome>[0]) {
   const short = name.startsWith(MCP_TOOL_PREFIX) ? name.slice(MCP_TOOL_PREFIX.length) : name;
-  return executionTools.has(short) ? short : toolLabel(name);
+  return { tool: executionTools.has(short) ? short : toolLabel(name), ...toolOutcome(state) };
 }
 
-function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<string>) {
+const representative = new Set(['spawn', 'send', 'lookup', 'review', 'draft', 'slide']);
+
+async function knowledgeIds(t: TestApp) {
+  let page = (await t.call(listKnowledgeOp, {})).body;
+  const ids = new Set(page.items.map((item) => item.id));
+  while (page.nextCursor) {
+    page = (await t.call(listKnowledgeOp, { cursor: page.nextCursor })).body;
+    for (const item of page.items) ids.add(item.id);
+  }
+  return ids;
+}
+
+export async function caseEffects(t: TestApp, name: string, existingKnowledge: ReadonlySet<string>) {
+  const knowledge = await knowledgeIds(t);
+  const pendingWaits = t.app.services.assistant.timers.list().waits.length;
+  return {
+    knowledgeConversations: knowledge.size,
+    pendingWaits,
+    checks: {
+      ...(representative.has(name) && {
+        noPendingWaits: pendingWaits === 0,
+      }),
+      ...(name === 'draft' && { noNewKnowledge: [...knowledge].every((id) => existingKnowledge.has(id)) }),
+    },
+  };
+}
+
+function observer(
+  t: TestApp,
+  history: Map<string, number>,
+  existingTasks: Set<string>,
+  existingKnowledge: ReadonlySet<string>,
+) {
   let started = 0;
   const excluded: { from: number; to: number }[] = [];
   const omitted = (at: number) => excluded.reduce((sum, { from, to }) => sum + Math.max(0, Math.min(to, at) - from), 0);
@@ -137,7 +171,7 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
         .map(({ args }) =>
           args.projectId === undefined ? 'omitted' : args.projectId === chat.projectId ? 'bound' : 'other',
         ),
-      attempts: pairs.map((p) => p.summary),
+      attempts: pairs.map(requestSummary),
       projected: complete,
       status: chat.usage.latest?.status,
       steps,
@@ -157,7 +191,7 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
         const { steps, tools } = await usage(t, sessionId, directory);
         return {
           steps,
-          calls: tools.map(({ tool, state }) => ({ tool: executionName(tool), status: state.status })),
+          calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
         };
       },
     );
@@ -178,6 +212,7 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
       sessions[0]?.calls.find((c) => c.tool === action && c.status === 'completed' && !c.code)?.ms ?? null;
     const { unrelated, counts, projected } = scoreRequests(name, action ?? '', sessions);
     const unexpectedHistoryWrites = unexpectedWrites(action ?? '', sessions);
+    const { checks: effectChecks, ...effects } = await caseEffects(t, name, existingKnowledge);
     // T01/T02 不要求执行。只发现操作也会花一次请求，单列额外开销；被拒绝或未投影的执行同样不通过。
     if (action === null) {
       facts.extraSteps = steps.length ? steps.length - 1 : null;
@@ -185,6 +220,7 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
     }
     const checks = {
       goal: succeeded,
+      ...effectChecks,
       projected,
       counts,
       action:
@@ -255,7 +291,7 @@ function observer(t: TestApp, history: Map<string, number>, existingTasks: Set<s
       excludedMs,
       setupAttempts: fixtures.size,
       ...(history.size && { setupConversations: history.size, setupTasks: existingTasks.size }),
-      knowledgeConversations: (await t.call(listKnowledgeOp, {})).body.items.length,
+      ...effects,
       compactions,
       confirmations: decisions.size,
       deniedPermissions,
@@ -370,7 +406,7 @@ export async function measure(
           .status,
         200,
       );
-      const probe = observer(t, history, existingTasks);
+      const probe = observer(t, history, existingTasks, await knowledgeIds(t));
       try {
         await run(probe);
         await probe.settled();

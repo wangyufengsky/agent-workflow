@@ -2,19 +2,98 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import {
+  AssistantToolName,
   AttemptKind,
   AttemptStatus,
   askKnowledgeOp,
+  ErrorCode,
   followUpKnowledgeOp,
   getKnowledgeOp,
+  MCP_TOOL_PREFIX,
   McpToolName,
   OPENCODE_AGENT_NAME,
 } from '@aw/shared';
 import { script } from '../packages/server/test/fakes/fake-opencode.ts';
 import { createTestApp } from '../packages/server/test/helpers/app.ts';
+import { runAssistantTurn, runDeferredTool } from '../packages/server/test/helpers/assistant-tools.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { completed, project } from './unified-turn.ts';
-import { specialistUsage, totals } from './unified-usage.ts';
+import { reconcile } from './assistant-tool-evidence.ts';
+import { caseEffects, specialistCall } from './unified-observation.ts';
+import { completed, conversation, project } from './unified-turn.ts';
+import {
+  calls,
+  requestSummary,
+  scoreRequests,
+  specialistUsage,
+  totals,
+  transcript,
+  unexpectedWrites,
+} from './unified-usage.ts';
+
+test('定时清单只读，拒绝修改仍计误写，等待仅在结束时仍未撤销才扣分', async () => {
+  const temp = redirectTmpdir('aw-usage-');
+  try {
+    const t = await createTestApp();
+    try {
+      const id = await conversation(t);
+      const tool = AssistantToolName.SessionScheduleManage;
+      // FakeOpencode 的消息只保留成功工具。订阅原生终态以核对被拒请求。
+      const parts: Parameters<typeof reconcile>[0][number][] = [];
+      const stop = t.app.services.opencode.subscribe((event) => {
+        if (event.type === 'tool' && (event.status === 'completed' || event.status === 'error'))
+          parts.push({ tool: event.tool, messageID: event.messageId, callID: event.callId, state: event });
+      });
+      const writes = () => {
+        const { pairs, complete } = reconcile(parts, transcript(t, id));
+        const history = unexpectedWrites('tasks_create', [{ role: 'main', calls: calls(t, id) }]);
+        const native = scoreRequests('draft', 'tasks_create', [
+          { role: 'main', attempts: pairs.map(requestSummary), projected: complete },
+        ]);
+        assert.ok(native.projected);
+        assert.deepEqual(native.unrelated, history);
+        return history;
+      };
+      assert.equal((await runDeferredTool(t, id, tool, { action: 'list' })).isError, false);
+      assert.equal(calls(t, id)[0]?.tool, tool);
+      assert.deepEqual(writes(), []);
+      assert.equal((await runDeferredTool(t, id, tool, { action: 'update', scheduleId: 'missing' })).isError, true);
+      stop();
+      assert.deepEqual(writes(), [{ role: 'main', tool }]);
+
+      await runAssistantTurn(
+        t,
+        id,
+        script().callAppTool(AssistantToolName.SessionWait, { delaySeconds: 300, reason: 'test' }),
+      );
+      for (const name of ['spawn', 'send', 'lookup', 'review', 'draft', 'slide']) {
+        assert.equal((await caseEffects(t, name, new Set())).checks.noPendingWaits, false);
+      }
+      const wait = t.app.services.assistant.timers.list().waits[0];
+      assert.ok(wait);
+      assert.ok(t.app.services.assistant.timers.cancel({ waitId: wait.id }));
+      assert.equal((await caseEffects(t, 'draft', new Set())).checks.noPendingWaits, true);
+    } finally {
+      await t.close();
+    }
+  } finally {
+    temp.cleanup();
+  }
+});
+
+test('专员拒绝只保留已识别错误码，不记录原始文本或嵌套的业务错误', () => {
+  const tool = McpToolName.SubmitFindings;
+  const error = JSON.stringify({ code: ErrorCode.ValidationFailed, message: 'private input' });
+  assert.deepEqual(specialistCall(MCP_TOOL_PREFIX + tool, { status: 'error', error: `Error: ${error}` }), {
+    tool,
+    status: 'error',
+    code: ErrorCode.ValidationFailed,
+  });
+  assert.deepEqual(specialistCall(tool, { status: 'completed', output: `{"nested":${error}}` }), {
+    tool,
+    status: 'completed',
+    code: null,
+  });
+});
 
 test('同一知识线程的首问和追问保留各自结果，物理会话的用量和工具只算一次', async () => {
   const temp = redirectTmpdir('aw-usage-');
@@ -38,6 +117,9 @@ test('同一知识线程的首问和追问保留各自结果，物理会话的�
       assert.ok(firstTurn);
       await completed(t, firstTurn.attempt.id);
       await t.fake.settled();
+      assert.equal((await caseEffects(t, 'draft', new Set())).checks.noNewKnowledge, false);
+      assert.equal((await caseEffects(t, 'draft', new Set([id]))).checks.noNewKnowledge, true);
+      assert.equal((await caseEffects(t, 'lookup', new Set())).checks.noNewKnowledge, undefined);
       const second = await t.call(followUpKnowledgeOp, { id, question: '再核对一次' });
       assert.equal(second.status, 200);
       const followUp = second.body.turns[1];
