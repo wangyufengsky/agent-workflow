@@ -520,3 +520,22 @@ it('活动聚合在 LIMIT/切片前按 projectIds 过滤，并按审查完成时
   expect(actYesterday.items.some((i) => i.key === 'review:rev-cross-day')).toBe(false);
   expect(actToday.items.some((i) => i.key === 'review:rev-cross-day')).toBe(true);
 });
+
+it('无法确定本人 Git 邮箱时跳过提交归属，不把同事提交算作本人活动', async () => {
+  app = await createTestApp();
+  const t = app;
+  const { project, repo } = await addProject(t);
+  const today = new Date().toISOString().slice(0, 10);
+
+  await t.call(updateSettingsOp, { 'git.commitIdentity': null });
+  await runGit(['config', 'user.email', ''], { cwd: repo.path });
+  writeFileSync(join(repo.path, 'colleague.txt'), 'colleague work\n', 'utf8');
+  await runGit(['add', 'colleague.txt'], { cwd: repo.path });
+  await runGit(
+    ['-c', 'user.name=Colleague', '-c', 'user.email=colleague@example.com', 'commit', '-m', 'chore: colleague only'],
+    { cwd: repo.path },
+  );
+
+  const act = (await t.call(getWorkbenchActivityOp, { from: today, to: today, projectIds: project.id })).body;
+  expect(act.items.filter((i) => i.kind === 'commit')).toEqual([]);
+});

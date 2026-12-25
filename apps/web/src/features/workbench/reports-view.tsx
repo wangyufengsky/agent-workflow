@@ -185,7 +185,7 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
                   type="button"
                   className="btn primary sm"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(stripMarkdownToPlain(current.content));
+                    void navigator.clipboard?.writeText(stripMarkdownToPlain(editing ? bodyDraft : current.content));
                     onToast(C.toastCopiedChat);
                   }}
                 >
@@ -217,7 +217,7 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
                       kind: 'item',
                       label: C.copyMd,
                       onSelect: () => {
-                        void navigator.clipboard?.writeText(current.content);
+                        void navigator.clipboard?.writeText(editing ? bodyDraft : current.content);
                         onToast(C.toastCopied);
                       },
                     },
@@ -226,8 +226,24 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
                       kind: 'item',
                       label: current.status === WorkbenchReportStatus.Finalized ? C.reopenReport : C.finalizeReport,
                       onSelect: () => {
-                        if (current.status === WorkbenchReportStatus.Finalized) reopenReport.mutate(current.id);
-                        else finalizeReport.mutate(current.id);
+                        if (current.status === WorkbenchReportStatus.Finalized) {
+                          reopenReport.mutate(current.id);
+                          return;
+                        }
+                        if (editing && bodyDraft !== current.content) {
+                          updateReport.mutate(
+                            { id: current.id, content: bodyDraft },
+                            {
+                              onSuccess: () => {
+                                setEditing(false);
+                                finalizeReport.mutate(current.id);
+                              },
+                            },
+                          );
+                          return;
+                        }
+                        setEditing(false);
+                        finalizeReport.mutate(current.id);
                       },
                     },
                     { kind: 'item', label: C.templatesAndSchedule, onSelect: onOpenTemplates },

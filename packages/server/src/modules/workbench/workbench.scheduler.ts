@@ -9,7 +9,7 @@ import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
 import { createScheduleTimer, foldDueTimes, nextRunAfter, type ScheduleTimer } from '../schedules/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { formatDateInTz, weekRangeOf } from './workbench.date.ts';
+import { formatDateInTz, periodBoundsMs, weekRangeOf } from './workbench.date.ts';
 import type { WorkbenchService } from './workbench.service.ts';
 
 type SchedulerDeps = {
@@ -38,11 +38,26 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
   let dailyCursor: SlotCursor | undefined;
   let weeklyCursor: SlotCursor | undefined;
 
-  const dueFor = (cfg: WorkbenchScheduleSetting, cursor: SlotCursor | undefined, now: number): DueSlot | undefined => {
+  const dueFor = (
+    kind: 'daily' | 'weekly',
+    cfg: WorkbenchScheduleSetting,
+    cursor: SlotCursor | undefined,
+    now: number,
+  ): DueSlot | undefined => {
     if (!cfg.enabled) return undefined;
     const key = scheduleKey(cfg);
     const freq: ScheduleFrequency = { kind: ScheduleFrequencyKind.Weekly, weekdays: cfg.weekdays, time: cfg.time };
-    const after = cursor && cursor.key === key ? cursor.lastDue : now - 60_000;
+    let after: number;
+    if (cursor && cursor.key === key) {
+      after = cursor.lastDue;
+    } else if (kind === 'weekly') {
+      // Catch up a missed weekly report once within the same week after restart (58 §7.2).
+      const week = weekRangeOf(formatDateInTz(now, deps.timeZone));
+      const { startMs } = periodBoundsMs(week.from, week.to, deps.timeZone);
+      after = startMs - 1;
+    } else {
+      after = now - 60_000;
+    }
     return { key, freq, due: nextRunAfter(freq, after, deps.timeZone), templateId: cfg.templateId };
   };
 
@@ -52,8 +67,8 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
     nextDue: () => {
       const now = deps.clock.now();
       const candidates = [
-        dueFor(deps.settings.get('workbench.scheduleDaily'), dailyCursor, now)?.due,
-        dueFor(deps.settings.get('workbench.scheduleWeekly'), weeklyCursor, now)?.due,
+        dueFor('daily', deps.settings.get('workbench.scheduleDaily'), dailyCursor, now)?.due,
+        dueFor('weekly', deps.settings.get('workbench.scheduleWeekly'), weeklyCursor, now)?.due,
       ].filter((t): t is number => t !== undefined);
       return candidates.length === 0 ? undefined : Math.min(...candidates);
     },
@@ -61,7 +76,7 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
       const now = deps.clock.now();
       const today = formatDateInTz(now, deps.timeZone);
 
-      const daily = dueFor(deps.settings.get('workbench.scheduleDaily'), dailyCursor, now);
+      const daily = dueFor('daily', deps.settings.get('workbench.scheduleDaily'), dailyCursor, now);
       if (daily && daily.due <= now) {
         const { dueAt } = foldDueTimes(daily.freq, daily.due, now, deps.timeZone);
         dailyCursor = { key: daily.key, lastDue: dueAt };
@@ -70,7 +85,7 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
         }
       }
 
-      const weekly = dueFor(deps.settings.get('workbench.scheduleWeekly'), weeklyCursor, now);
+      const weekly = dueFor('weekly', deps.settings.get('workbench.scheduleWeekly'), weeklyCursor, now);
       if (weekly && weekly.due <= now) {
         const { dueAt } = foldDueTimes(weekly.freq, weekly.due, now, deps.timeZone);
         weeklyCursor = { key: weekly.key, lastDue: dueAt };

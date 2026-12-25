@@ -44,7 +44,7 @@ async function readProjectCommits(
   timeZone: string,
   log: Logger,
 ): Promise<WorkbenchActivityItemDTO[]> {
-  if (!existsSync(repoPath)) return [];
+  if (!ownEmail || !existsSync(repoPath)) return [];
   try {
     const since = new Date(startMs).toISOString();
     const until = new Date(endMs).toISOString();

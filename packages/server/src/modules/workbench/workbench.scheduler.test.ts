@@ -139,3 +139,58 @@ it('仅有非空工作志时仍会触发定时日报，且工作志更新后会�
     await s2.settled();
   }
 });
+
+it('错过周五周报后于周六重启，会在当周补跑一次且不会重复触发', async () => {
+  // 2026-12-26 09:00:00 UTC (Saturday); weekly schedule is Friday (5) at 19:00.
+  const clock = createFakeClock(Date.parse('2026-12-26T09:00:00.000Z'));
+  const settings = {
+    get: (key: string) => {
+      if (key === 'workbench.scheduleWeekly') {
+        return {
+          enabled: true,
+          weekdays: [5],
+          time: '19:00',
+          templateId: BUILTIN_WEEKLY_TECH_TEMPLATE_ID,
+        };
+      }
+      return {
+        enabled: false,
+        weekdays: [1, 2, 3, 4, 5],
+        time: '18:30',
+        templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+      };
+    },
+  } as unknown as SettingsService;
+
+  const generateReport = vi.fn(async () => ({}));
+  const service = {
+    findReportByPeriod: vi.fn(() => null),
+    getActivity: vi.fn(async () => ({ items: [], total: 0, truncated: false })),
+    listTodos: vi.fn(() => []),
+    listJournalsInRange: vi.fn(() => [
+      { date: '2026-12-25', content: '本周完成核心联调', excludedActivityKeys: [], updatedAt: Date.now() },
+    ]),
+    generateReport,
+  } as unknown as WorkbenchService;
+
+  const scheduler = createWorkbenchScheduler({ clock, log: noopLog, timeZone: 'UTC', settings, service });
+  scheduler.start();
+  try {
+    clock.advance(1_000);
+    await scheduler.settled();
+    clock.advance(60_000);
+    await scheduler.settled();
+    expect(generateReport).toHaveBeenCalledTimes(1);
+    expect(generateReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'weekly',
+        periodStart: '2026-12-21',
+        periodEnd: '2026-12-27',
+      }),
+      expect.anything(),
+    );
+  } finally {
+    scheduler.stop();
+    await scheduler.settled();
+  }
+});
