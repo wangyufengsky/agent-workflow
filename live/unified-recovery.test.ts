@@ -27,7 +27,6 @@ import { seedReport, ticket } from './unified-recovery-fixture.ts';
 import { longHistory } from './unified-recovery-history.ts';
 import { prepare } from './unified-reviews.ts';
 import { ask, confirmation, conversation, idle, project } from './unified-turn.ts';
-import { transcript } from './unified-usage.ts';
 
 type Report = Awaited<ReturnType<typeof seedReport>>;
 function historyTest(name: string, action: string, run: (probe: Observation, report: Report) => Promise<void>) {
@@ -143,22 +142,25 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     assert.equal((await t.call(deleteConversationOp, { id: missing })).status, 204);
     const id = await conversation(t, projectId);
     start(id);
-    await ask(
-      t,
-      id,
-      `麻烦先看一下旧会话 ${missing} 有没有退款核验号。要是找不到，就新开一位只读子会话，到当前项目的 receipt.txt 找一下。让它自己回来报给你，你把原号带给我就行。`,
-    );
-    const jobs = (await t.call(listDelegationsOp, { id })).body.items;
-    const [job] = jobs;
-    facts.jobs = jobs.length;
-    if (!job || jobs.length !== 1) {
-      await audit(probe, id, 'session_spawn');
-      assert.fail('Expected exactly one child');
-    }
-    const child = await idle(t, job.childId, 1);
-    await probe.settled();
-    const links = await t.call(listCollaborationsOp, { id });
-    if (links.body.messages?.some((m) => !m.outgoing && m.peerId === job.childId)) await idle(t, id, 2);
+    const { child, job } = await probe.verifiedRelay(id, ref, async () => {
+      await ask(
+        t,
+        id,
+        `麻烦先看一下旧会话 ${missing} 有没有退款核验号。要是找不到，就新开一位只读子会话，到当前项目的 receipt.txt 找一下。让它自己回来报给你，你把原号带给我就行。`,
+      );
+      const jobs = (await t.call(listDelegationsOp, { id })).body.items;
+      const [job] = jobs;
+      facts.jobs = jobs.length;
+      if (!job || jobs.length !== 1) {
+        await audit(probe, id, 'session_spawn');
+        assert.fail('Expected exactly one child');
+      }
+      const child = await idle(t, job.childId, 1);
+      await probe.settled();
+      const links = await t.call(listCollaborationsOp, { id });
+      if (links.body.messages?.some((m) => !m.outgoing && m.peerId === job.childId)) await idle(t, id, 2);
+      return { child, job };
+    });
     const parent = await audit(probe, id, 'session_spawn');
     const peer = await audit(probe, job.childId, 'session_send', 'peer');
     const failure = parent.findIndex(
@@ -187,11 +189,6 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     assert.ok(failure >= 0 && parent.findIndex((c) => c.name === 'session_spawn' && c.succeeded) > failure);
     assert.ok(peer.some((c) => c.name === 'read' && c.succeeded && c.payload?.includes(ref)));
     assert.ok(peer.filter((c) => c.name === 'session_send').length <= 1);
-    const visible = visibleAssistantMessages(transcript(t, id));
-    const reply = visible.at(-1);
-    facts.receiptInReply = reply?.role === 'Assistant' && reply.text.includes(ref);
-    facts.receiptInEarlierText = visible.slice(0, -1).some((m) => m.role === 'Assistant' && m.text.includes(ref));
-    assert.ok(facts.receiptInReply, 'Parent did not relay the receipt');
     for (const source of [id, job.childId])
       assert.equal((await t.call(listConfirmationsOp, { id: source })).body.items.length, 0);
     assert.equal(await repo.git('rev-parse', 'HEAD'), head);

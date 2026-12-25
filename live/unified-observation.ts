@@ -22,14 +22,16 @@ import {
   replyAssistantPermissionOp,
   resolveInboxOp,
   ServerEventType,
+  TranscriptEntryKind,
   updateSettingsOp,
 } from '@aw/shared';
+import { visibleAssistantMessages } from '../packages/server/src/modules/assistant/assistant.recovery-context.ts';
 import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { reconcile, toolLabel } from './assistant-tool-evidence.ts';
-import { settled, verifiedReply } from './unified-turn.ts';
+import { ask, settled, verifiedReply } from './unified-turn.ts';
 import { calls, historyCalls, scoreRequests, totals, transcript, unexpectedWrites, usage } from './unified-usage.ts';
 
 const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll(':', '-')}/`, import.meta.url);
@@ -114,6 +116,7 @@ function observer(t: TestApp) {
       agent: chat.agent?.role ?? 'assistant',
       workspace: chat.workspace?.kind ?? (chat.projectId ? 'project' : 'none'),
       turns: turns.all(chat.id),
+      errorCodes: entries.flatMap((entry) => (entry.kind === TranscriptEntryKind.Error ? [entry.data.code] : [])),
       calls: historyCalls(entries).map(({ at, ...data }) => ({ ...data, ms: at - started - omitted(at) })),
       // 只记录目录请求类型和任务归属关系，避免保存原始查询、命令、项目 ID 或工具入参。
       discovery: pairs
@@ -265,7 +268,22 @@ function observer(t: TestApp) {
     facts,
     calls: (id: string) => calls(t, id),
     settled: () => settled(t, attempts),
-    verifiedReply: (id: string, text: string) => verifiedReply(t, db, id, text),
+    verifiedReply: (id: string, text: string) => verifiedReply(t, db, id, 'user', () => ask(t, id, text)),
+    async verifiedRelay<T>(id: string, marker: string, run: () => Promise<T>) {
+      const relay = await verifiedReply(t, db, id, 'app', run);
+      const initial = visibleAssistantMessages(relay.atIdle).at(-1);
+      const reply = visibleAssistantMessages(relay.entries).at(-1);
+      facts.receiptAtIdle = initial?.role === 'Assistant' && initial.text.includes(marker);
+      facts.receiptInNativeText = relay.nativeText.includes(marker);
+      facts.lateEntries = relay.lateEntries;
+      facts.receiptInReply = reply?.role === 'Assistant' && reply.text.includes(marker);
+      facts.receiptInEarlierText = visibleAssistantMessages(transcript(t, id))
+        .slice(0, -1)
+        .some((m) => m.role === 'Assistant' && m.text.includes(marker));
+      assert.ok(facts.receiptInNativeText, 'Native parent reply did not relay the receipt');
+      assert.ok(facts.receiptInReply, 'Parent did not relay the receipt');
+      return relay.result;
+    },
     start(id: string) {
       parent = id;
       started = Date.now();
