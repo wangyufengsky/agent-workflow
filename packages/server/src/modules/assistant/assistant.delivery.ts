@@ -78,7 +78,8 @@ export async function deliveryApproval(
   source: ResolvedCheckout,
 ) {
   const { branch, identity } = source;
-  if (!branch || scope.mode === 'local' || scope.mode === 'commit') return;
+  // 本轮交付确认也覆盖工作区内的编辑。仅选择本地修改或提交时，下方没有可消费的合并或推送目标。
+  if (!branch) return;
   let merge = 'target' in scope ? scope.target : undefined;
   let push = scope.mode === 'push' ? branch : undefined;
   const start =

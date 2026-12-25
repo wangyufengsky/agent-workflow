@@ -38,7 +38,7 @@ export function renderTurnPrompt(context: TurnContext, page: string, memory: str
     if (agent.prompt) sections.push(agent.prompt);
   } else {
     sections.push(
-      'No development workspace is active. Write only conversation outputs in the files directory. For requested code changes, propose suggest_development first. Preserve the requested worktree and delivery, default to local. Ask for confirmation, then stop. For project code questions use knowledge_ask.',
+      'No development workspace is active. For edits to project files (including docs), call suggest_development before file or shell tools. Preserve the requested worktree and delivery, default to local. Ask for confirmation and stop. Use the files directory for conversation outputs only. For code questions use knowledge_ask.',
     );
   }
   if (origin.source === 'user' && origin.delivery)
