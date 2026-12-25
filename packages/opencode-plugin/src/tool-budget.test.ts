@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { contextHooks } from './context.ts';
 
 type Params = Parameters<NonNullable<Hooks['chat.params']>>;
-function entry(id: string, created = 0): Messages[number] {
+function entry(id: string, created = 0, text = '检查'): Messages[number] {
   return {
     info: {
       role: 'user',
@@ -16,11 +16,35 @@ function entry(id: string, created = 0): Messages[number] {
       agent: 'test',
       tools: { hidden: false },
     },
-    parts: [{ id: 'text', type: 'text', sessionID: 's', messageID: id, text: '检查' }],
+    parts: [{ id: 'text', type: 'text', sessionID: 's', messageID: id, text }],
   };
 }
 
-function budgetBridge(limit: { context: number; output: number }, sizes: () => ContextToolSizes) {
+function reply(input: number): Messages[number] {
+  return {
+    info: {
+      id: 'reply',
+      role: 'assistant',
+      sessionID: 's',
+      parentID: 'old',
+      time: { created: 1, completed: 2 },
+      agent: 'test',
+      mode: 'test',
+      providerID: 'p',
+      modelID: 'm',
+      path: { cwd: '/repo', root: '/repo' },
+      cost: 0,
+      tokens: { input, output: 20, reasoning: 0, cache: { read: 200, write: 0 } },
+    },
+    parts: [{ id: 'p', type: 'text', text: '继续', sessionID: 's', messageID: 'reply' }],
+  };
+}
+
+function budgetBridge(
+  limit: { context: number; output: number },
+  sizes: () => ContextToolSizes,
+  lastToolInput?: string,
+) {
   const ctx = {
     directory: '/repo',
     client: { config: { providers: async () => ({ data: { providers: [{ id: 'p', models: { m: { limit } } }] } }) } },
@@ -33,7 +57,7 @@ function budgetBridge(limit: { context: number; output: number }, sizes: () => C
       if (!url.searchParams.has('sessionId')) return Response.json({ enabled: true, managed: true });
       expect(url.searchParams.get('disabled')).toBe('hidden');
       expect(url.searchParams.get('model')).toBe('p/m');
-      return Response.json({ ownerId: 'a', kind: 'assistant', enabled: true, ...sizes() });
+      return Response.json({ ownerId: 'a', kind: 'assistant', enabled: true, lastToolInput, ...sizes() });
     }
     if (url.pathname === '/context/compact') {
       compactions.push(JSON.parse(String(init?.body)));
@@ -93,7 +117,8 @@ it('按会话更新工具预算，未计量的外部服务不能复制整份应�
 
 it('同模型重启后按未计费图片触发一次交接，上一轮账单内的可见工具不重复加到阈值', async () => {
   const sizes = { toolCount: 2, toolBytes: 3500, wrapperBytes: 220, nativeToolBytes: 281, externalToolBytes: 0 };
-  const bridge = budgetBridge({ context: 10000, output: 1000 }, () => sizes);
+  // 插件重启，服务端仍有同一模型、目录和输入边界的回执。
+  const bridge = budgetBridge({ context: 10000, output: 1000 }, () => sizes, 'old');
   async function restart(images: number) {
     const send = await bridge.start();
     const next = entry('next', 4);
@@ -107,26 +132,7 @@ it('同模型重启后按未计费图片触发一次交接，上一轮账单内�
         url: `data:image/png;base64,${'AAAA'.repeat(30000)}`,
       });
     }
-    return send(next, [
-      entry('old'),
-      {
-        info: {
-          id: 'reply',
-          role: 'assistant',
-          sessionID: 's',
-          parentID: 'old',
-          time: { created: 1, completed: 2 },
-          agent: 'test',
-          mode: 'test',
-          providerID: 'p',
-          modelID: 'm',
-          path: { cwd: '/repo', root: '/repo' },
-          cost: 0,
-          tokens: { input: 5000, output: 20, reasoning: 0, cache: { read: 200, write: 0 } },
-        },
-        parts: [{ id: 'p', type: 'text', text: '继续', sessionID: 's', messageID: 'reply' }],
-      },
-    ]);
+    return send(next, [entry('old'), reply(5000)]);
   }
   try {
     // 可用窗口 8000，旧账单含缓存和定义共 5200。重复计入 1000 的定义会让第一张图误触发。
@@ -142,6 +148,61 @@ it('同模型重启后按未计费图片触发一次交接，上一轮账单内�
       receipt: { anchor: 'reply', summarized: ['old'] },
     });
     expect(bridge.compactions).toEqual([{ directory: '/repo', sessionId: 's', ownerId: 'a', model: 'p/m' }]);
+  } finally {
+    bridge.close();
+  }
+});
+
+const largeWindow = { context: 128000, output: 8192 };
+const currentTools = { toolCount: 13, toolBytes: 8264, wrapperBytes: 1000, nativeToolBytes: 16354 };
+const nextRequest = () => entry('next', 4, 'y'.repeat(18000));
+const history = (input: number) => [entry('old', 0, 'x'.repeat(168000)), reply(input)];
+
+it.each([
+  { reason: '服务端重启', lastToolInput: undefined, externalToolBytes: 0 },
+  { reason: '回执来自其他请求', lastToolInput: 'another-request', externalToolBytes: 0 },
+  { reason: '外部定义未知', lastToolInput: 'old', externalToolBytes: undefined },
+])('冷启动后不因旧版全量账单提前压缩（$reason）', async ({ lastToolInput, externalToolBytes }) => {
+  const bridge = budgetBridge(largeWindow, () => ({ ...currentTools, externalToolBytes }), lastToolInput);
+  try {
+    // 升级前按 254 项应用工具发出，账单接近可用的 100608。相同角色的新请求只需约 53000。
+    const send = await bridge.start({ mcp: { external: { type: 'local', command: ['test'] } } });
+    expect(await send(nextRequest(), history(96600))).toMatchObject({
+      toolTokens: 6405,
+      externalTokens: 0,
+      calibrated: false,
+      receipt: { anchor: null, sent: ['old', 'reply', 'next'] },
+    });
+    expect(bridge.compactions).toEqual([]);
+  } finally {
+    bridge.close();
+  }
+});
+
+it('重启后同一角色新增大量可见工具，旧账单不能掩盖当前开销', async () => {
+  const bridge = budgetBridge(largeWindow, () => ({ ...currentTools, externalToolBytes: 200001 }));
+  try {
+    const send = await bridge.start();
+    expect(await send(nextRequest(), history(52000))).toMatchObject({
+      toolTokens: 6405,
+      externalTokens: 50000,
+      receipt: { anchor: 'reply', summarized: ['old'] },
+    });
+    expect(bridge.compactions).toEqual([{ directory: '/repo', sessionId: 's', ownerId: 'a', model: 'p/m' }]);
+  } finally {
+    bridge.close();
+  }
+});
+
+it('小窗口首问即便预计超窗，也不把尚未发送的新问题当作历史摘要', async () => {
+  const bridge = budgetBridge({ context: 11000, output: 1024 }, () => currentTools);
+  try {
+    const send = await bridge.start();
+    const first = await send(entry('original', 0, '归档证据'.repeat(2250) + ' LAST_BYTE'));
+    expect(first.after).toBeGreaterThan(8326);
+    expect(first.toolTokens).toBe(6405);
+    expect(first.receipt.sent).toEqual(['original']);
+    expect(bridge.compactions).toEqual([]);
   } finally {
     bridge.close();
   }

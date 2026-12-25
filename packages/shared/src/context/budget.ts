@@ -53,12 +53,14 @@ export function billedInput(info: Messages[number]['info'] | undefined, since?: 
   return info.tokens.input + info.tokens.cache.read + info.tokens.cache.write;
 }
 
-export type PreviousInput = {
-  anchor: string | null;
-  size: ReturnType<typeof historySize>;
-  ratio: number;
-  toolDelta?: number;
-};
+export type PreviousInput =
+  | { lastToolInput: string | null }
+  | {
+      anchor: string | null;
+      size: ReturnType<typeof historySize>;
+      ratio: number;
+      toolDelta?: number;
+    };
 
 /** 已完成的回复只计量了上次发送的输入。新增工具结果、追问和本次释放的旧输出按差量计入。 */
 export function isOverflow(
@@ -73,12 +75,14 @@ export function isOverflow(
   );
   const reply = messages[last]?.info;
   const user = messages.findLast(({ info }) => info.role === 'user')?.info;
-  // 切模型时输入比例会变。角色变化且丢失上次投影时也无法求工具差额，只能按当前可见定义重估。
+  // 旧账单含当时的工具。重启后只有回执对应这条回复的上一份输入，才能沿用同一组定义的实测。
+  const cold = !previous || 'lastToolInput' in previous;
   const changed =
-    user?.role === 'user' &&
-    reply?.role === 'assistant' &&
-    ((user.model && (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID)) ||
-      (!previous && user.id !== reply.parentID && 'agent' in reply && reply.agent !== user.agent));
+    (cold && previous && previous.lastToolInput !== messages[last - 1]?.info.id) ||
+    (user?.role === 'user' &&
+      reply?.role === 'assistant' &&
+      ((user.model && (user.model.providerID !== reply.providerID || user.model.modelID !== reply.modelID)) ||
+        (cold && user.id !== reply.parentID && 'agent' in reply && reply.agent !== user.agent)));
   const used = changed ? null : billedInput(reply, since);
   if (used === null) return estimatedTokens(messages) + fixedInput >= usableContext;
   // OpenCode 只拼接当前请求的 user.system，手选的指南等随轮次替换，既不是历史正文也不能整段重复扣除。
@@ -90,7 +94,7 @@ export function isOverflow(
     prior?.role === 'user' && user?.role === 'user' && prior.system !== user.system
       ? bytes(user.system ?? '') - bytes(prior.system ?? '')
       : 0;
-  if (!previous) {
+  if (cold) {
     // 账单只度量上次发送的输入。最后一条回复、同一步的工具结果和截图在下一请求才进入上下文。
     const added = messages.slice(last);
     return used + Math.ceil((historyBytes(added) + systemDelta) / DEFAULT_BYTES_PER_TOKEN) >= usableContext;
