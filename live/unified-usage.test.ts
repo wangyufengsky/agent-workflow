@@ -19,6 +19,7 @@ import { runAssistantTurn, runDeferredTool } from '../packages/server/test/helpe
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
 import { reconcile } from './assistant-tool-evidence.ts';
 import { caseEffects, runMeasured, specialistCall } from './unified-observation.ts';
+import { audit } from './unified-recovery-audit.ts';
 import { completed, conversation, project } from './unified-turn.ts';
 import {
   calls,
@@ -138,6 +139,8 @@ test('定时清单只读，拒绝修改仍计误写，等待仅在结束时仍�
       assert.equal((await runDeferredTool(t, id, tool, { action: 'list' })).isError, false);
       assert.equal(calls(t, id)[0]?.tool, tool);
       assert.deepEqual(writes(), []);
+      const [schedule] = await audit({ t, facts: {} }, id, 'tasks_create');
+      assert.equal(schedule?.name, tool);
       assert.equal((await runDeferredTool(t, id, tool, { action: 'update', scheduleId: 'missing' })).isError, true);
       stop();
       assert.deepEqual(writes(), [{ role: 'main', tool }]);
@@ -147,7 +150,7 @@ test('定时清单只读，拒绝修改仍计误写，等待仅在结束时仍�
         id,
         script().callAppTool(AssistantToolName.SessionWait, { delaySeconds: 300, reason: 'test' }),
       );
-      for (const name of ['spawn', 'send', 'lookup', 'review', 'draft', 'slide']) {
+      for (const name of ['spawn-recovery', 'spawn', 'send', 'lookup', 'review', 'draft', 'slide']) {
         assert.equal((await caseEffects(t, name, new Set())).checks.noPendingWaits, false);
       }
       const wait = t.app.services.assistant.timers.list().waits[0];

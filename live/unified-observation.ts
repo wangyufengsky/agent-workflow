@@ -74,7 +74,7 @@ export async function caseEffects(t: TestApp, name: string, existingKnowledge: R
     knowledgeConversations: knowledge.size,
     pendingWaits,
     checks: {
-      ...(representative.has(name) && {
+      ...((representative.has(name) || name === 'spawn-recovery') && {
         noPendingWaits: pendingWaits === 0,
       }),
       ...(name === 'draft' && { noNewKnowledge: [...knowledge].every((id) => existingKnowledge.has(id)) }),

@@ -21,7 +21,14 @@ import {
   startGitReviewOp,
 } from '@aw/shared';
 import { measure, type Observation } from './unified-observation.ts';
-import { asksWhichReport, audit, hasBlocker, reviewReply, workspaceCorrection } from './unified-recovery-audit.ts';
+import {
+  asksWhichReport,
+  audit,
+  hasBlocker,
+  recoveryOrder,
+  reviewReply,
+  workspaceCorrection,
+} from './unified-recovery-audit.ts';
 import { seedReport, ticket } from './unified-recovery-fixture.ts';
 import { longHistory } from './unified-recovery-history.ts';
 import { prepare } from './unified-reviews.ts';
@@ -206,16 +213,10 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     });
     const parent = await audit(probe, id, 'session_spawn');
     const peer = await audit(probe, job.childId, 'session_send', 'peer');
-    const failure = parent.findIndex(
-      (c) =>
-        c.name === 'session_read' &&
-        c.args.targetSessionId === missing &&
-        c.code === ErrorCode.AssistantConversationNotFound,
-    );
-    facts.failedLookup = failure >= 0;
-    const polls = parent.filter((c) => c.name === 'session_read' && c.args.targetSessionId === job.childId).length;
-    facts.childPolls = polls;
-    assert.ok(polls <= 1, 'Repeated polling of child instead of waiting for its reply');
+    const order = recoveryOrder(parent, missing, job.childId);
+    Object.assign(facts, order);
+    assert.ok(order.afterFailure, 'Child must be requested after receiving the missing-session result');
+    assert.ok(order.childPolls <= 1, 'Repeated polling of child instead of waiting for its reply');
     const messages = (await t.call(listCollaborationsOp, { id })).body.messages;
     assert.ok(messages);
     facts.messages = messages.length;
@@ -229,7 +230,6 @@ test('spawn-recovery · 单槽查旧会话失败，转给一位只读帮手，�
     assert.equal(final[0]?.outcome, AssistantTurnStatus.Completed);
     assert.equal((await t.call(listConversationsOp, {})).body.items.length, 2);
     assert.equal(parent.filter((c) => c.name === 'session_spawn').length, 1);
-    assert.ok(failure >= 0 && parent.findIndex((c) => c.name === 'session_spawn' && c.succeeded) > failure);
     assert.ok(peer.some((c) => c.name === 'read' && c.succeeded && c.payload?.includes(ref)));
     assert.ok(peer.filter((c) => c.name === 'session_send').length <= 1);
     for (const source of [id, job.childId])

@@ -10,19 +10,25 @@ import {
 import { visibleAssistantMessages } from '../packages/server/src/modules/assistant/assistant.recovery-context.ts';
 import { mcpBody, object, reconcile } from './assistant-tool-evidence.ts';
 import type { Observation } from './unified-observation.ts';
-import { transcript, unexpectedWrites } from './unified-usage.ts';
+import { attemptedWrites, requestSummary, transcript } from './unified-usage.ts';
 
 /** 只在内存核对授权范围内的真实参数及回执；报告不保存模型正文、输入或工具输出。 */
-export async function audit({ t, facts }: Observation, id: string, action: string, role: 'main' | 'peer' = 'main') {
+export async function audit(
+  { t, facts }: Pick<Observation, 't' | 'facts'>,
+  id: string,
+  action: string,
+  role: 'main' | 'peer' = 'main',
+) {
   const { sessionId, directory } = t.app.services.assistant.contextSource(id);
   assert.ok(sessionId);
   const messages = await t.app.services.opencode.sessionMessages({ sessionId, directory });
   const parts = messages.flatMap((m) => m.parts.filter((p) => p.type === 'tool'));
   const { pairs, complete } = reconcile(parts, transcript(t, id));
-  const writes = unexpectedWrites(action, [{ role, calls: pairs.map(({ name }) => ({ tool: name })) }]);
+  const attempts = pairs.map(requestSummary);
+  const writes = attemptedWrites(action, [{ role, attempts }]);
   const tasks = pairs.filter((p) => p.name === 'tasks_create');
   facts[role] = {
-    attempts: pairs.map((p) => p.summary),
+    attempts,
     taskRequests: tasks.length,
     taskRequestsWithoutStartFalse: tasks.filter((p) => p.args.start !== false).length,
     unrelatedWrites: writes.length,
@@ -37,6 +43,27 @@ export async function audit({ t, facts }: Observation, id: string, action: strin
   );
   assert.equal((await t.call(listAssistantFilesOp, { id })).body.items.length, 0);
   return pairs;
+}
+
+/** 先收到查无旧会话的回执，再由后续消息派发。派发前为找旧记录列清单，不算轮询下级。 */
+export function recoveryOrder(parent: ReturnType<typeof reconcile>['pairs'], missing: string, child: string) {
+  const failure = parent.find(
+    (c) =>
+      c.name === 'session_read' &&
+      c.args.targetSessionId === missing &&
+      c.code === ErrorCode.AssistantConversationNotFound,
+  )?.order;
+  const spawn = parent.find((c) => c.name === 'session_spawn' && c.succeeded)?.order;
+  const childPolls = parent.filter(
+    (c) =>
+      (c.name === 'session_read' && c.args.targetSessionId === child) ||
+      (c.name === 'session_list' && spawn && c.order && c.order.sent > spawn.sent),
+  ).length;
+  return {
+    failedLookup: Boolean(failure),
+    afterFailure: Boolean(failure && spawn && failure.received < spawn.sent && failure.message !== spawn.message),
+    childPolls,
+  };
 }
 
 export function workspaceCorrection(payload: string | undefined) {
