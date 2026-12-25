@@ -607,8 +607,15 @@
     {
       "idx": 86,
       "version": "6",
+      "when": 1798144871311,
+      "tag": "0086_delegation_checkout",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
       "when": 1798200000000,
-      "tag": "0086_personal_workbench",
+      "tag": "0087_personal_workbench",
       "breakpoints": true
     }
   ]

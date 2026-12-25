@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   AppError,
   ASSISTANT_TITLE_MAX_CHARS,
@@ -9,8 +8,9 @@ import {
   ErrorCode,
 } from '@aw/shared';
 import { z } from 'zod';
-import { denied } from './assistant.collaboration-scope.ts';
+import { denied, sessionCallKey } from './assistant.collaboration-scope.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
+import { delegationSource } from './assistant.delegation-source.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import type { AssistantTool, AssistantToolContext } from './assistant.tools.ts';
 
@@ -25,9 +25,7 @@ function callIdentity({ conversation, callId }: AssistantToolContext, spawn: boo
   const { id, opencodeSessionId: sessionId } = conversation;
   if (!callId || !sessionId || (!spawn && !conversation.workspaceId))
     throw new AppError(ErrorCode.McpToolNotAllowed, 'Delegate only from a live tool call in an eligible conversation.');
-  const requestId = createHash('sha256')
-    .update(JSON.stringify([id, sessionId, callId]))
-    .digest('hex');
+  const requestId = sessionCallKey(id, sessionId, callId);
   return { id, requestId };
 }
 
@@ -37,7 +35,7 @@ export function delegationTools(
   confirmations: Confirmations,
   { projects, attachments }: Pick<AssistantServiceDeps, 'projects' | 'attachments'>,
 ): AssistantTool[] {
-  function dispatch(
+  async function dispatch(
     { role = DevelopmentRole.Readonly, ...args }: z.output<typeof delegateWorkInputSchema>,
     ctx: AssistantToolContext,
     target?: { targetProjectId: string; title?: string | undefined },
@@ -54,18 +52,25 @@ export function delegationTools(
       if (target) attachments.assertBindable(args.attachmentIds, target.targetProjectId);
     }
     const sourceSeq = assistant.requestSource(id);
+    const turn = ctx.conversation.opencodeSessionId
+      ? assistant.delegationSignal(id, ctx.conversation.opencodeSessionId)
+      : undefined;
+    const checkout = write ? await delegationSource(assistant, id, target?.targetProjectId) : undefined;
+    ctx.signal?.throwIfAborted();
+    turn?.throwIfAborted();
     const request = {
       id,
       requestId,
       sourceSeq,
       ...args,
       ...target,
+      ...(checkout && { delegationSource: checkout }),
       ...(crossProject ? { crossProject: true } : {}),
       agentId: role,
       allowWrite: write,
       isolated,
     };
-    return confirmations.dispatch(id, delegateConversationOp.id, request, undefined, requestId);
+    return confirmations.dispatch(id, delegateConversationOp.id, request, undefined, requestId, ctx.signal);
   }
   return [
     {
@@ -78,7 +83,7 @@ export function delegationTools(
     {
       name: AssistantToolName.SessionSpawn,
       description:
-        'Start a child session in projectId (default: current project) and return immediately. Optional role: readonly (default), plan, or build. Optional isolated: false (share current workspace directly) or true (create an isolated git worktree); for build, same-project inside an active workspace defaults to false, while no-workspace or cross-project defaults to true. Cross-project build always requires one-time user approval. Only pass material and attachments from this chat. Replies arrive here automatically.',
+        'Start a child session in projectId (default: current project) and return immediately. Optional role: readonly (default), plan, or build. For build, isolated: false shares the current workspace only in that same project. Otherwise false requests its main checkout. The default outside this workspace is true, starting a separate Git worktree from the target commit without pending edits. Cross-project writes and direct access outside the current workspace require one-time approval. Only pass material and attachments from this chat. Replies arrive here automatically.',
       input: spawn,
       handler({ projectId, title, expectedOutput, ...args }: z.output<typeof spawn>, ctx) {
         const targetProjectId = projectId ?? ctx.conversation.projectId;

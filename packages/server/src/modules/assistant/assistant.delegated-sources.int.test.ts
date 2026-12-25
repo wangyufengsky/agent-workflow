@@ -18,6 +18,7 @@ import {
   MCP_APP_TOOLS,
   McpToolName,
   PermissionMode,
+  ServerEventType,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   setKnowledgePermissionModeOp,
@@ -29,6 +30,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { type DelegatedFixture, delegatedFixture } from '../../../test/helpers/assistant.delegated-fixture.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 
 let t: TestApp;
 let projectId: string;
@@ -183,7 +185,11 @@ it('隔离委派续问未绑定代码的数据库线程，仍受项目、来源�
       .callTool('submit_answer', { answer: '仅沿用数据库', citations: [] }),
     researcher,
   );
-  const { calls, cards } = await delegate(
+  const {
+    id: child,
+    calls,
+    cards,
+  } = await delegate(
     script()
       .callDeferredTool('knowledge_followUp', { id: theirs, question: '再核对' })
       .callDeferredTool('knowledge_followUp', { id: mine, question: '再核对' }),
@@ -200,6 +206,9 @@ it('隔离委派续问未绑定代码的数据库线程，仍受项目、来源�
   const turns = (await t.call(getKnowledgeOp, { id: mine })).body.turns;
   expect(turns).toMatchObject([{ answer: '首次核对' }, { answer: '仅沿用数据库' }]);
   expect(turns[1]?.codeLocation).toBeUndefined();
+  // 问答结果会单独唤醒下级。原生模型完成不代表回传结束，子级运行中不能撤销其已取得的权限。
+  if (t.app.services.assistant.get(child).busy)
+    await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (chat) => chat.id === child && !chat.busy);
   expect(
     (await t.call(setConversationPermissionModeOp, { id: parent, permissionMode: PermissionMode.Ask })).status,
   ).toBe(200);

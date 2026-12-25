@@ -10,9 +10,11 @@ import {
   AssistantTurnStatus,
   cancelAssistantCallOp,
   confirmAssistantCallOp,
+  createConversationOp,
   DevelopmentRole,
   DevelopmentWorkspaceKind,
   delegateConversationOp,
+  listCollaborationsOp,
   listConfirmationsOp,
   listDelegationsOp,
   MCP_ASSISTANT_TOOL_PREFIX,
@@ -30,6 +32,7 @@ import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 const tool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionSpawn;
+const sendTool = MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.SessionSend;
 const request = '请安排两位助手分别检查入口和测试并回报';
 const goals = ['核对入口清单', '核对测试清单'];
 const results = ['入口证据-A1', '测试证据-B2'];
@@ -76,7 +79,10 @@ beforeEach(async () => {
     const calls: { name: string; args: Record<string, unknown> }[] = [];
     // 父标题会复用第一条用户消息。会话来信中的标题只作来源，不能重新触发分工。
     const direct = last?.role === 'user' && !text.includes('[Message from session ');
-    if (direct && text.includes(request) && names.includes(tool)) {
+    const recipient = text.match(/给会话 ([\w-]+) 发送进度/)?.[1];
+    if (direct && recipient && names.includes(sendTool)) {
+      calls.push({ name: sendTool, args: { targetSessionId: recipient, message: '核对完成' } });
+    } else if (direct && text.includes(request) && names.includes(tool)) {
       for (const goal of goals) calls.push({ name: tool, args: { goal, expectedOutput: '列出核查证据' } });
     } else if (direct && text.includes(writeRequest) && names.includes(tool)) {
       calls.push({
@@ -227,6 +233,20 @@ it('真实 OpenCode 经本地脚本提供方调用两次 session_spawn，单槽�
   for (const result of results) expect(continuation).not.toContain(result);
   expect(continuation).not.toContain('Delegation result');
   expect(await list()).toHaveLength(2);
+});
+
+it('真实 OpenCode 经插件给 session_send 注入原生调用标识，收发双方引用同一条消息', async () => {
+  const peer = (await t.call(createConversationOp, { title: '进度收件人' })).body.id;
+  await ask(`给会话 ${peer} 发送进度`);
+  await wait(peer);
+  const outbox = (await t.call(listCollaborationsOp, { id })).body.messages;
+  const inbox = (await t.call(listCollaborationsOp, { id: peer })).body.messages;
+  expect(outbox).toMatchObject([
+    { id: expect.stringMatching(/^peer-[a-f0-9]{64}$/), peerId: peer, outgoing: true, content: '核对完成' },
+  ]);
+  expect(inbox).toMatchObject([{ id: outbox?.[0]?.id, peerId: id, outgoing: false, content: '核对完成' }]);
+  expect(t.app.services.assistant.get(peer).usage.turns).toBe(1);
+  expect(await list()).toHaveLength(0);
 });
 
 it('真实 OpenCode 未授权不派写，批准一次仅在委派的隔离目录修改文件', async () => {

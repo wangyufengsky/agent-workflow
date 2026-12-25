@@ -1,18 +1,29 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  AssistantPage,
+  AssistantToolName,
   changeWorkspaceMcpOp,
+  confirmAssistantCallOp,
   DevelopmentRole,
   ErrorCode,
   ExternalMcpStatus,
+  listConfirmationsOp,
+  listDelegationsOp,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_SERVER_NAME,
   openDevelopmentConversationOp,
+  PermissionMode,
+  ServerEventType,
+  sendAssistantMessageOp,
+  setConversationPermissionModeOp,
   workspaceDiagnosticsOp,
   workspaceToolsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE, openReadOnlyDatabase } from '../../core/db/database.ts';
 import { createWorkspaceMcpCatalog } from './assistant.workspace-mcp.ts';
@@ -81,6 +92,46 @@ function service(name: string, ...tools: string[]) {
 }
 const change = (name: string, action: 'enable' | 'inspect' = 'enable') =>
   t.call(changeWorkspaceMcpOp, { id, name, action });
+
+it('跨项目单次批准 Build 只授予目标工作，不沿用父会话同名外部 MCP 的开关', async () => {
+  const { project } = await addProject(t);
+  service('atlas', 'read');
+  expect((await change('atlas')).status).toBe(200);
+  await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full });
+  t.fake.enqueue(
+    script().callAppTool(AssistantToolName.SessionSpawn, {
+      projectId: project.id,
+      goal: '核对字段',
+      role: DevelopmentRole.Build,
+    }),
+  );
+  const sent = await t.call(sendAssistantMessageOp, {
+    id,
+    text: '请另一个项目核对',
+    context: { page: AssistantPage.Home, params: {} },
+  });
+  expect(sent.status).toBe(200);
+  await t.fake.settled();
+  const [card] = (await t.call(listConfirmationsOp, { id })).body.items;
+  if (!card) throw new Error('Expected a cross-project approval');
+  expect((await t.call(listDelegationsOp, { id })).body.items).toHaveLength(0);
+  expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result?.ok).toBe(true);
+  const [child] = (await t.call(listDelegationsOp, { id })).body.items;
+  if (!child) throw new Error('Expected a delegated worktree');
+  if (t.app.services.assistant.get(child.childId).busy)
+    await waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === child.childId && !c.busy);
+  const active = { permission: 'atlas_read', pattern: '*', action: 'allow' };
+  expect(t.fake.sessions.find((session) => session.directory === directory)?.permission).toContainEqual(active);
+  const delegated = t.fake.sessions.find((session) => session.directory === child.directory);
+  expect(delegated?.permission).toBeDefined();
+  expect(delegated?.permission).not.toContainEqual(active);
+  expect((await t.call(workspaceToolsOp, { id: child.childId })).body.servers).toMatchObject([
+    { name: 'atlas', enabled: false },
+  ]);
+  expect((await t.call(workspaceToolsOp, { id })).body.servers).toMatchObject([
+    { name: 'atlas', enabled: true, allowed: ['read'] },
+  ]);
+});
 
 it('预算沿用本轮实际权限和已检查定义，不为读取预算再次启动服务或查询目录', async () => {
   const log = join(directory, 'discovery.log');

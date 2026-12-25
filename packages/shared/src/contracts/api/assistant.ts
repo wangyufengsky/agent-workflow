@@ -74,6 +74,7 @@ export type AssistantUsageDTO = z.infer<typeof assistantUsageSchema>;
 export const assistantConversationSchema = z.object({
   delegationParentId: z.string().optional(),
   delegationActive: z.boolean().optional(),
+  delegationWaiting: z.boolean().optional(),
   writeOwnerId: z.string().optional(),
   workspace: assistantWorkspaceSchema.optional(),
   agent: developmentAgentSchema.optional(),

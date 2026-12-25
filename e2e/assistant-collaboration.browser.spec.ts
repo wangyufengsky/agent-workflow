@@ -196,6 +196,7 @@ test('写入委派按原范围确认，展示工作、资料与隔离目录，�
           appTool('delegate_work', {
             goal: '补充开发说明',
             expected: '展示说明变更',
+            isolated: true,
             role: 'build',
             material: '本地核验命令',
           }),
