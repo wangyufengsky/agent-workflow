@@ -276,6 +276,17 @@ it.skipIf(!(await usableJava()))(
         const guide = await runTool(environmentId, McpToolName.GetSubmissionGuide);
         expect(guide.instructions).toMatch(/test_environment_prepare\(\{\}\).*omit launch/i);
         expect(guide.instructions).not.toContain('test_ide_configurations');
+        const session = t.app.services.attempts.get(environmentId).opencodeSessionId;
+        const mismatch = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
+          [MCP_SESSION_ARG]: session,
+          launch: { ...config.launch, readyPath: '/other' },
+        });
+        expect(mismatch.body).toMatchObject({
+          code: ErrorCode.ValidationFailed,
+          message: expect.stringMatching(/module.*omit launch/i),
+          details: { issues: [{ path: ['launch'], message: expect.stringMatching(/\{\}.*checks/i) }] },
+        });
+        expect((await runTool(environmentId, McpToolName.TestRunRead)).runs).toEqual([]);
         const prepared = functionalTestRunSchema.parse(
           await runTool(environmentId, McpToolName.TestEnvironmentPrepare),
         );
@@ -286,7 +297,6 @@ it.skipIf(!(await usableJava()))(
           manager: 'java',
           requested: { workingDirectory: 'service' },
         });
-        const session = t.app.services.attempts.get(environmentId).opencodeSessionId;
         const invalid = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
           [MCP_SESSION_ARG]: session,
           checks: [{ key: 'foreign', serviceId: 'unknown', path: '/health', expectedStatus: 200 }],

@@ -291,7 +291,11 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     const refused = await call(environment, McpToolName.TestEnvironmentPrepare, {
       launch: { directory: '.', source: 'package.json', script: 'dev', readyPath: '/' },
     });
-    expect(refused.body).toMatchObject({ code: ErrorCode.ValidationFailed });
+    expect(refused.body).toMatchObject({
+      code: ErrorCode.ValidationFailed,
+      message: expect.stringMatching(/URL.*omit launch/i),
+      details: { issues: [{ path: ['launch'], message: expect.stringMatching(/\{\}.*checks/i) }] },
+    });
     expect((await t.call(functionalTestReadOp, { taskId })).body.runs).toEqual([]);
     const run = await must(environment, McpToolName.TestEnvironmentPrepare, { checks: [probe] });
     expect(run.environment).toMatchObject({ verified: false, readyStatus: 200 });
@@ -377,9 +381,12 @@ it('在授权的 HTTP 范围内执行，保留断言与修订，按本轮证据�
     const rejected = await call(execute, McpToolName.SubmitResult, { summary, requirement_results: [] });
     expect(rejected.body).toMatchObject({
       code: ErrorCode.RequirementResultsInvalid,
+      message: expect.stringMatching(/remove requirement_results.*empty/i),
+      details: { issues: [{ path: ['requirement_results'] }] },
       guide: { remove: ['requirement_results'], example: { summary } },
     });
     const correction = await must(execute, McpToolName.GetSubmissionGuide);
+    expect(correction.lastRejection).toMatchObject({ fields: ['requirement_results'] });
     expect(correction.allowed).not.toContain('requirement_results');
     expect(correction.example).not.toHaveProperty('requirement_results');
     expect(correction.example).toEqual({ summary });
