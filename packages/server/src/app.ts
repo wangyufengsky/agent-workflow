@@ -917,7 +917,13 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     schedules.timer.stop();
     await schedules.timer.settled();
   });
-  const insights = createInsightsModule({ db: database.db, clock, timeZone, tasks: tasks.service });
+  const insights = createInsightsModule({
+    db: database.db,
+    clock,
+    timeZone,
+    tasks: tasks.service,
+    assistantCache: snapshots.assistantCache,
+  });
   const storage = createStorageModule({
     dataDir: config.dataDir,
     clock,
@@ -1035,7 +1041,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
       return {
         agent: role ? DEVELOPMENT_AGENT_NAME[role] : OPENCODE_ASSISTANT_AGENT,
         tools: assistant.registry.visible(owner.id),
-        externalToolBytes: assistant.externalToolBytes(directory, owner.id, role),
+        ...assistant.externalTools(directory, owner.id, role),
       };
     },
   );
@@ -1049,10 +1055,14 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   );
   const stopWatchingContext = opencode.subscribe((event) => {
     if (event.type === OpencodeEventType.RuntimeLost) mcpToolBytes.clear();
-    if (event.type === OpencodeEventType.Compacted || event.type === OpencodeEventType.Deleted) {
+    if (event.type === OpencodeEventType.Message && event.bill) snapshots.complete(event, clock.now());
+    if (event.type === OpencodeEventType.Deleted) {
+      snapshots.forget(event.sessionId);
+      compactions.clear(event.sessionId);
+    }
+    if (event.type === OpencodeEventType.Compacted) {
       snapshots.delete(event.sessionId);
-      if (event.type === OpencodeEventType.Deleted) compactions.clear(event.sessionId);
-      else compactions.onCompacted(event.sessionId);
+      compactions.onCompacted(event.sessionId);
     }
   });
   server.addHook('preClose', async () => {

@@ -33,7 +33,7 @@ describe('agent-workflow-bridge 插件', () => {
       await hooks.config?.(config);
       const isolated = { OPENCODE_CONFIG_CONTENT: '', OPENCODE_SERVER_PASSWORD: '' };
       expect(config).toMatchObject({
-        compaction: { auto: false, prune: false },
+        compaction: { auto: false, prune: false, tail_turns: 0 },
         mcp: { local: { environment: isolated } },
         lsp: { sample: { env: isolated } },
       });

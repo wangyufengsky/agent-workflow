@@ -1,12 +1,17 @@
+import { createHash } from 'node:crypto';
 import type { ContextToolSizes, ProjectionReceipt } from '@aw/shared';
 import {
   billedInput,
   bytes,
+  CacheMissReason,
   type Compaction,
+  cacheUsage,
   calibrate,
   compactionBudget,
   DEFAULT_BYTES_PER_TOKEN,
   filterCompacted,
+  hasModelContent,
+  hasModelPart,
   historySize,
   type Messages,
   modelInputBudget,
@@ -26,9 +31,49 @@ type Scope = Partial<ContextToolSizes> & {
   kind?: 'attempt' | 'assistant';
   ownerId?: string | null;
   recallTool?: string;
+  toolDigests?: string[];
   lastToolInput?: string;
   compaction?: Compaction;
 };
+type Prefix = { model: string; systemHash: string; toolsHash: string; anchor: string | null };
+const digest = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 12);
+
+/** 本次新增的最后一条内容不属于历史。忽略时钟、用量和内部消息标识，按投影后的顺序逐段摘要。 */
+function historyPrefixHash(messages: Messages) {
+  const hash = createHash('sha256');
+  const end = messages.findLastIndex(hasModelContent);
+  for (const [index, message] of messages.entries()) {
+    if (index >= end) break;
+    if (!hasModelContent(message)) continue;
+    const role = message.info.role;
+    hash.update(role);
+    for (const part of message.parts) {
+      if (!hasModelPart(role, part)) continue;
+      hash.update(part.type);
+      if (part.type === 'text' || part.type === 'reasoning') hash.update(JSON.stringify(part.text));
+      else if (part.type === 'file') hash.update(part.mime).update(part.url);
+      else if (part.type === 'tool') {
+        const state = part.state;
+        hash.update(JSON.stringify([part.tool, part.callID, state.input, state.status]));
+        if (state.status === 'completed') {
+          hash.update(state.output);
+          for (const file of state.attachments ?? []) hash.update(file.mime).update(file.url);
+        } else if (state.status === 'error') hash.update(state.error);
+      } else if (part.type === 'subtask') hash.update(part.prompt);
+    }
+  }
+  return hash.digest('hex').slice(0, 12);
+}
+
+function change(previous: Prefix | undefined, current: Prefix, compacted: boolean) {
+  if (compacted || (current.anchor !== null && previous?.anchor !== current.anchor)) return CacheMissReason.Compacted;
+  if (!previous) return CacheMissReason.FirstTurn;
+  if (previous.model !== current.model) return CacheMissReason.ModelChanged;
+  if (previous.systemHash !== current.systemHash) return CacheMissReason.SystemChanged;
+  if (previous.toolsHash !== current.toolsHash) return CacheMissReason.ToolsChanged;
+  return CacheMissReason.Stable;
+}
+
 type Estimate = {
   receipt: ProjectionReceipt;
   userId: string;
@@ -37,6 +82,10 @@ type Estimate = {
   before: Size;
   after: Size;
   system: number;
+  systemHash: string;
+  toolsHash: string;
+  historyPrefixHash: string;
+  confirmed?: Prefix;
   toolSizes: ContextToolSizes;
   unknownExternal: boolean;
   externalTokens: number;
@@ -47,7 +96,7 @@ type Estimate = {
   sentBytes?: number;
   usable: number;
   previousBill?: Sample;
-  cacheRead: number;
+  lastUsage?: ReturnType<typeof cacheUsage>;
 };
 
 function measurement(previous: Estimate | undefined, messages: Messages, external: boolean) {
@@ -57,7 +106,7 @@ function measurement(previous: Estimate | undefined, messages: Messages, externa
   let externalTokens = external && previous?.unknownExternal ? previous.externalTokens : 0;
   let previousBill = previous?.previousBill;
   let lastReply = previous?.lastReply;
-  let cacheRead = previous?.cacheRead ?? 0;
+  let lastUsage: ReturnType<typeof cacheUsage> | undefined;
   const reply = messages.findLast((m) => m.info.role === 'assistant' && m.info.time.completed !== undefined)?.info;
   if (
     previous?.sentBytes !== undefined &&
@@ -79,7 +128,7 @@ function measurement(previous: Estimate | undefined, messages: Messages, externa
       if (external && previous.unknownExternal && (!previousBill || next !== undefined))
         externalTokens = Math.max(0, Math.round(sample.tokens - sample.bytes / ratio));
       previousBill = sample;
-      cacheRead = reply.tokens.cache.read;
+      lastUsage = cacheUsage(reply.tokens.input, reply.tokens.cache.read, reply.tokens.cache.write);
       lastReply = reply.id;
     }
   }
@@ -87,14 +136,14 @@ function measurement(previous: Estimate | undefined, messages: Messages, externa
     ratio,
     calibrated,
     externalTokens,
-    cacheRead,
+    ...(lastUsage && { lastUsage }),
     ...(lastReply && { lastReply }),
     ...(previousBill && { previousBill }),
   };
 }
 
 function breakdown(estimate: Estimate, formatBytes: number, outputReserve: number) {
-  const { system, toolSizes, ratio, calibrated, cacheRead, receipt, ownerId, model } = estimate;
+  const { system, toolSizes, ratio, calibrated, lastUsage, receipt, ownerId, model } = estimate;
   const tokens = (value: number) => Math.ceil(value / ratio);
   const systemTokens = tokens(system + formatBytes);
   const { toolTokens, externalTokens, knownBytes } = toolCost(toolSizes, ratio, estimate.externalTokens);
@@ -122,7 +171,11 @@ function breakdown(estimate: Estimate, formatBytes: number, outputReserve: numbe
     outputReserve,
     bytesPerToken: ratio,
     calibrated,
-    cacheRead,
+    userId: estimate.userId,
+    // 此时供应商尚未返回新账单。用回复 ID 指明已知账单的归属，不能推算本轮命中率。
+    ...(lastUsage
+      ? { ...lastUsage, cacheReplyId: estimate.lastReply }
+      : { cacheRead: null, cacheWrite: null, inputTokens: null, cacheHitRate: null }),
     before: total(estimate.before),
     after: total(estimate.after),
   };
@@ -166,7 +219,14 @@ function contextBridge(ctx: PluginInput, api: string, token: string) {
     return compactionBudget(spec?.limit.context, spec?.limit.output, input).usableContext;
   }
 
-  return { scope, post, windowFor, automatic: false, estimates: new Map<string, Estimate>() };
+  return {
+    scope,
+    post,
+    windowFor,
+    automatic: false,
+    estimates: new Map<string, Estimate>(),
+    compacted: new Set<string>(),
+  };
 }
 type ContextBridge = ReturnType<typeof contextBridge>;
 
@@ -272,19 +332,29 @@ async function transform(
     before,
     after: view.projected === messages ? before : historySize(view.projected),
     system: 0,
+    systemHash: digest('[]'),
+    toolsHash: digest(JSON.stringify(state.toolDigests ?? [])),
+    historyPrefixHash: historyPrefixHash(view.projected),
+    ...(prior?.ownerId === ownerId && prior.confirmed && { confirmed: prior.confirmed }),
   });
   replaceWindow(messages, view.projected);
 }
 
 export function contextHooks(ctx: PluginInput, api: string, token: string): Hooks {
   const bridge = contextBridge(ctx, api, token);
-  const { estimates, scope, post } = bridge;
+  const { estimates, scope, post, compacted } = bridge;
   let managed = false;
   let externalServers = 0;
   return {
     event: async ({ event }) => {
-      if (event.type === 'session.compacted') estimates.delete(event.properties.sessionID);
-      if (event.type === 'session.deleted') estimates.delete(event.properties.info.id);
+      if (event.type === 'session.compacted') {
+        estimates.delete(event.properties.sessionID);
+        compacted.add(event.properties.sessionID);
+      }
+      if (event.type === 'session.deleted') {
+        estimates.delete(event.properties.info.id);
+        compacted.delete(event.properties.info.id);
+      }
     },
     config: async (cfg) => {
       const config = await scope();
@@ -299,6 +369,8 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
           ...('compaction' in cfg && typeof cfg.compaction === 'object' ? cfg.compaction : {}),
           auto: false,
           prune: false,
+          // 每轮资料进入历史后，原生端预切尾段可能把上次交接边界一并切走。受管窗口由投影统一分段。
+          tail_turns: 0,
         },
       });
     },
@@ -307,22 +379,41 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
     },
     'experimental.chat.system.transform': async ({ sessionID }, { system }) => {
       const estimate = sessionID && estimates.get(sessionID);
-      if (estimate) estimate.system = bytes(system);
+      if (estimate) {
+        const text = JSON.stringify(system);
+        estimate.system = Buffer.byteLength(text);
+        estimate.systemHash = digest(text);
+      }
     },
     'chat.params': async ({ sessionID, model, message, agent }, params) => {
       const estimate = estimates.get(sessionID);
       if (!estimate || estimate.userId !== message.id || estimate.agent !== agent) return;
+      if (
+        model.providerID === 'openai' &&
+        model.api.npm === '@ai-sdk/openai' &&
+        params.options.promptCacheKey === undefined
+      ) {
+        params.options.promptCacheKey = createHash('sha256').update('aw:').update(sessionID).digest('hex');
+      }
+      const { systemHash, toolsHash, historyPrefixHash } = estimate;
+      const current = { model: estimate.model, systemHash, toolsHash, anchor: estimate.receipt.anchor };
       const formatBytes = 'format' in message && message.format ? bytes(message.format) : 0;
       const reserve = compactionBudget(model.limit.context, params.maxOutputTokens ?? model.limit.output).outputReserve;
       const limit = modelInputBudget(model.limit, reserve);
       const data = breakdown(estimate, formatBytes, reserve);
       const result: { blocked: boolean } = await post('budget', {
         ...data,
+        systemHash,
+        toolsHash,
+        historyPrefixHash,
+        cacheMissReason: change(estimate.confirmed, current, compacted.has(sessionID)),
         sessionId: sessionID,
         limit,
         overBudgetWarning: limit !== null && data.after > limit,
       });
       if (result.blocked) throw new Error('AW context budget exceeded');
+      estimate.confirmed = current;
+      compacted.delete(sessionID);
     },
   };
 }

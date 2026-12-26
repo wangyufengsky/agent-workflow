@@ -25,7 +25,9 @@
 | `knowledge_turns` → `knowledge_conversations` | `research` 尝试所属的项目 |
 | `projects`、`workflows`、`roles` | 拆分维度的名称 |
 
-**不在本看板统计内**：应用助手对话的用量——助手会话不产生尝试，其实际报告现单独记录在 `assistant_turns`，在对话输入框底栏的「助手用量」按钮里查看单轮与会话累计（15 §6.2）；开发构建的调试尝试（既不属于任务也不是 `research`）。页面注明助手用量请在对话中查看；更早的助手历史不补造零值。
+**不计入任务与问答用量**：应用助手对话的用量——助手会话不产生尝试，其实际报告现单独记录在 `assistant_turns`，在对话输入框底栏的「助手用量」按钮里查看单轮与会话累计（15 §6.2）；开发构建的调试尝试（既不属于任务也不是 `research`）。页面注明助手用量请在对话中查看；更早的助手历史不补造零值。
+
+**提示缓存**单独展示近期助手样本。服务端复用当前进程最近 256 份受管账单，按助手请求完成时间筛选所选时段，汇总输入与缓存读写再计算比率。主要变化按频次统计，详见 [11 会话上下文详情](11-api.md#会话上下文详情)。不回填历史，不混入任务、问答与趋势。受项目范围限制的委派查询不返回全局样本。
 
 ### 2.2 时间段
 
@@ -98,7 +100,7 @@
 自上而下：
 
 1. **工具条**：时间段分段控件「今天 / 本周 / 近 7 天 / 近 30 天 / 自定义」，默认本周；选「自定义」时出现两个日期输入（默认近 7 天）。时间段写在地址 `?period=&from=&to=`。
-2. **用量卡**：tokens 合计、输入 tokens、输出 tokens、尝试数；卡片下注「应用助手对话的用量未记录」。
+2. **用量卡**：tokens 合计、输入 tokens、输出 tokens、尝试数；助手的单轮与累计用量在对话里查看。概览和详情有近期样本时，在时间段旁用一行次要文字注明会话缓存命中率、主要变化和样本数。
 3. **趋势**：按天的 tokens 柱状图，输入、输出两段堆叠。纵轴取整刻度；横轴日期过多时隔几天标一次；悬停或键盘聚焦某一天时，图上方一行读出日期与数值，图下附同样数据的隐藏表格供读屏。颜色取主题令牌（`--accent`、`--role-2`），四套主题由令牌保证。
 4. **拆分**：标签页「项目 / 流程 / 角色 / 模型 / 用途」，表格列：名称、tokens 合计（数值左侧按最大值比例的小横条）、输入、输出、尝试数。点击一行钻取到用到它的任务（知识问答的组没有任务，不可点击）。
 5. **质量卡**：完成率（下方「完成 N · 取消 N · 失败 N」）、首次通过率、平均重试、平均打扰、到待合并耗时（中位数）。分母为 0 时显示「—」与「这段时间没有结束的任务」。每张卡可点击钻取。
@@ -117,7 +119,7 @@
 | `failure` + `key`（原因键） | 有该失败原因的 |
 | `project` / `workflow` / `role` / `model` / `kind` + `key` | 在该组有用量的 |
 
-状态：加载中（骨架）、读取失败（`ErrorState`）、这段时间什么都没有（`EmptyState`「这段时间没有 AI 活动」）。
+加载时显示骨架，读取失败显示 `ErrorState`。没有任务或知识问答记录时显示对应的空状态，助手缓存样本仍可单独查看。
 
 ## 4. API（操作清单）
 
@@ -134,6 +136,7 @@
 type UsageTotals = { attempts: number; tokensInput: number; tokensOutput: number };   // 不含成本（D79）
 
 type InsightsSummaryDTO = {
+  cache?: CacheSummary; // 近期助手请求，见 11 会话上下文详情
   period: { period: InsightsPeriod; from: string; to: string; timeZone: string };   // 日期为 YYYY-MM-DD
   usage: UsageTotals & { groups: Record<InsightsDimension, (UsageTotals & { key: string | null; name: string | null })[]> };
   days: (UsageTotals & { date: string; tasksCompleted: number })[];

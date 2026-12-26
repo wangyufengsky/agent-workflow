@@ -120,10 +120,10 @@ it('预算沿用本轮实际权限和已检查定义，不为读取预算再次�
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   try {
     const catalog = readCatalog(database, { COUNT_DISCOVERY: '1' });
-    const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
+    const bytes = () => catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolBytes;
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     expect(bytes()).toBeUndefined();
-    expect(catalog.externalToolBytes(directory, id, undefined)).toBeUndefined();
+    expect(catalog.externalTools(directory, id, undefined)?.externalToolBytes).toBeUndefined();
     await refresh();
     expect(bytes()).toBe(0);
     service('atlas', 'read', 'wait');
@@ -133,12 +133,17 @@ it('预算沿用本轮实际权限和已检查定义，不为读取预算再次�
     expect(names).toEqual(['read', 'wait']);
     // 同一组定义在真实 OpenCode 本地模型端点的 UTF-8 JSON 体积，见 57 U6。
     expect(bytes()).toBe(351);
-    expect(catalog.externalToolBytes(directory, id, DevelopmentRole.Readonly)).toBe(0);
-    expect(catalog.externalToolBytes(directory, id, DevelopmentRole.Plan)).toBe(0);
-    expect(catalog.externalToolBytes(directory, 'other', DevelopmentRole.Build)).toBeUndefined();
-    expect(catalog.externalToolBytes(join(directory, 'other'), id, DevelopmentRole.Build)).toBeUndefined();
+    const digests = catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolDigests;
+    expect(digests).toHaveLength(2);
+    expect(catalog.externalTools(directory, id, DevelopmentRole.Readonly)?.externalToolBytes).toBe(0);
+    expect(catalog.externalTools(directory, id, DevelopmentRole.Plan)?.externalToolBytes).toBe(0);
+    expect(catalog.externalTools(directory, 'other', DevelopmentRole.Build)?.externalToolBytes).toBeUndefined();
+    expect(
+      catalog.externalTools(join(directory, 'other'), id, DevelopmentRole.Build)?.externalToolBytes,
+    ).toBeUndefined();
     await refresh();
     expect(bytes()).toBe(351);
+    expect(catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolDigests).toEqual(digests);
     expect(await readFile(log, 'utf8')).toBe('list\n');
     const inFlight = refresh();
     catalog.grantChanged('other', 'unrelated');
@@ -172,7 +177,7 @@ it('归属冲突仅扣除被阻止的定义，断开连接的服务不占当前�
   const database = openReadOnlyDatabase(join(t.dataDir, DATABASE_FILE));
   try {
     const catalog = readCatalog(database);
-    const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
+    const bytes = () => catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolBytes;
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     await refresh();
     const both = bytes();
@@ -202,7 +207,7 @@ it('同名服务更改工作目录或移除配置后按新清单核定归属和�
   try {
     const catalog = readCatalog(database);
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
-    const bytes = () => catalog.externalToolBytes(directory, id, DevelopmentRole.Build);
+    const bytes = () => catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolBytes;
     expect((await refresh()).map((rule) => rule.permission)).toEqual(['git_lab_issues']);
     const original = bytes();
     const git = t.fake.integrations.mcp.git;
@@ -268,7 +273,7 @@ it('重启后同名服务换目录仍提供同名工具，新目标不继承已�
     const catalog = readCatalog(database);
     const refresh = () => catalog.rules(directory, id, DevelopmentRole.Build).then((result) => result.rules);
     expect.soft(await refresh()).toEqual([]);
-    expect.soft(catalog.externalToolBytes(directory, id, DevelopmentRole.Build)).toBe(0);
+    expect.soft(catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolBytes).toBe(0);
     expect((await change('atlas')).body.servers).toMatchObject([{ name: 'atlas', enabled: true }]);
     expect((await refresh()).map((rule) => rule.permission)).toEqual(['atlas_read']);
   } finally {
@@ -296,7 +301,7 @@ it('撤权与权限解析并发时，迟到的清单不能再次发放权限或�
     catalog.grantChanged(id, 'atlas');
     release.resolve();
     expect(await inFlight).toEqual([]);
-    expect(catalog.externalToolBytes(directory, id, DevelopmentRole.Build)).toBeUndefined();
+    expect(catalog.externalTools(directory, id, DevelopmentRole.Build)?.externalToolBytes).toBeUndefined();
   } finally {
     release.resolve();
     database.close();

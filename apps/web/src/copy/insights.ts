@@ -51,7 +51,7 @@ export const INSIGHTS_COPY = {
   summaryTopProjects: '项目',
   summaryTopEmpty: '暂无拆分记录',
   summaryViewDetails: '查看详细分析',
-  summaryEmptyTitle: '本周尚未产生记录',
+  summaryEmptyTitle: '本周暂无任务与知识问答记录',
   summaryEmptyBody: '发起一个任务或知识问答后，这里会汇总你的产出、消耗与打扰次数。你也可以切换时间范围查看历史分析：',
   taskCount: (n: number) => `${n} 个任务`,
   rangeSep: '～',
@@ -64,7 +64,7 @@ export const INSIGHTS_COPY = {
   tokensOutput: '输出 tokens',
   tokensTotal: 'tokens 合计',
   attempts: 'AI 会话',
-  assistantNotCounted: '本页统计任务与知识问答；助手的单轮和会话用量显示在对话输入框旁，不计入此页。',
+  assistantNotCounted: '用量合计只统计任务与知识问答。助手的单轮和会话用量可在对话输入框旁查看。',
   trendTitle: '每天的 tokens',
   trendTable: '每天的数据',
   date: '日期',
@@ -102,8 +102,8 @@ export const INSIGHTS_COPY = {
   },
   drilling: (what: string) => `正在查看：${what}`,
   clearDrill: '清除',
-  emptyTitle: '这段时间没有 AI 活动',
-  emptyBody: '开始一个任务或提一个问题后，这里会显示用量与质量。',
+  emptyTitle: '这段时间暂无任务与知识问答记录',
+  emptyBody: '开始任务或知识问答后，这里会显示用量与质量。',
   dash: '—',
 } as const;
 

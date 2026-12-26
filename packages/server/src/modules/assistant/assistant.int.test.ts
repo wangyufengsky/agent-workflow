@@ -138,13 +138,13 @@ describe('助手对话（A-02、A-03）', () => {
   it('隔离开发回合只把实际检出标为工作目录，会话和项目页面仍可按项目标识定位', async () => {
     const { project, main, a, b } = await threeCheckouts(t);
     await say(b.id, '看下这里的修改', { page: 'project', params: { projectId: project.id } });
-    const prompt = t.fake.prompts[0]?.system;
-    expect(prompt).toContain(`Session project: Project "${project.name}" (project id ${project.id}`);
-    expect(prompt).toContain(`the page of project "${project.name}" (project id ${project.id}`);
-    expect(prompt).toContain(b.directory);
-    expect(prompt).toContain(b.initial.branch);
-    expect(prompt).not.toContain(main.directory);
-    expect(prompt).not.toContain(a.directory);
+    const prompt = t.fake.prompts[0];
+    expect(prompt?.text).toContain(`Session project: Project "${project.name}" (project id ${project.id}`);
+    expect(prompt?.text).toContain(`the page of project "${project.name}" (project id ${project.id}`);
+    expect(prompt?.system).toContain(b.directory);
+    expect(prompt?.system).toContain(b.initial.branch);
+    expect(prompt?.system).not.toContain(main.directory);
+    expect(prompt?.system).not.toContain(a.directory);
   });
 
   it('会话项目独立于当前页面，删除后保留归属，通用对话保持无项目', async () => {
@@ -156,14 +156,16 @@ describe('助手对话（A-02、A-03）', () => {
     expect(general.projectId).toBeNull();
     expect((await t.call(createConversationOp, { projectId: 'missing' })).status).toBe(404);
     await say(c.id, '在这个项目建任务', { page: 'project', params: { projectId: b.id } });
-    expect(t.fake.prompts[0]?.system).toContain(`Session project: Project "${a.name}" (project id ${a.id}`);
-    expect(t.fake.prompts[0]?.system).toContain(`the page of project "${b.name}" (project id ${b.id}`);
+    expect(t.fake.prompts[0]?.text).toContain(`Session project: Project "${a.name}" (project id ${a.id}`);
+    expect(t.fake.prompts[0]?.text).toContain(`the page of project "${b.name}" (project id ${b.id}`);
+    expect(t.fake.prompts[0]?.text).not.toContain(first.path);
+    expect(t.fake.prompts[0]?.text).not.toContain(second.path);
     expect(t.fake.prompts[0]?.system).not.toContain(first.path);
     expect(t.fake.prompts[0]?.system).not.toContain(second.path);
     expect((await t.call(deleteProjectOp, { id: a.id })).status).toBe(204);
     expect((await t.call(getConversationOp, { id: c.id })).body.projectId).toBe(a.id);
     await say(c.id, '继续', HOME);
-    expect(t.fake.prompts[1]?.system).toContain(`Deleted project (project id ${a.id})`);
+    expect(t.fake.prompts[1]?.text).toContain(`Deleted project (project id ${a.id})`);
   });
 
   it('新建 → 列表 → 发送 → 消息流：对话以第一条消息的首行为标题', async () => {
@@ -181,7 +183,7 @@ describe('助手对话（A-02、A-03）', () => {
     ]);
   });
 
-  it('会话在助手目录中以 aw-assistant 运行，保留 bash 等授权规则，system 写明时间、时区与页面，不注入界面模式', async () => {
+  it('会话在助手目录中以 aw-assistant 运行，保留 bash 等授权规则，本轮数据写明时间、时区与页面，不注入界面模式', async () => {
     const { project } = await addProject(t);
     const task = await createTask(t, { projectId: project.id, workflow: 'feature', start: false });
     const c = await newConversation();
@@ -199,34 +201,38 @@ describe('助手对话（A-02、A-03）', () => {
       }),
     ]);
     const [sent] = t.fake.prompts;
-    expect(sent).toMatchObject({ agent: OPENCODE_ASSISTANT_AGENT, text: '这个任务怎么样了？' });
-    expect(sent?.system).toContain('2025-10-10T04:30:00+08:00 (Friday), time zone Asia/Shanghai (UTC+08:00)');
+    expect(sent).toMatchObject({
+      agent: OPENCODE_ASSISTANT_AGENT,
+      text: expect.stringMatching(/^这个任务怎么样了？\n\n<turn_context>/),
+    });
+    expect(sent?.system).not.toContain('Asia/Shanghai');
+    expect(sent?.text).toContain('2025-10-10T04:30:00+08:00 (Friday), time zone Asia/Shanghai (UTC+08:00)');
     expect(sent?.system).not.toMatch(/\b(?:interface|ui|simple|pro)\s+mode\b|\bui\.mode\b|界面模式|简单模式|专业模式/i);
-    expect(sent?.system).toContain(`task ${task.key} "${task.title}" (task id ${task.id}`);
-    expect(sent?.system).toContain(join(realpathSync(t.dataDir), 'assistant', 'files', c.id));
+    expect(sent?.text).toContain(`task ${task.key} "${task.title}" (task id ${task.id}`);
+    expect(sent?.text).toContain(join(realpathSync(t.dataDir), 'assistant', 'files', c.id));
   });
 
-  it('用户在任务的预览页签时，system 写明所在的是预览页签（29 §2.6）', async () => {
+  it('用户在任务的预览页签时，本轮数据写明所在的是预览页签（29 §2.6）', async () => {
     const { project } = await addProject(t);
     const task = await createTask(t, { projectId: project.id, workflow: 'feature', start: false });
     const c = await newConversation();
     await say(c.id, '这个页面为什么报错？', { page: 'task_preview', params: { taskId: task.id } });
-    expect(t.fake.prompts[0]?.system).toContain(`the preview tab of task ${task.key} "${task.title}"`);
+    expect(t.fake.prompts[0]?.text).toContain(`the preview tab of task ${task.key} "${task.title}"`);
   });
 
-  it('用户在团队的成员页时，system 写明项目与成员（33 §5.3）', async () => {
+  it('用户在团队的成员页时，本轮数据写明项目与成员（33 §5.3）', async () => {
     const { project } = await addProject(t);
     const c = await newConversation();
     await say(c.id, '他这个月做了什么？', {
       page: 'team_member',
       params: { projectId: project.id, teamMember: 'zs@corp.com' },
     });
-    expect(t.fake.prompts[0]?.system).toContain(
+    expect(t.fake.prompts[0]?.text).toContain(
       `the team page of member zs@corp.com in project "${project.name}" (project id ${project.id}`,
     );
   });
 
-  it('用户在需求计划页时，system 写明需求计划、状态与阶段（34 §10）', async () => {
+  it('用户在需求计划页时，本轮数据写明需求计划、状态与阶段（34 §10）', async () => {
     const { project } = await addProject(t, { checkCommand: null });
     const { body: initiative } = await t.call(createInitiativeOp, {
       projectId: project.id,
@@ -236,7 +242,7 @@ describe('助手对话（A-02、A-03）', () => {
     });
     const c = await newConversation();
     await say(c.id, '这个计划拆得怎么样？', { page: 'initiative', params: { initiativeId: initiative.id } });
-    expect(t.fake.prompts[0]?.system).toContain(
+    expect(t.fake.prompts[0]?.text).toContain(
       `the page of initiative I-1 "整理订单模块" (initiative id ${initiative.id}, status draft_ready, project "${project.name}"`,
     );
   });
@@ -253,7 +259,7 @@ describe('助手对话（A-02、A-03）', () => {
     expect((await t.call(listExternalMcpOp, {})).body).toMatchObject({ error: { code: ErrorCode.OpencodeNotReady } });
   });
 
-  it('用户在组合模板的编辑页或某次 AI 审查时，system 写明是哪一个（34 §15.6、27 §4）', async () => {
+  it('用户在组合模板的编辑页或某次 AI 审查时，本轮数据写明是哪一个（34 §15.6、27 §4）', async () => {
     const { project } = await addProject(t);
     const template = (await t.call(listInitiativeTemplatesOp, {})).body.items.find(
       (x) => x.key === 'tests_then_refactor',
@@ -266,11 +272,11 @@ describe('助手对话（A-02、A-03）', () => {
       page: 'initiative_template',
       params: { templateKey: 'tests_then_refactor' },
     });
-    expect(t.fake.prompts.at(-1)?.system).toContain(
+    expect(t.fake.prompts.at(-1)?.text).toContain(
       `the editor of initiative composition template "${template?.name}" (key tests_then_refactor, builtin`,
     );
     await say(c.id, '这些问题要紧吗？', { page: 'git_review', params: { gitReviewId: review.id } });
-    expect(t.fake.prompts.at(-1)?.system).toContain(
+    expect(t.fake.prompts.at(-1)?.text).toContain(
       `the AI review of ${review.label} in the Git console of project "${project.name}" (review id ${review.id}`,
     );
   });

@@ -110,6 +110,7 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | 枚举 | 值 |
 | --- | --- |
 | `RuntimeStatus` | `not_installed` · `version_mismatch` · `stopped` · `starting` · `ready` · `crashed` |
+| `CacheMissReason` | `first_turn`（首次观测）· `model_changed`（切换模型）· `system_changed`（系统提示变化，含角色切换）· `tools_changed`（工具定义变化）· `compacted`（压缩后首次请求）· `stable`（前缀稳定） |
 | `StorageKind` | `database` · `logs` · `transcripts` · `worktrees` · `assistant` · `attachments` · `other`（37 §2） |
 | `StorageCleanTarget` | `logs` · `transcripts`（37 §3） |
 | `Platform` | `darwin` · `win32` · `linux`（运行应用的操作系统，17 §1） |
@@ -124,6 +125,8 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | `BashPolicy` | `auto`（默认放行，禁止 Git 写操作）· `ask`（只读命令放行，其余询问） |
 | `OperationRisk` | `read` · `write` · `critical`（操作清单风险等级，决定助手确认行为，见 15 §4） |
 | `ServerEventType` | 见 [11-api.md §11](11-api.md#11-sse-事件) |
+
+`CacheMissReason` 描述同一物理会话的请求变化，供排查提示缓存。新压缩边界优先。没有上次观测时记首次，否则依次比较模型、系统提示、工具定义，均未变记稳定。正常追加历史不会单独触发失效。提供方是否命中以实际账单为准。
 
 ### 2.7 应用助手（v1.1，`enums/assistant.ts`）
 

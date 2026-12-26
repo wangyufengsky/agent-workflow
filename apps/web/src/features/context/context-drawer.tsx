@@ -145,6 +145,24 @@ export function ContextContents({ data }: { data: ContextDetailDTO }) {
             <dt>{C.cache}</dt>
             <dd>{fmt(data.cacheRead)}</dd>
           </div>
+          {b?.cacheMissReason && (
+            <div>
+              <dt>{C.latestPrefix}</dt>
+              <dd>{C.cacheReason[b.cacheMissReason]}</dd>
+            </div>
+          )}
+          {b && b.cacheWrite != null && b.cacheHitRate !== undefined && (
+            <>
+              <div>
+                <dt>{C.cacheWrite}</dt>
+                <dd>{fmt(b.cacheWrite)}</dd>
+              </div>
+              <div>
+                <dt>{C.cacheRate}</dt>
+                <dd>{C.hitRate(b.cacheHitRate)}</dd>
+              </div>
+            </>
+          )}
           {b && (
             <>
               <div>

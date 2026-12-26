@@ -511,7 +511,7 @@ it.each(['第三方', '定时提醒'])('等待追问答复时，%s 单独唤醒�
   expect(await job('等待补充')).toMatchObject({ outcome: Status.Completed, result: '版本 184 已核实' });
   expect(await messages()).toHaveLength(4);
   expect(resumed().map((request) => request.text)).toEqual([
-    '答复原先的追问',
+    expect.stringMatching(/^答复原先的追问\n\n<turn_context>/),
     expect.stringContaining('本轮使用版本 184'),
     expect.stringContaining('版本 184 已核实'),
   ]);
@@ -660,7 +660,7 @@ it('离线停止整组也撤回子会话排队中的追问答复，重启不重�
   expect(resumed).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ sessionId: parentSession, text: expect.stringContaining('Session aborted.') }),
-      expect.objectContaining({ sessionId: childSession, text: '新的问题' }),
+      expect.objectContaining({ sessionId: childSession, text: expect.stringMatching(/^新的问题\n\n<turn_context>/) }),
     ]),
   );
   expect(resumed.some((p) => p.text.includes('撤回的补充版本'))).toBe(false);
@@ -842,7 +842,7 @@ async function queueOtherMessage(childId: string, answer?: string) {
   const release = Promise.withResolvers<void>();
   const submit = t.fake.prompt.bind(t.fake);
   const paused = vi.spyOn(t.fake, 'prompt').mockImplementation(async (input) => {
-    if (input.text === '第三方准备') {
+    if (input.text.startsWith('第三方准备\n\n<turn_context>')) {
       entered.resolve();
       await release.promise;
     }

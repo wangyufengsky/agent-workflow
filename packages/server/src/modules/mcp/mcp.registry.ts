@@ -22,6 +22,7 @@ import {
 import { type CallToolResult, type Tool, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
+import { compareToolName } from '../../core/tool-definition.ts';
 
 export type McpToolContext = { attempt: AttemptDTO; signal?: AbortSignal | undefined };
 
@@ -80,7 +81,7 @@ export type AttemptLookup = {
  * injected session id, attempt-kind authorization, input validation and error mapping, in that order.
  */
 export function createToolRegistry(
-  tools: readonly McpToolDefinition[],
+  entries: readonly McpToolDefinition[],
   attempts: AttemptLookup,
   log: Logger,
   browserTestSubmit: (attempt: AttemptDTO) => BrowserTestSubmitTool | undefined,
@@ -92,6 +93,7 @@ export function createToolRegistry(
   ) => { next: string } | undefined,
   functionalPhase: (attempt: AttemptDTO) => string | undefined,
 ): ToolRegistry {
+  const tools = entries.toSorted(compareToolName);
   function resolveAttempt(tool: McpToolDefinition, sessionId: unknown, attempt: AttemptDTO | undefined): AttemptDTO {
     if (attempt === undefined) {
       throw new AppError(ErrorCode.McpAttemptUnresolved, 'No attempt for this session', { sessionId });

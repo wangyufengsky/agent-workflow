@@ -191,5 +191,5 @@ export function createWorkspaceTools(
       }),
     ];
   }
-  return { rules: catalog.rules, externalToolBytes: catalog.externalToolBytes, operations };
+  return { rules: catalog.rules, externalTools: catalog.externalTools, operations };
 }

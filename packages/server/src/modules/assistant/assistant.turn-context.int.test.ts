@@ -68,10 +68,12 @@ it('用户、应用回传与定时唤醒共用同一工作区，只有用户轮�
     expect(prompt.system).toContain(head);
     expect(prompt.system).toContain('session_spawn');
     expect(prompt.system).not.toContain('delegate_work');
-    expect(prompt.system).toContain(i === 0 ? 'Source: user' : 'Source: app');
-    expect(prompt.system?.includes('Commit only')).toBe(i === 0);
+    expect(prompt.system).toBe(t.fake.prompts[0]?.system);
+    expect(prompt.system).not.toMatch(/Source:|Commit only/);
+    expect(prompt.text).toContain(i === 0 ? 'Source: user' : 'Source: app');
+    expect(prompt.text.includes('Commit only')).toBe(i === 0);
   }
-  expect(t.fake.prompts.at(-1)?.system).toContain('schedule');
+  expect(t.fake.prompts.at(-1)?.text).toContain('schedule');
 });
 
 it('隔离会话完全授权时读写当前树，不能通过猜测旧直连名绕过按需审查', async () => {

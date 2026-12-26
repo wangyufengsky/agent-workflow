@@ -20,9 +20,10 @@ export {
   SUMMARY_LABEL,
   toolCost,
 } from './budget.ts';
+export { CacheMissReason, cacheUsage } from './cache.ts';
 export { type Compaction, prune, referenceText, selectCompactionBoundary } from './compaction.ts';
 export { MAX_SUMMARY_CHARS } from './limits.ts';
-export { activeWindow, hasModelContent, MESSAGE_ABORTED_ERROR, type Messages } from './messages.ts';
+export { activeWindow, hasModelContent, hasModelPart, MESSAGE_ABORTED_ERROR, type Messages } from './messages.ts';
 
 export function requestRecallTool(tool: string | undefined, tools: Record<string, boolean> | undefined) {
   return tool && tools?.[tool] !== false ? tool : undefined;

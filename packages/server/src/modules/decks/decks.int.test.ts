@@ -184,7 +184,7 @@ describe('指定版本作为 PPT 资料', () => {
       });
       expect(sent.status).toBe(200);
       await ready;
-      expect(t.fake.prompts.at(-1)?.system).toContain(
+      expect(t.fake.prompts.at(-1)?.text).toContain(
         `viewing artifact v1 (${fixture.file}, artifactVersionId ${version.id})`,
       );
     }

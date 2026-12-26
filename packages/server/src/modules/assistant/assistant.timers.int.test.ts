@@ -119,7 +119,7 @@ it('等待替换旧记录，免确认唤醒同一个空闲会话，完成后不�
   await wake(1);
   expect(t.fake.prompts.at(-1)).toMatchObject({
     sessionId: t.fake.prompts[0]?.sessionId,
-    text: '[Wait elapsed] check build. Resume your previous task.',
+    text: expect.stringContaining('[Wait elapsed] check build. Resume your previous task.'),
   });
   expect(t.app.services.assistant.get(id).usage.latest?.source).toBe('app');
   await wake(minute);
@@ -239,7 +239,7 @@ it('会话自行创建、列表、暂停、修改、恢复、完成与删除计�
   expect(t.fake.prompts).toHaveLength(1);
   t.fake.enqueue(script().callDeferredTool(Tool.SessionScheduleManage, { action: 'complete', scheduleId: item.id }));
   await wake(2 * minute);
-  expect(t.fake.prompts.at(-1)?.text).toBe(
+  expect(t.fake.prompts.at(-1)?.text).toContain(
     `[Scheduled task: updated (id=${item.id})]\nverify\n(If the goal is achieved, use app_call for session_schedule_manage with action="complete" to end this schedule.)`,
   );
   expect((await list(id)).schedules).toMatchObject([
