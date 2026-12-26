@@ -181,6 +181,8 @@
 | 12 · P2 | 模拟写入延迟、成功、拒绝及接口缺失。等待中不提示成功，成功后内容与目标和格式一致。失败时原剪贴板不变、原文可选、没有未处理的 Promise 拒绝。 |
 | 6A | 亮暗主题、窄窗及键盘操作下，保存错误可见，后台完成不改变输入焦点，不遮挡正文和附件。项目和模板长名不挤掉操作按钮，长菜单首尾可用，滚走的待办不会被回车误删。键盘保存 PPT 时能核对同一字段的最新值。会话初次读取期间新增的等待能查看和取消，不影响后续草稿。 |
 
+[开发弹窗](../e2e/unified-workbench.browser.spec.ts)在入场和按钮颜色过渡结束后检查文字对比度，确认目录占用和实施按钮确实参与检查。
+
 主会话与侧栏沿用[消息跟随规则](25-conversation-stream.md#41-固定大小的盒子)。在[回看和跟随](../e2e/shell-assistant-scroll.browser.spec.ts)间切换，保持消息可见范围与滚动终点不变。操作刚滚到下边缘时，「回到最新」出现后仍能在[原处答复](../e2e/assistant-permission-history.browser.spec.ts)。
 
 主页和工作台的[待处理提醒](../apps/web/src/features/companion/companion-notice.tsx)在窗口底部占用独立空间，保留详情与关闭操作。无需先关闭提醒即可点击关联任务、编辑原稿或添加附件。[协作布局回归](../e2e/collaboration-layout.browser.spec.ts)检查主区、侧栏、输入焦点和页面往返。
