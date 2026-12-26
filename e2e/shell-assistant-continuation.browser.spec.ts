@@ -28,6 +28,7 @@ test('超限后续接项目对话、选择附件、回看来源并编辑后发�
   const failure = page.getByRole('status').filter({ hasText: '超出模型的上下文容量' });
   await failure.getByRole('button', { name: '续接对话' }).click();
   const dialog = page.getByRole('dialog', { name: '续接对话' });
+  await expect(dialog).toBeVisible();
   await dialog.getByRole('checkbox', { name: '检查说明.txt' }).check();
   await page.screenshot({ path: testInfo.outputPath('continue-light.png') });
   await dialog.getByRole('button', { name: '续接对话' }).click();

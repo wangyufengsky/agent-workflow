@@ -3,6 +3,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 /** Within this many pixels of the bottom the stream counts as at the bottom and keeps following. */
 const BOTTOM_SLACK_PX = 48;
 
+function scrollToEnd(el: HTMLElement | null) {
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
 /**
  * Keeps a scrolling box at its newest content while the user is at the bottom (25 §4.1). Scrolling up stops it;
  * `unseen` counts the items added since, and `toLatest` scrolls back down and follows again. `version` changes whenever
@@ -14,11 +18,11 @@ export function useStickToBottom(version: string, count: number) {
   const [leftAt, setLeftAt] = useState<number | null>(null);
   const following = leftAt === null;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follows whenever the content grows.
+  // 手动滚近底部只恢复跟随。立即吸到底部会在按下和松开鼠标之间移走按钮。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 仅在内容变化时自动贴底
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (el !== null && following) el.scrollTop = el.scrollHeight;
-  }, [version, following]);
+    if (following) scrollToEnd(ref.current);
+  }, [version]);
 
   const onScroll = useCallback(() => {
     const el = ref.current;
@@ -27,8 +31,10 @@ export function useStickToBottom(version: string, count: number) {
     setLeftAt((at) => (atBottom ? null : (at ?? count)));
   }, [count]);
 
-  // Following again scrolls down (the effect above); a smooth scroll would report positions above the bottom.
-  const toLatest = useCallback(() => setLeftAt(null), []);
+  const toLatest = useCallback(() => {
+    scrollToEnd(ref.current);
+    setLeftAt(null);
+  }, []);
 
   return { ref, onScroll, following, unseen: leftAt === null ? 0 : Math.max(0, count - leftAt), toLatest };
 }
