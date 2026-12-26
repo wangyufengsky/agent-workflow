@@ -173,23 +173,20 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
   const execute = executeBridge.bind(undefined, env, getSettings);
   return {
     async probe(target) {
-      const { rows, serverVersion } = await execute(
+      const { serverVersion } = await execute(
         target,
         `SELECT SYS_CONTEXT('USERENV', 'SERVICE_NAME') AS "database" FROM DUAL`,
         { probe: true, maxRows: 1, timeoutMs: INTROSPECTION_TIMEOUT_MS },
       );
-      const value = rows[0]?.[0];
-      const database = typeof value === 'string' && value !== '' ? value : target.database;
-      return { serverVersion, database };
+      return { serverVersion, database: target.database };
     },
 
     async catalogs(target) {
-      const { rows } = await execute(target, `SELECT SYS_CONTEXT('USERENV', 'SERVICE_NAME') AS "database" FROM DUAL`, {
+      await execute(target, `SELECT SYS_CONTEXT('USERENV', 'SERVICE_NAME') AS "database" FROM DUAL`, {
         maxRows: 1,
         timeoutMs: INTROSPECTION_TIMEOUT_MS,
       });
-      const value = rows[0]?.[0];
-      return [typeof value === 'string' && value !== '' ? value : target.database];
+      return [target.database];
     },
 
     async tables(target) {
