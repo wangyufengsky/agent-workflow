@@ -1,4 +1,4 @@
-import { type WorkbenchReportDTO, WorkbenchTemplateKind } from '@aw/shared';
+import { type WorkbenchReportDTO, WorkbenchReportKind, WorkbenchTemplateKind } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -9,12 +9,13 @@ import { ActionMenu } from './action-menu.tsx';
 import { ExportMarkdownDialog } from './export-markdown-dialog.tsx';
 import { NotesView } from './notes-view.tsx';
 import { QuickCaptureDialog } from './quick-capture-dialog.tsx';
-import { ReportsView } from './reports-view.tsx';
+import { ScheduleFailures, useReportGeneration } from './report-generation.tsx';
+import { type ReportSelection, ReportsView } from './reports-view.tsx';
 import { TemplatesScheduleDialog } from './templates-schedule-dialog.tsx';
 import { TodayView } from './today-view.tsx';
 import styles from './workbench.module.css';
-import { useGenerateReport, useSaveNote, workbenchTemplatesQuery } from './workbench.queries.ts';
-import { localTodayDate, weekBoundsOf } from './workbench-date.ts';
+import { useSaveNote, workbenchTemplatesQuery } from './workbench.queries.ts';
+import { localTodayDate } from './workbench-date.ts';
 
 type Tab = 'today' | 'reports' | 'notes';
 
@@ -22,9 +23,9 @@ export function WorkbenchPage() {
   const [tab, setTab] = useState<Tab>('today');
   const [date, setDate] = useState(localTodayDate);
   const [timelineOpen, setTimelineOpen] = useState(true);
-  const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<ReportSelection>({ kind: undefined, id: null });
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
-  const [draftReportsByDate, setDraftReportsByDate] = useState<Record<string, WorkbenchReportDTO>>({});
+  const [dailyId, setDailyId] = useState<string | null>();
   const [captureOpen, setCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -32,7 +33,6 @@ export function WorkbenchPage() {
   const toastTimer = useRef<number | undefined>(undefined);
 
   const { data: templates = [] } = useQuery(workbenchTemplatesQuery);
-  const generateReport = useGenerateReport();
   const saveNote = useSaveNote();
 
   const showToast = useCallback((msg: string) => {
@@ -49,49 +49,48 @@ export function WorkbenchPage() {
     showToast('已打开主 Agent 并复制指令，粘贴发送即可');
   }
 
+  function selectReport(kind: WorkbenchReportKind | undefined, report?: WorkbenchReportDTO) {
+    setSelection({ kind, id: report?.id ?? null });
+    if (report?.kind === WorkbenchReportKind.Daily && report.periodStart === date) setDailyId(report.id);
+  }
+
+  function openReport(report: WorkbenchReportDTO) {
+    selectReport(report.kind, report);
+    setTab('reports');
+  }
+
+  const generation = useReportGeneration(
+    date,
+    (report) => {
+      if (tab === 'today' && report.kind === WorkbenchReportKind.Daily) {
+        selectReport(report.kind, report);
+      } else openReport(report);
+    },
+    (report) => {
+      openReport(report);
+      showToast(C.reopenBeforeRedraft);
+    },
+  );
+
+  function changeTab(next: Tab) {
+    if (next === tab) return;
+    generation.leave();
+    setTab(next);
+  }
+
+  function changeDate(next: string) {
+    generation.leave();
+    setDailyId(undefined);
+    setDate(next);
+  }
+
   function handlePrimaryAction() {
-    if (tab === 'today') {
-      generateReport.mutate(
-        { kind: WorkbenchTemplateKind.Daily, periodStart: date, periodEnd: date },
-        {
-          onSuccess: (report) => {
-            setDraftReportsByDate((prev) => ({ ...prev, [report.periodStart]: report }));
-            showToast(C.toastDraftReady);
-          },
-        },
-      );
-    } else if (tab === 'reports') {
-      const week = weekBoundsOf(date);
-      generateReport.mutate(
-        { kind: WorkbenchTemplateKind.Weekly, periodStart: week.from, periodEnd: week.to },
-        {
-          onSuccess: (report) => {
-            setSelectedReportId(report.id);
-            showToast(C.toastDraftReady);
-          },
-        },
-      );
-    } else {
-      saveNote.mutate(
-        { title: '', content: '' },
-        {
-          onSuccess: (note) => setSelectedNoteId(note.id),
-        },
-      );
-    }
+    if (tab === 'notes') {
+      saveNote.mutate({ title: '', content: '' }, { onSuccess: (note) => setSelectedNoteId(note.id) });
+    } else generation.start(tab === 'today' ? WorkbenchTemplateKind.Daily : WorkbenchTemplateKind.Weekly);
   }
 
   const dailyTemplates = templates.filter((t) => t.kind === WorkbenchTemplateKind.Daily);
-  const rawDraft = draftReportsByDate[date] ?? null;
-  const activeDraft = rawDraft && rawDraft.periodStart === date && rawDraft.periodEnd === date ? rawDraft : null;
-  const clearDraftForDate = (targetDate: string) => {
-    setDraftReportsByDate((prev) => {
-      if (!(targetDate in prev)) return prev;
-      const next = { ...prev };
-      delete next[targetDate];
-      return next;
-    });
-  };
   const primaryLabel = tab === 'today' ? C.genDaily : tab === 'reports' ? C.genWeekly : C.newNote;
   const primaryIcon = tab === 'notes' ? 'plus' : 'sparkle';
 
@@ -110,7 +109,7 @@ export function WorkbenchPage() {
               key={key}
               type="button"
               className={`${styles.tabBtn} ${tab === key ? styles.tabActive : ''}`}
-              onClick={() => setTab(key)}
+              onClick={() => changeTab(key)}
             >
               {label}
             </button>
@@ -120,11 +119,11 @@ export function WorkbenchPage() {
         <button
           type="button"
           className="btn primary sm"
-          disabled={tab === 'notes' ? saveNote.isPending : generateReport.isPending}
+          disabled={tab === 'notes' ? saveNote.isPending : generation.busy}
           onClick={handlePrimaryAction}
         >
           <Icon name={primaryIcon} size="sm" />
-          {primaryLabel}
+          {tab !== 'notes' && generation.busy ? C.generating : primaryLabel}
         </button>
         <button
           type="button"
@@ -142,19 +141,8 @@ export function WorkbenchPage() {
             {
               kind: 'item',
               label: C.genWeekly,
-              onSelect: () => {
-                const week = weekBoundsOf(date);
-                generateReport.mutate(
-                  { kind: WorkbenchTemplateKind.Weekly, periodStart: week.from, periodEnd: week.to },
-                  {
-                    onSuccess: (report) => {
-                      setSelectedReportId(report.id);
-                      setTab('reports');
-                      showToast(C.toastDraftReady);
-                    },
-                  },
-                );
-              },
+              disabled: generation.busy,
+              onSelect: () => generation.start(WorkbenchTemplateKind.Weekly),
             },
             ...(tab === 'today'
               ? [
@@ -173,39 +161,27 @@ export function WorkbenchPage() {
       </header>
 
       {tab === 'notes' && saveNote.isError && <ErrorState error={saveNote.error} />}
-      {tab !== 'notes' && generateReport.isError && <ErrorState error={generateReport.error} />}
+      {generation.error && <ErrorState error={generation.error} />}
+      {generation.dialog}
+      <ScheduleFailures />
       <div className={styles.body}>
         {tab === 'today' && (
           <TodayView
             date={date}
-            onDateChange={setDate}
+            onDateChange={changeDate}
             timelineOpen={timelineOpen}
-            draftReport={activeDraft}
+            dailyId={dailyId}
+            prepare={generation.prepare}
+            generating={generation.busy}
             dailyTemplates={dailyTemplates}
-            onRedraft={(templateId) => {
-              const targetStart = activeDraft?.periodStart ?? date;
-              const targetEnd = activeDraft?.periodEnd ?? date;
-              generateReport.mutate(
-                {
-                  kind: WorkbenchTemplateKind.Daily,
-                  periodStart: targetStart,
-                  periodEnd: targetEnd,
-                  templateId,
-                  ...(activeDraft ? { reportId: activeDraft.id } : {}),
-                },
-                {
-                  onSuccess: (report) => {
-                    setDraftReportsByDate((prev) => ({ ...prev, [report.periodStart]: report }));
-                    showToast(C.toastDraftReady);
-                  },
-                },
-              );
+            onRedraft={generation.redraft}
+            onCloseDraft={() => {
+              generation.leave();
+              setDailyId(null);
             }}
-            onCloseDraft={() => clearDraftForDate(date)}
-            onOpenReport={(id) => {
-              clearDraftForDate(date);
-              setSelectedReportId(id);
-              setTab('reports');
+            onOpenReport={(report) => {
+              generation.leave();
+              openReport(report);
             }}
             onSendTodoToAgent={(title) => openAssistantWithPrompt(`帮我跟进这条待办：${title}`)}
             onToast={showToast}
@@ -213,8 +189,18 @@ export function WorkbenchPage() {
         )}
         {tab === 'reports' && (
           <ReportsView
-            selectedReportId={selectedReportId}
-            onSelectReport={setSelectedReportId}
+            selection={selection}
+            onDelete={(id) => {
+              setDailyId((current) => (current === id ? undefined : current));
+              setSelection((current) => (current.id === id ? { kind: current.kind, id: null } : current));
+            }}
+            onSelect={(kind, report) => {
+              generation.leave();
+              selectReport(kind, report);
+            }}
+            prepare={generation.prepare}
+            generating={generation.busy}
+            onRedraft={generation.redraft}
             templates={templates}
             onOpenTemplates={() => setSettingsOpen(true)}
             onToast={showToast}
@@ -223,14 +209,17 @@ export function WorkbenchPage() {
         {tab === 'notes' && (
           <NotesView
             selectedNoteId={selectedNoteId}
-            onSelectNote={setSelectedNoteId}
+            onSelectNote={(id) => {
+              generation.leave();
+              setSelectedNoteId(id);
+            }}
             onJumpToday={(d) => {
-              if (d) setDate(d);
-              setTab('today');
+              if (d) changeDate(d);
+              changeTab('today');
             }}
             onJumpReport={(id) => {
-              setSelectedReportId(id);
-              setTab('reports');
+              setSelection({ kind: undefined, id });
+              changeTab('reports');
             }}
             onExtractMemory={({ title, content }) => {
               showToast(C.toastMemorySent);
@@ -248,8 +237,7 @@ export function WorkbenchPage() {
         onSaved={(k, showResult) => {
           showToast(C.toastSaved);
           if (!showResult) return;
-          if (k === 'note') setTab('notes');
-          else setTab('today');
+          changeTab(k === 'note' ? 'notes' : 'today');
         }}
       />
       <TemplatesScheduleDialog

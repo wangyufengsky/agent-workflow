@@ -93,7 +93,7 @@
 | 页面「整理」、[工作台定时器](../packages/server/src/modules/workbench/workbench.scheduler.ts) | 保留 [workbench.ai-runner.ts](../packages/server/src/modules/workbench/workbench.ai-runner.ts) 的 `SessionPurpose.Document` 和 `promptDocument`。输入已备齐的事实和模板，进行一次无工具归纳。不开主会话、不加载工具目录 |
 | 自然语言 | 用户主会话按需加载 [aw-workbench](../packages/builtin/skills/aw-workbench/SKILL.md)，取证后通过 `workbench_saveReportDraft` 提交本回合归纳的内容，沿用原确认，不再调用文档模型 |
 
-**删除两处假成功。** 移除 [旧报告构造器](../packages/server/src/modules/workbench/workbench.report-builder.ts) 的规则正文和默认结论，把仍有用的事实提取并入取证。删除 `baseline` 润色输入、`useAi` 分支、未使用的 `setAiRunner` 和失败后继续落库的逻辑。模型返回必须符合[结构化契约](../packages/shared/src/contracts/api/workbench.ts)，移除解析失败时的 `return { content: trimmed }`。断开、超时、错误对象、残缺 JSON、空正文或无效引用均明确失败，原稿、时间和待办不动，不发草稿成功事件。
+**删除两处假成功。** 移除旧报告构造器 `workbench.report-builder.ts` 的规则正文和默认结论，把仍有用的事实提取并入[取证](../packages/server/src/modules/workbench/workbench.report-evidence.ts)。删除 `baseline` 润色输入、`useAi` 分支、未使用的 `setAiRunner` 和失败后继续落库的逻辑。模型返回必须符合[结构化契约](../packages/shared/src/contracts/api/workbench.ts)，移除解析失败时的 `return { content: trimmed }`。断开、超时、错误对象、残缺 JSON、空正文或无效引用均明确失败，原稿、时间和待办不动，不发草稿成功事件。
 
 ### 5.2 保护手改稿并打开正确结果
 

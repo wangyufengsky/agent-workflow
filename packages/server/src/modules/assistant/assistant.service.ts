@@ -27,6 +27,7 @@ import {
   type ExcelProgress,
   type ExcelReceipt,
   type ExternalMcpServerDTO,
+  getWorkbenchActivityOp,
   DevelopmentWorkspaceKind as Kind,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_SERVER_NAME,
@@ -40,6 +41,7 @@ import {
   producedEntity,
   type RecallInput,
   RuntimeStatus,
+  type SaveWorkbenchReportDraft,
   type SendAssistantMessageRequest,
   ServerEventType,
   TranscriptEntryKind,
@@ -47,6 +49,7 @@ import {
   TranscriptSystemEvent,
   type UpdateConversationRequest,
   type UserSkillInput,
+  type WorkbenchActivityResponse,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -179,10 +182,16 @@ export type PeerTurn = {
   finalReply?: string;
   sentToParent?: { expectReply: boolean; content: string };
 };
+type TurnAppCall = {
+  name: string;
+  input: Record<string, unknown>;
+  result: Promise<unknown>;
+  completed: boolean;
+};
 type Turn = PeerTurn &
   NativeTurn &
   PermissionTurn & {
-    appCalls?: Map<string, { name: string; input: Record<string, unknown>; result: Promise<unknown> }>;
+    appCalls?: Map<string, TurnAppCall>;
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
     source: 'user' | 'app';
@@ -1732,9 +1741,51 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (previous || appProjection.consumed(call) || !repo.reserveAppCall(call))
         throw new AppError(ErrorCode.McpToolNotAllowed, 'This application call ID was already used');
       appProjection.verified(call);
-      const result = Promise.resolve().then(run);
-      calls.set(callId, { name, input: structuredClone(input), result });
-      return result;
+      const entry: TurnAppCall = {
+        name,
+        input: structuredClone(input),
+        completed: false,
+        result: Promise.resolve().then(async () => {
+          const output = await run();
+          entry.completed = true;
+          return output;
+        }),
+      };
+      calls.set(callId, entry);
+      return entry.result;
+    },
+    async reportActivity(id: string, draft: SaveWorkbenchReportDraft) {
+      const calls = live.get(id)?.turn?.appCalls;
+      if (!calls) return undefined;
+      let match: WorkbenchActivityResponse | undefined;
+      // 只采信已经成功返回的本轮查询。并行中的工具、其他报告和失败重试都不构成依据。
+      for (const call of [...calls.values()].reverse()) {
+        if (!call.completed || call.name !== assistantToolName(getWorkbenchActivityOp.id) || !call.input.reportKind)
+          continue;
+        const activity = getWorkbenchActivityOp.output.parse(await call.result);
+        const report = activity.report;
+        if (
+          report &&
+          report.kind === draft.kind &&
+          report.periodStart === draft.periodStart &&
+          report.periodEnd === draft.periodEnd &&
+          report.current?.id === draft.id &&
+          (draft.templateId === undefined || report.template.id === draft.templateId) &&
+          (!draft.projectIds || isDeepStrictEqual(new Set(draft.projectIds), new Set(report.projectIds)))
+        ) {
+          if (
+            match?.report &&
+            (match.report.template.id !== report.template.id ||
+              !isDeepStrictEqual(new Set(match.report.projectIds), new Set(report.projectIds)))
+          )
+            throw new AppError(
+              ErrorCode.ValidationFailed,
+              'Use the templateId and projectIds of the selected report activity',
+            );
+          match ??= activity;
+        }
+      }
+      return match;
     },
     filesDir,
 

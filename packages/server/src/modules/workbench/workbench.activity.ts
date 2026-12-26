@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import {
+  type ProjectDTO,
   WORKBENCH_ACTIVITY_MAX_ITEMS,
   type WorkbenchActivityItemDTO,
   WorkbenchActivityKind,
@@ -57,7 +58,8 @@ async function readProjectCommits(
         '--fixed-strings',
         '--regexp-ignore-case',
         `--author=<${ownEmail}>`,
-        '--format=%H%x1f%ae%x1f%at%x1f%s',
+        // 与 --since/--until 使用相同的提交时间。amend、拣选等会保留更早的作者时间。
+        '--format=%H%x1f%ae%x1f%ct%x1f%s',
         '--shortstat',
         '-n',
         '101',
@@ -116,7 +118,27 @@ async function readProjectCommits(
 }
 
 export function createWorkbenchActivity(deps: ActivityDeps) {
+  // 同一天的本地保存和服务事件会同时刷新视图。只共享正在读取的相同 Git 范围，
+  // 完成即释放。本地事实每次重读，报告取证和显式活动查询不复用展示请求。
+  const pending = new Map<string, ReturnType<typeof readCommits>>();
+  async function readCommits(projects: ProjectDTO[], startMs: number, endMs: number, email: string | null) {
+    const results = [];
+    // 一次启动所有项目会阻塞其他请求。分批时仍按原顺序合并同一时刻的提交。
+    const batchSize = 4;
+    for (let i = 0; i < projects.length; i += batchSize) {
+      const batch = await Promise.all(
+        projects.slice(i, i + batchSize).map(async (p) => {
+          const ownEmail = await readRepoOwnEmail(p.repoPath, email);
+          return readProjectCommits(p.repoPath, p.id, p.name, startMs, endMs, ownEmail, deps.timeZone, deps.log);
+        }),
+      );
+      results.push(...batch);
+    }
+    return results;
+  }
+
   return async function aggregateActivity(input: {
+    dayView?: boolean;
     from: string;
     to: string;
     projectIds?: string[];
@@ -290,20 +312,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       });
     }
 
-    // 6. Own git commits across selected projects (read-only metadata only)
-    const configuredEmail = deps.settings.get('git.commitIdentity')?.email ?? null;
-    const commitLists = await Promise.all(
-      projectList.map(async (p) => {
-        const ownEmail = await readRepoOwnEmail(p.repoPath, configuredEmail);
-        return readProjectCommits(p.repoPath, p.id, p.name, startMs, endMs, ownEmail, deps.timeZone, deps.log);
-      }),
-    );
-    for (const res of commitLists) {
-      if (res.truncated) sourceTruncated = true;
-      for (const c of res.items) pushItem(c);
-    }
-
-    // 7. Completed todos in range
+    // 6. Completed todos in range
     const doneTodos = deps.repo.listTodos({ from, to, status: 'done' });
     for (const t of doneTodos) {
       const at = t.completedAt ?? t.updatedAt;
@@ -321,7 +330,7 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       });
     }
 
-    // 8. Notes updated in range
+    // 7. Notes updated in range
     const noteList = take(
       deps.repo
         .listNotes()
@@ -348,6 +357,23 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       });
     }
 
+    // 8. 同步读完本地记录再等待 Git，避免时间线和同次读取的待办进度相互矛盾。
+    const email = deps.settings.get('git.commitIdentity')?.email ?? null;
+    const key = input.dayView
+      ? JSON.stringify([from, to, email, projectList.map((p) => [p.id, p.name, p.repoPath])])
+      : undefined;
+    let commits = key ? pending.get(key) : undefined;
+    if (!commits) {
+      commits = readCommits(projectList, startMs, endMs, email);
+      if (key) {
+        commits = commits.finally(() => pending.delete(key));
+        pending.set(key, commits);
+      }
+    }
+    for (const res of await commits) {
+      if (res.truncated) sourceTruncated = true;
+      for (const c of res.items) pushItem(c);
+    }
     items.sort((a, b) => b.at - a.at);
     const countsByKind: Record<string, number> = {};
     for (const item of items) {

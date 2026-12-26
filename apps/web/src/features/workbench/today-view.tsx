@@ -2,12 +2,13 @@ import {
   type WorkbenchActivityItemDTO,
   type WorkbenchJournalDTO,
   type WorkbenchReportDTO,
+  WorkbenchReportStatus,
   type WorkbenchTemplateDTO,
   WorkbenchTodoPriority,
   WorkbenchTodoStatus,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { type Ref, useImperativeHandle, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
@@ -16,14 +17,17 @@ import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { EditFailure } from './edit-failure.tsx';
+import type { Redraft } from './report-generation.tsx';
 import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import {
+  type PrepareReport,
   useAppendJournal,
   useCarryOverTodos,
   useDeleteTodo,
   useSaveJournal,
   useUpsertTodo,
+  useWorkbenchReport,
   workbenchDayQuery,
 } from './workbench.queries.ts';
 import { formatChineseDateTitle, localTodayDate, shiftLocalDate, stripMarkdownToPlain } from './workbench-date.ts';
@@ -32,11 +36,14 @@ type Props = {
   date: string;
   onDateChange(date: string): void;
   timelineOpen: boolean;
-  draftReport: WorkbenchReportDTO | null;
+  /** undefined 跟随当天的唯一报告，null 表示用户已收起卡片。 */
+  dailyId: string | null | undefined;
+  prepare: Ref<PrepareReport>;
+  generating: boolean;
   dailyTemplates: WorkbenchTemplateDTO[];
-  onRedraft(templateId: string): void;
+  onRedraft: Redraft;
   onCloseDraft(): void;
-  onOpenReport(reportId: string): void;
+  onOpenReport(report: WorkbenchReportDTO): void;
   onSendTodoToAgent(title: string): void;
   onToast(msg: string): void;
 };
@@ -47,7 +54,9 @@ export function TodayView({
   date,
   onDateChange,
   timelineOpen,
-  draftReport,
+  dailyId,
+  prepare,
+  generating,
   dailyTemplates,
   onRedraft,
   onCloseDraft,
@@ -57,6 +66,10 @@ export function TodayView({
 }: Props) {
   const dayQuery = useQuery(workbenchDayQuery(date));
   const day = dayQuery.data;
+  const latest = day?.latestDailyReport;
+  const id = dailyId === undefined ? (latest?.id ?? null) : dailyId;
+  const { report, error: reportError } = useWorkbenchReport(id, latest);
+  const finalized = report?.status === WorkbenchReportStatus.Finalized;
   const { data: projects = [] } = useQuery(projectsQuery);
   const saveJournal = useSaveJournal();
   const appendJournal = useAppendJournal();
@@ -75,9 +88,16 @@ export function TodayView({
   );
   const journalDraft = editor.value ?? day?.journal.content ?? '';
   const journalReady = day?.date === date;
+  useImperativeHandle(prepare, () => (_input, ready) => {
+    if (!journalReady) return ready();
+    return editor.afterSave((_saved, stillHere) => {
+      if (stillHere) ready();
+    });
+  });
 
   function changeDate(nextDate: string) {
     editor.flush();
+    appendJournal.reset();
     setCarryDismissed(false);
     setSlashOpen(false);
     onDateChange(nextDate);
@@ -145,17 +165,27 @@ export function TodayView({
             </div>
           )}
 
-          {draftReport && (
-            <section className={styles.aiDraft} aria-label={draftReport.title}>
+          {reportError && <ErrorState error={reportError} />}
+          {report && !reportError && (
+            <section className={styles.aiDraft} aria-label={report.title}>
               <div className={styles.aiDraftHead}>
-                <span>{C.aiDraftLabel(draftReport.templateName, draftReport.evidence.length)}</span>
+                <span>
+                  {C.reportCard(
+                    finalized ? C.reportFinalized : C.reportDraft,
+                    report.templateName,
+                    report.evidence.length,
+                  )}
+                </span>
               </div>
-              <Markdown source={draftReport.content} />
+              {report.manuallyEdited && day?.reportsWithNewEvidence.includes(report.id) && (
+                <span className={styles.newEvidence}>{C.newEvidence}</span>
+              )}
+              <Markdown source={report.content} />
               <div className={styles.aiDraftFoot}>
-                {draftReport.tomorrowSuggestions.length > 0 ? (
+                {!finalized && report.tomorrowSuggestions.length > 0 ? (
                   <label className={styles.quietCheck}>
                     <input type="checkbox" checked={syncTomorrow} onChange={(e) => setSyncTomorrow(e.target.checked)} />
-                    <span>{C.syncTomorrow(draftReport.tomorrowSuggestions.length)}</span>
+                    <span>{C.syncTomorrow(report.tomorrowSuggestions.length)}</span>
                   </label>
                 ) : (
                   <span />
@@ -165,7 +195,7 @@ export function TodayView({
                     type="button"
                     className="btn secondary sm"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(stripMarkdownToPlain(draftReport.content));
+                      void navigator.clipboard?.writeText(stripMarkdownToPlain(report.content));
                       onToast(C.toastCopiedChat);
                     }}
                   >
@@ -175,9 +205,9 @@ export function TodayView({
                     type="button"
                     className="btn primary sm"
                     onClick={() => {
-                      if (syncTomorrow) {
+                      if (!finalized && syncTomorrow) {
                         const tomorrow = shiftLocalDate(date, 1);
-                        for (const title of draftReport.tomorrowSuggestions) {
+                        for (const title of report.tomorrowSuggestions) {
                           upsertTodo.mutate({
                             date: tomorrow,
                             title,
@@ -185,18 +215,19 @@ export function TodayView({
                           });
                         }
                       }
-                      onOpenReport(draftReport.id);
+                      onOpenReport(report);
                     }}
                   >
-                    {C.saveDraftAsReport}
+                    {finalized ? C.openReport : C.saveDraftAsReport}
                   </button>
                   <ActionMenu
                     label={C.moreActions}
                     items={[
-                      ...dailyTemplates.map((tpl) => ({
+                      ...(finalized ? [] : dailyTemplates).map((tpl) => ({
                         kind: 'item' as const,
                         label: `${C.redraftWithTemplate} · ${tpl.name}`,
-                        onSelect: () => onRedraft(tpl.id),
+                        disabled: generating,
+                        onSelect: () => onRedraft(report, tpl.id),
                       })),
                       { kind: 'separator' },
                       {
@@ -204,7 +235,7 @@ export function TodayView({
                         label: C.appendToJournal,
                         onSelect: () => {
                           appendJournal.mutate(
-                            { date, content: draftReport.content },
+                            { date, content: report.content },
                             {
                               onSuccess: () => {
                                 onCloseDraft();
@@ -362,6 +393,7 @@ export function TodayView({
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
               aria-label={C.allProjects}
+              title={C.activityFilter}
             >
               <option value="all">{C.allProjects}</option>
               {projects.map((p) => (

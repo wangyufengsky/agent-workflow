@@ -632,7 +632,11 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   kind: '类型',
   periodStart: '开始日期',
   periodEnd: '结束日期',
-  evidence: '依据快照',
+  evidence: '依据',
+  evidenceKeys: '引用记录',
+  projectIds: '项目范围',
+  originalTitle: '要更新的报告',
+  templateName: '报告模板',
   updatedAt: '原稿更新时间',
   manuallyEdited: '含人工修订',
   tomorrowSuggestions: '明日建议',
@@ -653,6 +657,7 @@ export const INPUT_VALUE_LABEL: Readonly<Record<string, Readonly<Record<string, 
   strategy: DELIVERY_COPY.strategies,
   theme: THEME_LABEL,
   layout: PPT_COPY.layouts,
+  kind: { daily: '日报', weekly: '周报', custom: '自定义报告' },
 };
 
 /** The title of an operation by its contract's `title` key; the unit test keeps every key covered. */

@@ -8,6 +8,7 @@ import {
   delegateConversationOp,
   OPERATION_CONTRACTS,
   OperationRisk,
+  saveWorkbenchReportDraftOp,
   startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -222,7 +223,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
                 ? MEMORY_COPY.approval
                 : isGit && critical
                   ? gitConfirmationNote(confirmation)
-                  : C.impact[confirmation.risk]}
+                  : confirmation.operationId === saveWorkbenchReportDraftOp.id && critical
+                    ? C.updateManualReport
+                    : C.impact[confirmation.risk]}
           </p>
           <div className={styles.actions}>
             <Button

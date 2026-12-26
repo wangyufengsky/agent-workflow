@@ -34,6 +34,7 @@ import {
   recallInputSchema,
   recallOutputSchema,
   SEARCH_DESIGNS_DESCRIPTION,
+  saveWorkbenchReportDraftOp,
   searchDesignsInputSchema,
   USER_SKILL_DESCRIPTION,
   type UserSkillInput,
@@ -112,7 +113,7 @@ export type AssistantModuleDeps = Omit<
   workflows: WorkflowsService;
   knowledge: KnowledgeService;
   decks: DecksService;
-  workbench: Pick<WorkbenchService, 'getReport'>;
+  workbench: Pick<WorkbenchService, 'prepareAssistantDraft' | 'saveAssistantReport'>;
   batches: BatchesService;
   schedules: SchedulesService;
   initiatives: InitiativesService;
@@ -165,6 +166,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         conversationId,
         assistantBrowserConfirmationSchema.parse(input).requestId,
       );
+    if (impl.contract.id === saveWorkbenchReportDraftOp.id)
+      return deps.workbench.saveAssistantReport(input, conversationId);
     if (impl.contract.id === updateSlideOp.id) {
       const { id, slideId, content, notes } = assistantSlideInputSchema.parse(input);
       return deps.decks.updateSlide(id, slideId, { author: 'assistant', content, notes });

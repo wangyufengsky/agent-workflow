@@ -1,75 +1,63 @@
 import {
+  WorkbenchActivityKind,
   type WorkbenchReportDTO,
   WorkbenchReportKind,
   WorkbenchReportStatus,
   type WorkbenchTemplateDTO,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type Ref, useImperativeHandle, useState } from 'react';
 import { Button } from '../../components/button.tsx';
-import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
+import { COMMON_COPY } from '../../copy/common.ts';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { EditFailure } from './edit-failure.tsx';
+import type { Redraft } from './report-generation.tsx';
 import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import {
+  type PrepareReport,
   useDeleteReport,
   useFinalizeReport,
-  useGenerateReport,
   useReopenReport,
   useUpdateReport,
-  workbenchReportQuery,
+  useWorkbenchReport,
+  workbenchDayQuery,
   workbenchReportsQuery,
 } from './workbench.queries.ts';
 import { stripMarkdownToPlain } from './workbench-date.ts';
 
-type Props = {
-  selectedReportId: string | null;
-  onSelectReport(id: string | null): void;
+export type ReportSelection = { kind: WorkbenchReportKind | undefined; id: string | null };
+type EditorProps = {
+  prepare: Ref<PrepareReport>;
+  generating: boolean;
+  onRedraft: Redraft;
+  onDelete(id: string): void;
   templates: WorkbenchTemplateDTO[];
   onOpenTemplates(): void;
   onToast(msg: string): void;
 };
+type Props = EditorProps & {
+  selection: ReportSelection;
+  onSelect(kind: WorkbenchReportKind | undefined, report?: WorkbenchReportDTO): void;
+};
 
-export function ReportsView({ selectedReportId, onSelectReport, templates, onOpenTemplates, onToast }: Props) {
-  const [filter, setFilter] = useState<'all' | 'daily' | 'weekly'>('all');
+export function ReportsView(props: Props) {
+  const { data, error } = useQuery(workbenchReportsQuery(props.selection.kind));
+  if (!data) return error ? <ErrorState error={error} /> : <span className="hint">{COMMON_COPY.loading}</span>;
+  return <ReportResults key={props.selection.kind ?? 'all'} {...props} reports={data} />;
+}
 
-  const filterKind =
-    filter === 'all' ? undefined : filter === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly;
-  const { data: reports = [] } = useQuery(workbenchReportsQuery(filterKind));
-  const listMatch = selectedReportId ? (reports.find((r) => r.id === selectedReportId) ?? null) : null;
-  const {
-    data: fetchedReport,
-    isLoading: loadingSelected,
-    isError: selectedError,
-  } = useQuery({
-    ...workbenchReportQuery(selectedReportId),
-    enabled: selectedReportId !== null && listMatch === null,
-  });
-
-  const fetchedMatch =
-    selectedReportId !== null &&
-    fetchedReport?.id === selectedReportId &&
-    (filterKind === undefined || fetchedReport.kind === filterKind)
-      ? fetchedReport
-      : null;
-
-  const current =
-    listMatch ?? fetchedMatch ?? (selectedReportId !== null && loadingSelected ? null : (reports[0] ?? null));
-
-  const displayedReports = fetchedMatch && !listMatch ? [fetchedMatch, ...reports] : reports;
-
-  useEffect(() => {
-    const filterMismatch = selectedReportId !== null && fetchedReport?.id === selectedReportId && fetchedMatch === null;
-    if (current && (selectedReportId === null || selectedError || filterMismatch) && current.id !== selectedReportId) {
-      onSelectReport(current.id);
-    } else if (!current && filterMismatch) {
-      onSelectReport(null);
-    }
-  }, [current, selectedReportId, selectedError, fetchedReport, fetchedMatch, onSelectReport]);
+function ReportResults({ selection, onSelect, reports, ...editorProps }: Props & { reports: WorkbenchReportDTO[] }) {
+  // 后台刷新列表时，即使首项变化，也保留用户正在看的报告。
+  const [firstId, setFirstId] = useState(() => reports[0]?.id);
+  const id = selection.id ?? (reports.some((r) => r.id === firstId) ? firstId : reports[0]?.id) ?? null;
+  if (!selection.id && id && id !== firstId) setFirstId(id);
+  const match = reports.find((r) => r.id === id);
+  const { report: current, error } = useWorkbenchReport(id, match);
+  const displayedReports = current && !match ? [current, ...reports] : reports;
 
   return (
     <div className={styles.splitPane}>
@@ -78,23 +66,17 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
           <div className={styles.textFilters}>
             {(
               [
-                ['all', C.filterAll],
-                ['daily', C.filterDaily],
-                ['weekly', C.filterWeekly],
+                [undefined, C.filterAll],
+                [WorkbenchReportKind.Daily, C.filterDaily],
+                [WorkbenchReportKind.Weekly, C.filterWeekly],
               ] as const
             ).map(([k, label]) => (
               <button
-                key={k}
+                key={k ?? 'all'}
+                aria-pressed={selection.kind === k}
                 type="button"
-                className={`${styles.textFilter} ${filter === k ? styles.textFilterActive : ''}`}
-                onClick={() => {
-                  setFilter(k);
-                  const nextKind =
-                    k === 'all' ? undefined : k === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly;
-                  if (nextKind !== undefined && current && current.kind !== nextKind) {
-                    onSelectReport(null);
-                  }
-                }}
+                className={`${styles.textFilter} ${selection.kind === k ? styles.textFilterActive : ''}`}
+                onClick={() => onSelect(k, !k || current?.kind === k ? current : undefined)}
               >
                 {label}
               </button>
@@ -102,48 +84,38 @@ export function ReportsView({ selectedReportId, onSelectReport, templates, onOpe
           </div>
         </div>
         <div className={styles.listScroll}>
-          {displayedReports.length === 0 ? (
-            <p className="hint" style={{ padding: '20px 14px' }}>
-              {C.noReports}
-            </p>
-          ) : (
-            displayedReports.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                className={`${styles.listRow} ${current?.id === r.id ? styles.listRowActive : ''}`}
-                onClick={() => onSelectReport(r.id)}
-              >
-                <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className={styles.listRowTitle}>{r.title}</span>
-                  <span
-                    className={`${styles.badge} ${r.status === WorkbenchReportStatus.Finalized ? styles.badgeOk : ''}`}
-                  >
-                    {r.status === WorkbenchReportStatus.Finalized ? C.reportFinalized : C.reportDraft}
-                  </span>
-                </div>
-                <span className={styles.listRowSub}>
-                  {r.periodStart === r.periodEnd ? r.periodStart : `${r.periodStart} ~ ${r.periodEnd}`}
+          {displayedReports.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className={`${styles.listRow} ${current?.id === r.id ? styles.listRowActive : ''}`}
+              aria-pressed={current?.id === r.id}
+              onClick={() => onSelect(selection.kind, r)}
+            >
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <span className={styles.listRowTitle}>{r.title}</span>
+                <span
+                  className={`${styles.badge} ${r.status === WorkbenchReportStatus.Finalized ? styles.badgeOk : ''}`}
+                >
+                  {r.status === WorkbenchReportStatus.Finalized ? C.reportFinalized : C.reportDraft}
                 </span>
-              </button>
-            ))
-          )}
+              </div>
+              <span className={styles.listRowSub}>
+                {r.periodStart === r.periodEnd ? r.periodStart : `${r.periodStart} ~ ${r.periodEnd}`}
+              </span>
+            </button>
+          ))}
         </div>
       </div>
 
       <div className={styles.detailCol}>
-        {current ? (
-          <ReportEditor
-            key={current.id}
-            current={current}
-            templates={templates}
-            onOpenTemplates={onOpenTemplates}
-            onSelectReport={onSelectReport}
-            onToast={onToast}
-          />
+        {error ? (
+          <ErrorState error={error} />
+        ) : current ? (
+          <ReportEditor key={current.id} current={current} {...editorProps} />
         ) : (
           <div className={styles.detailScroll}>
-            <p className="hint">{C.noReports}</p>
+            <p className="hint">{id ? COMMON_COPY.loading : C.noReports}</p>
           </div>
         )}
       </div>
@@ -157,47 +129,52 @@ function ReportEditor({
   current,
   templates,
   onOpenTemplates,
-  onSelectReport,
+  prepare,
+  generating,
+  onRedraft,
+  onDelete,
   onToast,
-}: Omit<Props, 'selectedReportId'> & { current: WorkbenchReportDTO }) {
+}: EditorProps & { current: WorkbenchReportDTO }) {
   const [editing, setEditing] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ templateId: string; updatedAt: number } | null>(null);
   const updateReport = useUpdateReport();
   const finalizeReport = useFinalizeReport(current.id);
   const reopenReport = useReopenReport();
-  const deleteReport = useDeleteReport();
-  const generateReport = useGenerateReport();
   const editor = useReportEditor(current.id, current, (content, updatedAt) =>
     updateReport.mutateAsync({ id: current.id, content, updatedAt }),
   );
+  const deleteReport = useDeleteReport((id) => {
+    editor.discard();
+    onDelete(id);
+  });
   const isDraft = current.status === WorkbenchReportStatus.Draft;
   const body = isDraft ? (editor.value ?? current.content) : current.content;
   const localOnly = !isDraft && editor.value !== undefined && editor.value !== current.content;
-  const kind = current.kind === WorkbenchReportKind.Weekly ? 'weekly' : 'daily';
-  const sameKindTemplates = templates.filter((t) => t.kind === kind);
-  const actionError = generateReport.error ?? finalizeReport.error ?? reopenReport.error ?? deleteReport.error;
+  const sameKindTemplates = templates.filter((t) => t.kind === current.kind);
+  const actionError = finalizeReport.error ?? reopenReport.error ?? deleteReport.error;
+  const canRedraft = isDraft && current.kind !== WorkbenchReportKind.Custom && !generating && !finalizeReport.pending;
+  const { data: day } = useQuery({
+    ...workbenchDayQuery(current.periodStart),
+    enabled: isDraft && current.manuallyEdited,
+  });
+  const newEvidence = isDraft && current.manuallyEdited && day?.reportsWithNewEvidence.includes(current.id);
 
-  function redraft(templateId: string, updatedAt: number) {
-    setConfirmation(null);
-    generateReport.mutate(
-      {
-        kind,
-        periodStart: current.periodStart,
-        periodEnd: current.periodEnd,
-        templateId,
-        reportId: current.id,
-        updatedAt,
-      },
-      { onSuccess: () => onToast(C.toastDraftReady) },
-    );
-  }
+  useImperativeHandle(prepare, () => (input, ready) => {
+    if (
+      !isDraft ||
+      input.kind !== current.kind ||
+      input.periodStart !== current.periodStart ||
+      input.periodEnd !== current.periodEnd
+    ) {
+      ready();
+      return;
+    }
+    return editor.afterSave((saved, stillHere) => {
+      if (stillHere) ready(saved);
+    });
+  });
 
   function requestRedraft(templateId: string) {
-    if (generateReport.isPending || !isDraft) return;
-    void editor.afterSave((saved, stillHere) => {
-      if (!saved.manuallyEdited) redraft(templateId, saved.updatedAt);
-      else if (stillHere) setConfirmation({ templateId, updatedAt: saved.updatedAt });
-    });
+    if (canRedraft) onRedraft(current, templateId);
   }
 
   return (
@@ -207,9 +184,13 @@ function ReportEditor({
           className="select"
           style={{ width: 'auto', height: 30, fontSize: 12.5, padding: '0 28px 0 10px' }}
           value={current.templateId}
-          disabled={!isDraft || generateReport.isPending || finalizeReport.pending}
+          aria-label={C.reportTemplate}
+          disabled={!canRedraft}
           onChange={(e) => (e.target.value === '__ai__' ? onOpenTemplates() : requestRedraft(e.target.value))}
         >
+          {!sameKindTemplates.some((tpl) => tpl.id === current.templateId) && (
+            <option value={current.templateId}>{current.templateName}</option>
+          )}
           {sameKindTemplates.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -245,7 +226,7 @@ function ReportEditor({
                     {
                       kind: 'item' as const,
                       label: C.regenReport,
-                      disabled: finalizeReport.pending,
+                      disabled: !canRedraft,
                       onSelect: () => requestRedraft(current.templateId),
                     },
                   ]
@@ -280,13 +261,7 @@ function ReportEditor({
                 label: C.deleteReport,
                 danger: true,
                 disabled: finalizeReport.pending,
-                onSelect: () =>
-                  deleteReport.mutate(current.id, {
-                    onSuccess: () => {
-                      editor.discard();
-                      onSelectReport(null);
-                    },
-                  }),
+                onSelect: () => deleteReport.mutate(current),
               },
             ]}
           />
@@ -302,14 +277,17 @@ function ReportEditor({
       {actionError && <ErrorState error={actionError} />}
       <div className={styles.detailScroll}>
         <div className={styles.docSheet}>
+          {newEvidence && <span className={styles.newEvidence}>{C.newEvidence}</span>}
           <details className={styles.evidenceLine}>
-            <summary>{C.evidenceSummary(current.evidence.length)} ▾</summary>
+            <summary>{C.evidenceSummary(current.evidence.length)}</summary>
             <div className={styles.evidenceItems}>
               {current.evidence.map((ev) => (
                 <div key={ev.key} className="row wrap">
-                  <span className={styles.badge}>{ev.kind}</span>
+                  <span className={styles.badge}>{C.evidenceKinds[ev.kind]}</span>
                   <span className="mono">{ev.ref}</span>
-                  <span>{ev.title}</span>
+                  <span className={styles.evidenceText}>
+                    {ev.kind === WorkbenchActivityKind.Journal ? ev.summary : ev.title}
+                  </span>
                 </div>
               ))}
             </div>
@@ -329,24 +307,6 @@ function ReportEditor({
           )}
         </div>
       </div>
-      {confirmation && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setConfirmation(null);
-          }}
-          title={C.replaceEdited}
-          description={C.replaceEditedHint}
-          footer={
-            <>
-              <Button onClick={() => setConfirmation(null)}>{C.cancel}</Button>
-              <Button variant="primary" onClick={() => redraft(confirmation.templateId, confirmation.updatedAt)}>
-                {C.redraft}
-              </Button>
-            </>
-          }
-        />
-      )}
     </>
   );
 }

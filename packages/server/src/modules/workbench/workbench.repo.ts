@@ -1,4 +1,5 @@
 import type {
+  ListWorkbenchReports,
   WorkbenchEvidenceItemDTO,
   WorkbenchJournalDTO,
   WorkbenchNoteDTO,
@@ -98,6 +99,7 @@ function toReport(row: typeof reports.$inferSelect): WorkbenchReportDTO {
     sourceConversationId: row.sourceConversationId,
     trigger: row.trigger,
     manuallyEdited: row.manuallyEdited,
+    evidenceAt: row.evidenceAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -117,7 +119,32 @@ function toTemplate(row: typeof templates.$inferSelect): StoredTemplateRow {
 }
 
 export function createWorkbenchRepo(db: Db) {
+  function reportRows({ kind, status, periodStart, periodEnd }: ListWorkbenchReports) {
+    return db
+      .select()
+      .from(reports)
+      .where(
+        and(
+          kind && eq(reports.kind, kind),
+          status && eq(reports.status, status),
+          periodStart === undefined ? undefined : eq(reports.periodStart, periodStart),
+          periodEnd === undefined ? undefined : eq(reports.periodEnd, periodEnd),
+        ),
+      )
+      .orderBy(desc(reports.periodEnd), desc(reports.updatedAt));
+  }
+
   return {
+    latestEvidenceTime() {
+      return db.get<{ at: number }>(sql`
+        SELECT max(
+          coalesce((SELECT max(evidence_at) FROM workbench_reports), 0),
+          coalesce((SELECT max(updated_at) FROM workbench_journals), 0),
+          coalesce((SELECT max(updated_at) FROM workbench_todos), 0),
+          coalesce((SELECT max(updated_at) FROM workbench_notes), 0)
+        ) AS at
+      `).at;
+    },
     getJournal(date: string): WorkbenchJournalDTO | null {
       const row = db.select().from(journals).where(eq(journals.date, date)).get();
       return row ? toJournal(row) : null;
@@ -311,38 +338,17 @@ export function createWorkbenchRepo(db: Db) {
       const row = db.select().from(reports).where(eq(reports.id, id)).get();
       return row ? toReport(row) : null;
     },
-    listReports(
-      filter: { kind?: string | undefined; status?: string | undefined; limit?: number | undefined } = {},
-    ): WorkbenchReportDTO[] {
-      const conds = [];
-      if (filter.kind) conds.push(eq(reports.kind, filter.kind as WorkbenchReportDTO['kind']));
-      if (filter.status) conds.push(eq(reports.status, filter.status as WorkbenchReportDTO['status']));
-      const limit = filter.limit ?? 100;
-      const query = conds.length
-        ? db
-            .select()
-            .from(reports)
-            .where(and(...conds))
-            .orderBy(desc(reports.periodEnd), desc(reports.updatedAt))
-            .limit(limit)
-        : db.select().from(reports).orderBy(desc(reports.periodEnd), desc(reports.updatedAt)).limit(limit);
-      return query.all().map(toReport);
+    listReports(filter: ListWorkbenchReports = {}): WorkbenchReportDTO[] {
+      return reportRows(filter)
+        .limit(filter.limit ?? 100)
+        .all()
+        .map(toReport);
     },
     listAllReports(): WorkbenchReportDTO[] {
-      return db.select().from(reports).orderBy(desc(reports.periodEnd), desc(reports.updatedAt)).all().map(toReport);
+      return reportRows({}).all().map(toReport);
     },
-    findReportByPeriod(
-      kind: WorkbenchReportDTO['kind'],
-      periodStart: string,
-      periodEnd: string,
-    ): WorkbenchReportDTO | null {
-      const row = db
-        .select()
-        .from(reports)
-        .where(and(eq(reports.kind, kind), eq(reports.periodStart, periodStart), eq(reports.periodEnd, periodEnd)))
-        .orderBy(desc(reports.updatedAt))
-        .get();
-      return row ? toReport(row) : null;
+    reportsByPeriod(kind: WorkbenchReportDTO['kind'], periodStart: string, periodEnd: string): WorkbenchReportDTO[] {
+      return reportRows({ kind, periodStart, periodEnd }).all().map(toReport);
     },
     insertReport(row: WorkbenchReportDTO): WorkbenchReportDTO {
       db.insert(reports)
@@ -361,6 +367,7 @@ export function createWorkbenchRepo(db: Db) {
           sourceConversationId: row.sourceConversationId,
           trigger: row.trigger,
           manuallyEdited: row.manuallyEdited,
+          evidenceAt: row.evidenceAt,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
         })
@@ -386,6 +393,7 @@ export function createWorkbenchRepo(db: Db) {
           ...(patch.sourceConversationId === undefined ? {} : { sourceConversationId: patch.sourceConversationId }),
           ...(patch.trigger === undefined ? {} : { trigger: patch.trigger }),
           manuallyEdited: patch.manuallyEdited,
+          evidenceAt: patch.evidenceAt,
           ...(patch.updatedAt === undefined ? {} : { updatedAt: patch.updatedAt }),
         })
         .where(eq(reports.id, id))

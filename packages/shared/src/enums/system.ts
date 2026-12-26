@@ -203,6 +203,7 @@ export const ServerEventType = {
   FunctionalTestUpdated: 'functional_test.updated',
   WorkbenchUpdated: 'workbench.updated',
   WorkbenchReportDrafted: 'workbench.report.drafted',
+  WorkbenchReportFailed: 'workbench.report.failed',
   Resync: 'resync',
 } as const;
 export type ServerEventType = (typeof ServerEventType)[keyof typeof ServerEventType];

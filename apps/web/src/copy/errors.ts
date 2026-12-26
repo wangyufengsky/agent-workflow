@@ -201,6 +201,11 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.WorkbenchTemplateNotFound]: '这个报告模板不存在。',
   [ErrorCode.WorkbenchTemplateBuiltinReadonly]: '内置模板不能直接修改或删除，复制一份再改。',
   [ErrorCode.WorkbenchReportFinalized]: '已定稿的报告不能直接覆盖，先退回草稿或另存新草稿。',
+  [ErrorCode.WorkbenchReportAmbiguous]: '同一周期有多份报告，请选择要整理的那一份。',
+  [ErrorCode.WorkbenchReportEmpty]: '这段时间还没有可整理的工作记录。',
+  [ErrorCode.WorkbenchReportInvalid]: '模型没有返回有效报告，原稿未改动。',
+  [ErrorCode.WorkbenchReportUnavailable]: '模型服务未连接。连接后可再次整理。',
+  [ErrorCode.WorkbenchReportTimeout]: '报告整理超时，原稿未改动。请稍后再试。',
   [ErrorCode.WorkbenchEditConflict]: '外部已更新，请核对最新内容后再保存。',
   [ErrorCode.WorkbenchInvalidPeriod]: '日期范围无效，请检查起止日期。',
 };

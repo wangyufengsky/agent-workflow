@@ -889,19 +889,24 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 `POST /tasks/:id/reverify-performance` 从范围验收失败或待交付状态重新验证。请求可带 `paths`，平台将其追加到允许列表。范围不符时交付返回失败及 `outside`，候选提交与最近测量不符时也必须重新验证才能交付。
 
-## 个人工作台编辑（58 §8，59 §4.2）
+## 个人工作台编辑与整理（58 §8，59 §4.2、§5）
 
-以下操作均以 `/workbench` 为前缀。成功返回已存记录和新的 `updatedAt`。提交的版本过期时返回 409 `WORKBENCH_EDIT_CONFLICT`，页面重新读取当前记录供核对。已定稿的正文和模板保持只读。
+以下操作均以 `/workbench` 为前缀。写入成功返回已存记录和新的 `updatedAt`。提交的版本过期时返回 409 `WORKBENCH_EDIT_CONFLICT`，页面重新读取当前记录供核对。已定稿的正文和模板保持只读。
 
 | 方法及路径 | 操作 |
 | --- | --- |
+| `GET /day?date=…` | 读取所选日及所在周的唯一目标 `latestDailyReport`、`latestWeeklyReport`，无目标或同周期有多份时为 null。`reportsWithNewEvidence` 按 ID 区分各稿是否有新进展 |
+| `GET /activity` | `from`、`to`、可选的逗号分隔 `projectIds` 和 `includeExcluded`。传 `reportKind` 时可指定 `reportId`、`templateId`，总是过滤排除项，另返回 `report` 内的取证起点、范围、模板、原稿、工作志和待办 |
 | `PUT /journals/:date` | 提交 `{ content, updatedAt }` 替换正文（首次为 0），或单独提交 `{ activity: { key, excluded } }` 改一条活动 |
 | `POST /journals/:date/append` | 将 `{ content, heading? }` 追加到最新正文。每次明确追加都保留 |
 | `POST /notes/save` | 无 ID 时创建，允许空标题。页面编辑已有笔记时提交 ID、标题、正文和 `updatedAt`，可一并修改项目、标签、置顶。对已有笔记的 `append: true` 只追加正文 |
+| `GET /reports` | 可按 `kind`、`status`、`periodStart`、`periodEnd` 精确筛选，先筛选再按 `limit` 限制条数。整理前按类型和起止日查是否有唯一目标，无需读取 Git 时间线 |
 | `PATCH /reports/:id` | 提交 `updatedAt` 和修改字段。标题或正文修改与设置 `manuallyEdited` 在同一事务完成 |
-| `POST /reports/draft` | 写已有草稿需要 `id` 和读取时的 `updatedAt`，人工稿的助手操作沿用单次确认，执行时再核对版本。只改正文时保留未提交的依据和明日建议 |
-| `POST /reports/generate` | 页面重排指定 `reportId` 时提交所见版本 `updatedAt`，覆盖人工稿前须确认。写回再次核对版本 |
+| `POST /reports/draft` | 直接提交标题、正文、类型和周期视作人工草稿，更新时带 `id` 和 `updatedAt`。沿用原依据和省略的建议。主会话通过[本轮取证与确认](12-mcp-tools.md)交给同一写入事务 |
+| `POST /reports/generate` | `{ kind, periodStart, periodEnd, projectIds?, templateId?, reportId?, updatedAt? }`。日报一天，周报周一至周日。指定目标时页面提交所见版本，覆盖人工稿前须确认。返回一份实际写入的报告 |
 | `POST /reports/:id/finalize` | 页面先等保存成功，再提交该版 `updatedAt`。助手沿用已有定稿确认 |
+
+整理失败不写数据库，不发草稿成功通知。用户请求通过 HTTP 收到[领域错误](58-personal-workbench.md#43-领域错误码)。定时整理失败发布 `workbench.report.failed`，包含类型、起止日期和 `error`。符合跳过条件时不发失败。成功后 `workbench.updated` 负责刷新，`workbench.report.drafted` 携带 `reportId`、`kind`、`periodStart`、`periodEnd`、`trigger`，清除同一周期的失败提示。
 
 ## 日常工作台（50 · 01–06）
 

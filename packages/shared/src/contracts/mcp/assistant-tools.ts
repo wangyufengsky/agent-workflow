@@ -12,6 +12,7 @@ import { createProjectOp, setProjectHostingOp } from '../../operations/projects.
 import { createScheduleOp } from '../../operations/schedules.ts';
 import { createSkillOp } from '../../operations/skills.ts';
 import { createTaskOp, getPlanOp } from '../../operations/tasks.ts';
+import { saveWorkbenchReportDraftOp } from '../../operations/workbench.ts';
 import { assistantPageRefSchema } from '../api/assistant.ts';
 import { developmentDeliverySchema, openDevelopmentConversationSchema } from '../api/assistant-development.ts';
 import { readWebsiteRequestSchema } from '../api/browser.ts';
@@ -52,6 +53,8 @@ export const assistantSlideInputSchema = deckSlideRefSchema
 
 export function assistantOperationInput(contract: OperationContract) {
   if (contract.id === updateSlideOp.id) return assistantSlideInputSchema;
+  if (contract.id === saveWorkbenchReportDraftOp.id)
+    return assistantInputSchema(contract).required({ evidenceKeys: true });
   const input: z.ZodObject =
     contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract);
   const start = assistantProjectStarts.find((op) => op.id === contract.id);

@@ -33,6 +33,7 @@ import { refreshDecks } from '../features/ppt/ppt.queries.ts';
 import { appendFrame } from '../features/preview/preview.queries.ts';
 import { refreshSchedules } from '../features/schedules/schedules.queries.ts';
 import { removeTask, updateNode, updateTask } from '../features/tasks/tasks.queries.ts';
+import { setReportFailure } from '../features/workbench/workbench.queries.ts';
 import { useUiStore } from '../state/ui.store.ts';
 import { apiToken } from './client.ts';
 import { queryKeys } from './query-keys.ts';
@@ -211,8 +212,12 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.AssistantRevealFile:
       return useUiStore.getState().requestFromAssistant({ kind: 'reveal', absolutePath: event.data.absolutePath });
     case ServerEventType.WorkbenchUpdated:
+      return refreshServerQueries(qc, queryKeys.workbenchAll);
     case ServerEventType.WorkbenchReportDrafted:
-      return qc.invalidateQueries({ queryKey: queryKeys.workbenchAll });
+      return setReportFailure(qc, event.data);
+    case ServerEventType.WorkbenchReportFailed:
+      setReportFailure(qc, event.data, event.data.error);
+      return;
     case ServerEventType.AssistantExportDeck:
       return useUiStore
         .getState()

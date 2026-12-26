@@ -34,10 +34,12 @@ export class ApiError extends Error {
 export async function callOperation<I extends z.ZodObject, O extends z.ZodType>(
   op: OperationContract<I, O>,
   input: z.input<I>,
+  signal?: AbortSignal,
 ): Promise<z.output<O>> {
   const { method, url, body } = toOperationRequest(op, input);
   const res = await fetch(url, {
     method,
+    ...(signal && { signal }),
     headers: {
       Authorization: `Bearer ${apiToken()}`,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),

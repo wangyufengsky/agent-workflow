@@ -1,0 +1,1 @@
+ALTER TABLE `workbench_reports` ADD `evidence_at` integer;
