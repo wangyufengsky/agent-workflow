@@ -54,7 +54,7 @@ async function readInput(req: IncomingMessage): Promise<Input> {
 }
 
 /** 根据真实 OpenCode 发来的用户消息、可用工具和工具返回继续当前轮。 */
-function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit }: Context): Completion {
+export function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit }: Context): Completion {
   const available = (name: string) => tools.some((x) => x.function.name === name);
   const user = messages.findLastIndex((m) => m.role === 'user');
   const text = JSON.stringify(messages[user]?.content ?? '');
@@ -169,7 +169,7 @@ function respond({ messages, tools = [] }: Input, { projectId, workflowId, audit
 }
 
 /** 模型在修复步骤读取文件前让用户完成浏览器交接，避免依赖电脑快慢。 */
-export function collaborationModel(context: Context) {
+export function collaborationModel(context: Context, answer = respond) {
   const task = Promise.withResolvers<void>();
   const revision = Promise.withResolvers<void>();
   const fixing = Promise.withResolvers<void>();
@@ -198,7 +198,7 @@ export function collaborationModel(context: Context) {
       );
       return;
     }
-    const result = respond(input, context);
+    const result = answer(input, context);
     if (typeof result !== 'string' && result.name === 'read' && result.args.filePath === file) {
       fixing.resolve();
       await task.promise;

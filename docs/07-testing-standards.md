@@ -151,7 +151,7 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 - 旧设置与授权用 `assistant.unified.int.test.ts` 对照新库、旧 simple 和 pro 库。保留旧键可供旧版读取，新版不接受写该键。通过 MCP 列举与调用，验证角色仍约束写操作。真实模型用 `pnpm test:live assistant-branches.live` 在临时仓库中列出新建的随机分支，同时核对工具名和实际结果。
 - 浏览器用 `unified-navigation`、`unified-conversation`、`assistant-tabs` 和 `workspace-acceptance` 逐项验证业务页、项目、消息、快捷键、标签、阅读位置与控件边界。J9 覆盖全部主题。六态路由用契约响应验证，`runtime-status.electron` 单独重启临时应用托管的真实服务，验证状态变化与返回草稿。
-- [59 §3](59-work-continuity.md#pr1) 在 `assistant-environment-drafts` 和 `unified-conversation` 用真实创建、拒绝、排队和延迟响应核对提交快照、接收会话及输入焦点。分别在主页、侧栏核对两次请求的附件和技能。用 `assistant-commands`、`excel-script` 覆盖上传中运行命令、首发时收紧表格范围。
+- [59 §3](59-work-continuity.md#pr1) 在 `assistant-environment-drafts` 和 `unified-conversation` 用真实创建、拒绝、排队和延迟响应核对提交快照、接收会话及输入焦点。分别在主页、侧栏核对两次请求的附件和技能。用 `assistant-commands`、`excel-script` 覆盖上传中运行命令、首发时收紧表格范围。主页切换直接开始、AI 拆解和问助手时，核对原任务与下一条消息各自的附件 ID，离开再回来也不会夹带已受理的附件。提交后立即移除卡片时，核对没有删除原件且任务实际接收到该附件。用 `assistant-welcome` 检查空白 Build 会话转交任务，历史先到或在等待状态显示前继续输入时保留新需求。
 - `daily-workbench.electron` 用真实 OpenCode、本地脚本模型、临时浏览器站点与 Git 串起待授权、跨会话搜索、中文草稿、登录交还、切主题、终端续输、转任务和返回。`browser-evidence`、`personal-browser`、`user-preview` 和登录交接覆盖原生页签。J28 的历史画面和跟随最新只证明回放。
 
 ### 会话协作（52 · C01–C05，56 · A、B）
@@ -342,7 +342,7 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 ### 子会话与回执
 
-个人工作台编辑见 `workbench-editing.browser.spec.ts` 和 `workbench.int.test.ts`。延迟真实保存回执，核对切日和切页后仍有最新输入、未成功保存时不交接或定稿、外部追加后可查看和核对最新内容。用超长和超量标签复验普通正文仍可保存。暂停定稿请求，检查同一报告只读及其他报告仍可编辑。外部先定稿时核对预览、剪贴板和未提交输入。临时 SQLite 检查同毫秒写入、空标题检索和导出、人工稿保护，以及从 0088 升级后原始建议和时间不变。
+个人工作台编辑见 `workbench-editing.browser.spec.ts` 和 `workbench.int.test.ts`。延迟真实保存回执，核对切日和切页后仍有最新输入、未成功保存时不交接或定稿、外部追加后可查看和核对最新内容。新建和删除笔记时分别延迟列表、提交和回执。核对换篇、继续原稿和离开再回时的编辑记录、光标、写入 ID 与旧稿内容。用超长和超量标签复验普通正文仍可保存。暂停定稿请求，检查同一报告只读及其他报告仍可编辑。外部先定稿时核对预览、剪贴板和未提交输入。临时 SQLite 检查同毫秒写入、空标题检索和导出、人工稿保护，以及从 0088 升级后原始建议和时间不变。
 
 报告整理见 `workbench.reports.int.test.ts`、`assistant.workbench-reports.int.test.ts`、`workbench-reports.browser.spec.ts` 和 `assistant-report.browser.spec.ts`。推进受控时钟核对取证后新增、同毫秒写入、手稿、定稿、删除、新增第二份以及模型超时。确认失败不改原稿、取证时间或待办。用同一期的多份报告、切页、切日与键盘操作核对模板、来源、确认次数及最终 ID。日视图挂起时仍能按周期选稿、切日后查看新日报。并发读取同一天时，各次待办和时间线都应反映本次读取时的进度。手改后紧接着追加工作志，挂起旧日视图响应，核对浏览器已取消旧请求、页面能显示新正文与进展。0088 的原库同时检查定稿、原始 JSON、检索、实际 Markdown 和首次定时动作。
 
@@ -355,6 +355,12 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 原处打开见 `collaboration-materials.browser.spec.ts`、`specialist-source.browser.spec.ts` 与 `ppt-source.browser.spec.ts`。在主目录、隔离目录写入同名不同内容的文件，核对选择项、请求、绑定和实际回答。项目读取中、失效或请求失败时，提交快捷键也要保留明确的来源。用 `assistant-workspace-activity.browser.spec.ts` 查验工作区、分支、变更和运行中的终端所属会话，普通历史链接仍能看父会话里的委派过程。
 
 `unified-navigation.browser.spec.ts`、`workspace-results.browser.spec.ts` 和 `collaboration-layout.browser.spec.ts` 检查打开具体页、问题、步骤、待办、工作志、笔记和报告。重复点同一命中也要核对可见位置与重新引用的实际 ID。覆盖旧缓存缺少新轮次、同屏多轮、分屏手动滚动与往返。挂起 PPT 删页请求或回执，分别回到分屏、改选和重开失效页。延迟原讨论历史时核对编辑光标，也核对正常键盘返回的消息焦点。命令面板搜索后，待确认对话按主页规则跟到侧栏，显式返回原记录时收起。延迟不同来源的搜索响应，回车只能打开当前高亮项。回归 `workbench-reports.browser.spec.ts` 验证日报筛选下整理周报。
+
+操作反馈见 `workbench-feedback.browser.spec.ts`。实际写入并读回浏览器剪贴板。控制写入完成顺序、拒绝和 API 缺失，核对连续复制、切换文稿、等待提示及失败后可完整选择的原文。按菜单的实际操作对象定位，检查键盘焦点。在 1024 × 700 和 700 × 520 窗口复验长模板名、长归属项目与复制失败的显示。用 Home、End 检查长菜单首尾，实际改归属并删除笔记。待办菜单在底部展开，滚离原记录后按回车，核对存留 ID。用长列表末尾两份同日同正文的文件核对完整文件名、选中对象和滚动位置。刷新期间标明旧内容，勾选覆盖并填入路径后，预览成功前仍不能导出。更新失败或原件失效时不得自动复制其他文件。把导出目录填为普通文件，核对错误与原文，纠正后读回实际 Markdown。后台生成期间继续输入并添加附件，检查焦点、附件按钮和未发草稿。
+
+窄窗口用 `workspace-results.browser.spec.ts` 在分屏写入本地要点，让完整页的 AI 更新同一组内容。键盘到达保存按钮时核对可见的最新值、本地输入与放弃修改后的正文。另从接口更新 48 行讲稿，Tab 进入滚动区，End 读到末行。用 `shell-assistant-timers.browser.spec.ts` 暂缓会话定时首读，发送消息并从服务核对已创建的等待。旧空列表返回后仍能取消等待，下一条草稿与光标保留。
+
+59 的三段独立桌面旅程分别见 `continuity-development.electron.spec.ts`、`continuity-editing.electron.spec.ts` 和 `continuity-evening.electron.spec.ts`。每段独立创建临时用户、真实 Git 项目与 OpenCode 进程，使用本地模型脚本。收工时按真实分钟触发定时任务，核对日报手稿和新周报。重启后仅把渲染端日期推进一天，核对顺延请求和实际落库的待办 ID。真实模型整理另按上面的对照用例执行。
 
 会话栏待办计数用 `personal-workbench-badge.browser.spec.ts` 固定浏览器本地日期，从接口写入不同日期和状态的待办，断言另一入口更新后实时增减及清零。进入会话不请求完整工作日或活动，打开工作台后核对昨日未完与完成记录。
 
