@@ -34,6 +34,7 @@
 
 - 同一主目录下，对照[当前 Build 对话](build-source-current.png)和[用户主动选择主目录](build-source-main.png)的显示。前者保留工作区 ID，后者发送 `main: true`。原本选择的[隔离目录已释放](source-released.png)或[项目失效](ppt-missing-project-dracula.png)时，界面仍保留问题或主题。
 - [子目录变更](child-diff-codex.png)包含只在该隔离目录中写入的 `ONLY_CHILD_K09`。从两个工作区入口分别用键盘打开变更和现有终端，核对持有会话、目录及工作区 ID。
+- [普通新标签](terminal-choices-codex.png)可选择原进程或新建终端。关闭视图后重新进入，仍可自行选择。[目录尚在加载时改开新标签](terminal-choices-dracula.png)，旧回执不自动接入。两图均为 1024 × 700。目录中的终端数从一变二再变一时，逐次核对选择器与实际进程。
 - [工作台检索](workbench-results.png)逐条列出同词的工作志和报告。[顺延待办](todo-moved.png)按原 ID 在新日期获得焦点。[原幻灯片已删](deleted-slide.png)时保留返回路径。
 
 见 `assistant-workspace-activity.browser.spec.ts`、`collaboration-materials.browser.spec.ts`、`workspace-results.browser.spec.ts` 和 `unified-navigation.browser.spec.ts`。命令面板在 1024 × 700 窗口等待迟到的 12 条会话命中，确认高亮笔记仍可见，回车打开该笔记。
