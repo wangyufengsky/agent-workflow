@@ -55,7 +55,8 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [54-assistant-workspace-refinement.md](54-assistant-workspace-refinement.md) | 助手工作区复审后的三批改造计划，含十项审查观察、六项体验目标和视觉验收 | 产品 / 开发 / 测试 |
 | [56-session-collaboration.md](56-session-collaboration.md) | 主会话与嵌套协作详细设计（首版开发稿），含完整页直达、原地提问、跨工作引用与[交互原型](design/session-collaboration/index.html) | 产品 / 开发 / 测试 |
 | [57-unified-main-agent.md](57-unified-main-agent.md) | 主 Agent、工具发现与工作区目标，含[实施记录](design/unified-main-agent/implementation.md)和[主线联合验收](design/unified-main-agent/acceptance.md) | 产品 / 开发 / 测试 |
-| [58-personal-workbench.md](58-personal-workbench.md) | 个人工作台详细设计（评审稿）：每日待办/工作志/专题笔记、FTS5、方案 A Markdown 导出、程序确定性活动聚合、模板与可选定时日报周报、按需接入 57 统一主 Agent 与 [V2 极简交互原型](design/personal-workbench/index.html) | 产品 / 开发 / 测试 |
+| [58-personal-workbench.md](58-personal-workbench.md) | 个人工作台，含待办、工作志、笔记、检索与导出、[报告生成和定时整理](58-personal-workbench.md#reports)、主 Agent 交接与 [V2 原型](design/personal-workbench/index.html) | 产品 / 开发 / 测试 |
+| [59-work-continuity.md](59-work-continuity.md) | 可用性与工作连续性详细设计（实施中），含 6 个 PR、12 个问题的验收条件、旧逻辑清理与三段独立桌面旅程 | 产品 / 开发 / 测试 |
 
 ## 维护规则
 

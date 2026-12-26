@@ -54,7 +54,7 @@ import type { DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
 
 import { EmptyUsage, UsageButton } from '../assistant/usage-line.tsx';
-import { useAsk, useDraftPermission } from '../assistant/use-ask.ts';
+import { assistantDraftId, composerSubmission, useAsk, useDraftPermission } from '../assistant/use-ask.ts';
 import { WorkingEnvironment } from '../assistant/working-environment.tsx';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { useWorkbench } from '../assistant/workspace-state.ts';
@@ -126,7 +126,7 @@ export function HomeComposer({
   const draftId =
     initialWorkflowKey || initialRequirement !== undefined || knowledgeDraft || transfer
       ? undefined
-      : (conversation?.id ?? `new:${assistantProjectId ?? ''}`);
+      : assistantDraftId(conversation, assistantProjectId);
   const [text, setText, clearDraft] = useTextDraft(
     transfer?.draftKey ?? (draftId && `assistant:${draftId}`),
     initialRequirement ?? (continuation?.consumedAt === null ? continuation.draftText : null) ?? '',
@@ -138,11 +138,11 @@ export function HomeComposer({
   // 「让 AI 拆解」: an initiative the AI breaks down, instead of one made from a template (34 §5.1).
   const [breakdown, setBreakdown] = useState(false);
   const [allowedWorkflows, setAllowedWorkflows] = useState<string[] | undefined>(undefined);
-  const ask = useAsk();
+  const ask = useAsk(conversation, assistantProjectId, !workflowKey && !templateKey && !breakdown);
   const [draftMode, setDraftMode] = useDraftPermission(assistantProjectId);
   const changeMode = useSetConversationPermission();
   const chatMode = conversation ? (conversation.permissionMode ?? PermissionMode.Ask) : draftMode;
-  const [skillIds, setSkillIds] = useSkillDraft(draftId);
+  const [skillIds, setSkillIds, clearSkills] = useSkillDraft(draftId);
   const abort = useAbortAssistant();
   const input = useRef<HTMLTextAreaElement>(null);
   const focusSeq = useUiStore((s) => s.homeInputFocus);
@@ -156,9 +156,10 @@ export function HomeComposer({
   ]);
   const prefill = useQueries({ queries: prefillIds.map(attachmentQuery) });
   const prefillAttachments = prefill.flatMap(({ data }) => (data === undefined ? [] : [data]));
-  const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
+  const reserved = useWorkbench(draftId ?? '').refs?.length ?? 0;
   const files = useAttachmentDraft(reserved + prefillIds.length + (knowledgeDraft === undefined ? 0 : 1), draftId);
   const context = useContextAttachments(files);
+  const submission = composerSubmission(input, files, skillIds, clearDraft, clearSkills);
   const [examples, setExamples] = useState<HTMLButtonElement>();
   const firstExample = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -418,20 +419,7 @@ export function HomeComposer({
       !model.pending &&
       !files.blocked
     ) {
-      ask.ask(
-        text.trim(),
-        conversation,
-        () => {
-          if (draftId) clearDraft();
-          else setText('');
-          files.clear();
-          setSkillIds([]);
-        },
-        files.ids,
-        assistantProjectId,
-        skillIds,
-        chatMode,
-      );
+      ask.ask(text.trim(), submission);
     }
   };
   const submit = (e: FormEvent) => {
@@ -447,7 +435,7 @@ export function HomeComposer({
     mode === undefined,
     conversation,
     selectedAssistantId,
-    { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
+    submission,
     model.ref,
     pickers.pickFile,
     development,
@@ -876,7 +864,7 @@ export function HomeComposer({
                 disabled={ask.isPending}
                 onClick={() => {
                   closeExamples();
-                  ask.ask(text, conversation, undefined, [], selectedAssistantId, [], chatMode);
+                  ask.ask(text);
                 }}
               >
                 {text}

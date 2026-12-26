@@ -1,12 +1,17 @@
-import {
-  type AssistantConversationDTO,
-  ATTACHMENTS_PER_INPUT_MAX,
-  DevelopmentRole,
-  type PermissionMode,
-} from '@aw/shared';
+import { type AssistantConversationDTO, ATTACHMENTS_PER_INPUT_MAX, DevelopmentRole } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Fragment, type KeyboardEvent, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
@@ -22,6 +27,7 @@ import { DevelopmentControls, type DevelopmentHandle, workspaceLabel } from './d
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { HistoryActions } from './history-actions.tsx';
 import { StartCollaboration } from './session-start.tsx';
+import { assistantDraftId, type ComposerSubmission } from './use-ask.ts';
 import { type CommandAction, useCommands } from './use-commands.tsx';
 import { workSelection } from './work-navigation.ts';
 import s from './workspace.module.css';
@@ -46,7 +52,7 @@ export function useWorkspaceInput(
   enabled: boolean,
   c: AssistantConversationDTO | undefined,
   projectId: string | null,
-  attachments: { attachmentIds: string[]; clearAttachments: () => void; permissionMode: PermissionMode },
+  submission: ComposerSubmission,
   model: RefObject<HTMLSelectElement | null>,
   pickFile: () => void,
   header?: RefObject<DevelopmentHandle | null>,
@@ -84,7 +90,15 @@ export function useWorkspaceInput(
   const history = useRef<{ run(action: 'fork' | 'undo' | 'redo'): void }>(null);
   const compact = useCompact();
   const [notice, say] = useState('');
-  const view = useWorkbench(c?.id ?? '');
+  const draftId = assistantDraftId(c, projectId);
+  const view = useWorkbench(draftId);
+  useLayoutEffect(() => {
+    if (view.composerSelection && input.current) {
+      input.current.focus({ preventScroll: true });
+      input.current.setSelectionRange(...view.composerSelection);
+      updateWorkbench(draftId, { composerSelection: undefined });
+    }
+  }, [view.composerSelection, input, draftId]);
   const refs = view.refs ?? [];
   const id = useId();
   const client = useQueryClient();
@@ -138,7 +152,7 @@ export function useWorkspaceInput(
   const attach = useMutation({
     mutationFn: async (path: string) => {
       if (!inWorkspace(c) || cursor === null || !mention) return;
-      if (attachments.attachmentIds.length + refs.length >= ATTACHMENTS_PER_INPUT_MAX) {
+      if (submission.attachmentIds.length + refs.length >= ATTACHMENTS_PER_INPUT_MAX) {
         say(ATTACHMENTS_COPY.tooMany);
         return;
       }
@@ -232,7 +246,7 @@ export function useWorkspaceInput(
     else openPanel(c.id, 'changes');
     home();
   }
-  const slash = useCommands(input, text, setText, skillIds, setSkillIds, enabled, c, projectId, action, attachments);
+  const slash = useCommands(input, text, setText, skillIds, setSkillIds, enabled, c, projectId, action, submission);
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
     if (mention === undefined) return slash.keyDown(e);
@@ -297,7 +311,7 @@ export function useWorkspaceInput(
           <StartCollaboration text={text} conversation={c} projectId={projectId} close={close} />
         )}
         {changeAgent.isError && <ErrorState error={changeAgent.error} />}
-        {enabled && c && workRefs.length > 0 && (
+        {enabled && workRefs.length > 0 && (
           <fieldset className={s.tools} aria-label={COL.workSelection}>
             {workRefs.map(({ ref, label }, i) => (
               <button
@@ -306,7 +320,7 @@ export function useWorkspaceInput(
                 className="chip"
                 aria-label={C.remove(label)}
                 title={label}
-                onClick={() => updateWorkbench(c.id, { workRefs: workRefs.filter((_, index) => index !== i) })}
+                onClick={() => updateWorkbench(draftId, { workRefs: workRefs.filter((_, index) => index !== i) })}
               >
                 <span className="ellipsis">{label}</span> ×
               </button>

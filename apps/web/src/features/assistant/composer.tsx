@@ -23,7 +23,7 @@ import { useContextAttachments } from './context-attachments.tsx';
 import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
 import { UsageButton } from './usage-line.tsx';
-import { useAsk, useDraftPermission } from './use-ask.ts';
+import { assistantDraftId, composerSubmission, useAsk, useDraftPermission } from './use-ask.ts';
 import { WorkingEnvironment } from './working-environment.tsx';
 
 /**
@@ -46,7 +46,7 @@ export function Composer({
 }) {
   const model = useConversationModel(conversation, projectId);
   const continuation = conversation?.continuation;
-  const draftId = conversation?.id ?? `new:${projectId ?? ''}`;
+  const draftId = assistantDraftId(conversation, projectId);
   const [text, setText, clearText] = useTextDraft(
     `assistant:${draftId}`,
     continuation?.consumedAt === null ? (continuation.draftText ?? '') : '',
@@ -55,9 +55,9 @@ export function Composer({
   const [draftMode, setDraftMode] = useDraftPermission(projectId);
   const changeMode = useSetConversationPermission();
   const chatMode = conversation ? (conversation.permissionMode ?? PermissionMode.Ask) : draftMode;
-  const [skillIds, setSkillIds] = useSkillDraft(draftId);
+  const [skillIds, setSkillIds, clearSkills] = useSkillDraft(draftId);
   const projects = useQuery(projectsQuery).data ?? [];
-  const reserved = useWorkbench(conversation?.id ?? '').refs?.length ?? 0;
+  const reserved = useWorkbench(draftId).refs?.length ?? 0;
   const files = useAttachmentDraft(reserved, draftId);
   const boundId = conversation === undefined ? projectId : conversation.projectId;
   const pickers = useAttachmentPickers(
@@ -67,7 +67,8 @@ export function Composer({
       : undefined,
   );
   const context = useContextAttachments(files);
-  const { ask, isPending, error } = useAsk();
+  const submission = composerSubmission(inputRef, files, skillIds, clearText, clearSkills);
+  const { ask, isPending, error } = useAsk(conversation, projectId);
   const slash = useWorkspaceInput(
     inputRef,
     text,
@@ -77,7 +78,7 @@ export function Composer({
     true,
     conversation,
     boundId,
-    { attachmentIds: files.ids, clearAttachments: files.clear, permissionMode: chatMode },
+    submission,
     model.ref,
     pickers.pickFile,
   );
@@ -88,19 +89,7 @@ export function Composer({
   const submit = (e: FormEvent | KeyboardEvent) => {
     e.preventDefault();
     if (empty || busy || disabled || isPending || model.pending || files.blocked) return;
-    ask(
-      text.trim(),
-      conversation,
-      () => {
-        clearText();
-        files.clear();
-        setSkillIds([]);
-      },
-      files.ids,
-      projectId,
-      skillIds,
-      chatMode,
-    );
+    ask(text.trim(), submission);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;

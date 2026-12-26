@@ -78,12 +78,28 @@ test('斜线命令按来源选择，终端不自动发言，确认脚本后才�
     await page.keyboard.press('Escape');
     await expect(input).toHaveValue('/terminal');
     await expect(readFile(join(project.repoPath, 'reviewed.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
-    await input.fill('/trm');
-    await custom.click();
+    const upload = Promise.withResolvers<void>();
+    await page.route(API_BASE + '/attachments', async (route) => {
+      await upload.promise;
+      await route.continue();
+    });
+    const picker = page.waitForEvent('filechooser');
+    await input.press('ControlOrMeta+u');
+    await (await picker).setFiles({ name: '清单.txt', mimeType: 'text/plain', buffer: Buffer.from('检查项目') });
+    try {
+      await expect(page.getByText('上传中…')).toBeVisible();
+      await input.fill('/trm');
+      await custom.click();
+      await expect(dialog.getByRole('button', { name: '允许脚本并执行' })).toBeDisabled();
+    } finally {
+      upload.resolve();
+    }
+    await expect(dialog.getByRole('button', { name: '允许脚本并执行' })).toBeEnabled();
     await dialog.getByLabel(/命令参数/).fill('README.md');
     await queue('已执行项目检查。');
     await dialog.getByRole('button', { name: '允许脚本并执行' }).click();
     await expect(messages).toContainText('已执行项目检查。');
+    await expect(messages.getByRole('button', { name: '查看 清单.txt' })).toBeVisible();
     expect(await readFile(join(project.repoPath, 'reviewed.txt'), 'utf8')).toBe('verified');
     await input.fill('/terminal');
     await action.click();

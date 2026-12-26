@@ -77,7 +77,7 @@ function BoundSource({
   const [edit, setEdit] = useState(false);
   const qc = useQueryClient();
   const go = useReturnToSource(),
-    ask = useAsk();
+    ask = useAsk(conversation);
   const back = useMutation({
     mutationFn: async () => {
       const location = await callOperation(readAssistantSourceOp, { source });
@@ -106,7 +106,7 @@ function BoundSource({
             size="sm"
             variant="ghost"
             disabled={conversation.busy || ask.isPending}
-            onClick={() => ask.ask(text, conversation)}
+            onClick={() => ask.ask(text)}
           >
             {text}
           </Button>

@@ -53,6 +53,7 @@ type View = {
   query?: string;
   locate?: string;
   turn?: boolean;
+  composerSelection?: [number, number] | undefined;
   refs?: WorkspaceReference[];
   workRefs?: WorkSelection[];
 };

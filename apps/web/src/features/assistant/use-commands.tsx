@@ -16,12 +16,10 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMAND_COPY as C } from '../../copy/commands.ts';
 import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import styles from './commands.module.css';
-import { useAsk } from './use-ask.ts';
+import { type ComposerSubmission, useAsk, useDraftPermission } from './use-ask.ts';
 
 export type CommandAction = keyof typeof C.actions;
 const actions = Object.keys(C.actions) as CommandAction[];
-
-type Attachments = { attachmentIds: string[]; clearAttachments: () => void; permissionMode: PermissionMode };
 
 export function useCommands(
   input: RefObject<HTMLTextAreaElement | null>,
@@ -33,10 +31,11 @@ export function useCommands(
   c: AssistantConversationDTO | undefined,
   projectId: string | null,
   onAction: (action: CommandAction) => void,
-  attachments: Attachments,
+  submission: ComposerSubmission,
 ) {
   const [choice, pick] = useState<{ command: CommandDefinition; args: string; owner: string | undefined }>();
-  const send = useAsk();
+  const send = useAsk(c, projectId, enabled);
+  const [permission] = useDraftPermission(projectId);
   const custom = useQuery({
     queryKey: ['assistant', 'commands', c?.id, c?.workspace?.trusted],
     enabled: enabled && text.trimStart().startsWith('/'),
@@ -87,28 +86,21 @@ export function useCommands(
   const shell = commandShell(rendered);
   const blocked =
     shell.length > 0 && (c?.agent?.role === DevelopmentRole.Plan || c?.agent?.role === DevelopmentRole.Readonly);
-  const mode = c?.permissionMode ?? attachments.permissionMode;
+  const mode = c?.permissionMode ?? permission;
   const confirm = shell.length > 0 && mode !== PermissionMode.Full;
   const close = () => {
     pick(undefined);
     input.current?.focus();
   };
   function run() {
-    send.ask(
-      ('/' + command.name + ' ' + args).trim(),
-      c,
-      () => {
-        setText('');
-        setSkillIds([]);
-        attachments.clearAttachments();
+    send.ask(('/' + command.name + ' ' + args).trim(), {
+      ...submission,
+      onAccepted(newId) {
+        submission.onAccepted(newId);
         close();
       },
-      attachments.attachmentIds,
-      projectId,
-      skillIds,
-      mode,
-      { id: command.id, arguments: args, ...(confirm ? { confirmedShell: true } : {}) },
-    );
+      command: { id: command.id, arguments: args, ...(confirm ? { confirmedShell: true } : {}) },
+    });
   }
   return {
     ...slash,
@@ -129,7 +121,7 @@ export function useCommands(
               <Button
                 variant="primary"
                 pending={send.isPending}
-                disabled={blocked || c?.busy || !rendered.trim()}
+                disabled={blocked || c?.busy || submission.attachmentsBlocked || !rendered.trim()}
                 onClick={run}
               >
                 {confirm ? C.approve : C.run}
@@ -147,6 +139,7 @@ export function useCommands(
               className="input"
               rows={2}
               placeholder={C.placeholder}
+              readOnly={send.isPending}
               value={args}
               onChange={(e) => pick({ ...choice, args: e.target.value })}
             />
@@ -167,6 +160,7 @@ export function useCommands(
             </>
           )}
           {blocked && <p role="alert">{C.blocked}</p>}
+          {submission.attachmentsBlocked && <p role="status">{C.attachmentsBlocked}</p>}
           {c?.busy && <p role="alert">{C.busy}</p>}
           {send.error && <ErrorState error={send.error} />}
         </Dialog>

@@ -8,7 +8,7 @@ import {
   OFFICE_ATTACHMENT_BYTES_MAX,
   type SnapshotProjectFileRequest,
 } from '@aw/shared';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutationState, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { queryKeys } from '../../api/query-keys.ts';
 import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
@@ -64,13 +64,30 @@ const useDraftItems = createDraftList<DraftAttachment>();
  */
 export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
   const cache = useQueryClient();
-  const [items, setItems] = useDraftItems(conversationId);
+  // 提交中的原件属于已经发出的请求，不能再改可见范围，也不能随卡片一起删除。
+  const submitted = useMutationState({
+    filters: { mutationKey: queryKeys.assistantSend, status: 'pending' },
+    select: ({ state: { variables } }): readonly unknown[] =>
+      variables &&
+      typeof variables === 'object' &&
+      'attachmentIds' in variables &&
+      Array.isArray(variables.attachmentIds)
+        ? variables.attachmentIds
+        : [],
+  });
+  const isSubmitted = (id: string) => submitted.some((ids) => ids.includes(id));
+  const [items, setItems, accepted] = useDraftItems(conversationId);
   const [notice, setNotice] = useState<string>();
   const pending = useRef(new Set<string>());
   const availableSlots = ATTACHMENTS_PER_INPUT_MAX - reservedSlots;
 
-  const settle = (key: string, next: DraftAttachment) =>
-    setItems((list) => list.map((item) => (item.key === key ? next : item)));
+  function update(key: string, apply: (item: DraftAttachment) => DraftAttachment) {
+    setItems(
+      (list) => list.map((item) => (item.key === key ? apply(item) : item)),
+      (item) => item.key === key,
+    );
+  }
+  const settle = (key: string, next: DraftAttachment) => update(key, () => next);
 
   function track(
     name: string,
@@ -87,13 +104,11 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     if (imageFile !== undefined) {
       void readImageDataUrl(imageFile).then((previewUrl) => {
         if (previewUrl === undefined) return;
-        setItems((list) =>
-          list.map((item) => {
-            if (item.key !== key || item.state === 'failed') return item;
-            if (item.state === 'ready' && !isImageAttachment(item.attachment)) return item;
-            return { ...item, previewUrl };
-          }),
-        );
+        update(key, (item) => {
+          if (item.state === 'failed') return item;
+          if (item.state === 'ready' && !isImageAttachment(item.attachment)) return item;
+          return { ...item, previewUrl };
+        });
       });
     }
     work().then(
@@ -101,19 +116,16 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
         // 移除正在生成的快照后，迟到的响应不能重开预览；未引用的原件由附件清理回收。
         if (!pending.current.delete(key)) return;
         const keepPreview = isImageAttachment(attachment);
-        setItems((list) =>
-          list.map((item) => {
-            if (item.key !== key) return item;
-            const previewUrl = keepPreview && item.state !== 'failed' ? item.previewUrl : undefined;
-            return {
-              key,
-              name: attachment.name,
-              state: 'ready',
-              attachment,
-              ...(previewUrl === undefined ? {} : { previewUrl }),
-            };
-          }),
-        );
+        update(key, (item) => {
+          const previewUrl = keepPreview && item.state !== 'failed' ? item.previewUrl : undefined;
+          return {
+            key,
+            name: attachment.name,
+            state: 'ready',
+            attachment,
+            ...(previewUrl === undefined ? {} : { previewUrl }),
+          };
+        });
         onReady?.(attachment);
       },
       (error: unknown) => {
@@ -154,6 +166,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     notice,
     addFiles,
     addProjectFile,
+    isSubmitted,
     setVisibility(item: Extract<DraftAttachment, { state: 'ready' }>, visibility: ExcelVisibility) {
       const { key, name, attachment } = item;
       if (pending.current.has(key)) return;
@@ -183,13 +196,16 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
       pending.current.delete(key);
       const item = items.find((i) => i.key === key);
       setItems((list) => list.filter((i) => i.key !== key));
-      if (item?.state !== 'ready') return;
+      if (item?.state !== 'ready' || isSubmitted(item.attachment.id)) return;
       removeAttachment(item.attachment.id).catch(() => setNotice(C.removeFailed));
     },
     clear: () => {
       pending.current.clear();
       setItems([]);
       setNotice(undefined);
+    },
+    accepted(nextKey?: string) {
+      accepted(nextKey, (item) => item.state !== 'ready' || !ready.includes(item.attachment.id));
     },
     /** Ids to send, in order. */
     ids: ready,
