@@ -13,7 +13,7 @@ import {
   McpToolName,
   OPENCODE_AGENT_NAME,
 } from '@aw/shared';
-import { type APIRequestContext, expect } from '@playwright/test';
+import { type APIRequestContext, expect, type Locator } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { appTool, createProject, deferredAppTool, git, patchSettings, queueAssistantTurn } from './helpers.ts';
@@ -98,10 +98,20 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
   ]);
   await ask('设计过期了吗？手续费文件的改动会影响什么？');
 
+  // 操作卡可能在消息区边缘。先移到可读位置，再核实用户确实展开了输出。
+  async function openOutput(action: Locator): Promise<unknown> {
+    const summary = action.locator('summary');
+    await summary.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await summary.click();
+    await expect(action).toHaveJSProperty('open', true);
+    const output = action.locator('pre').last();
+    await expect(output).toBeVisible();
+    return JSON.parse(await output.innerText());
+  }
+
   const staleness = actions.filter({ hasText: '检查项目设计是否过期' });
   await expect(staleness).toHaveAttribute('data-state', 'done');
-  await staleness.locator('summary').click();
-  expect(JSON.parse(await staleness.locator('pre').last().innerText())).toMatchObject({
+  expect(await openOutput(staleness)).toMatchObject({
     state: DesignStalenessState.Stale,
     baseSha: from,
     headSha: to,
@@ -110,8 +120,7 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
   });
   const impact = actions.filter({ hasText: '按路径查询设计影响' });
   await expect(impact).toHaveAttribute('data-state', 'done');
-  await impact.locator('summary').click();
-  expect(JSON.parse(await impact.locator('pre').last().innerText())).toMatchObject({
+  expect(await openOutput(impact)).toMatchObject({
     designId: id,
     snapshotSha: from,
     candidates: expect.arrayContaining([expect.objectContaining({ title: sectionTitle })]),
@@ -142,15 +151,17 @@ test('助手直接快查项目设计，版本对比和增量更新须确认，�
   await expect(comparison.locator('pre')).toHaveCount(0);
   const denied = actions.filter({ hasText: `${MCP_ASSISTANT_TOOL_PREFIX}gitReviews_updateFindingStatus` });
   await expect(denied).toHaveAttribute('data-state', 'failed');
-  await denied.locator('summary').click();
-  expect(JSON.parse(await denied.locator('pre').last().innerText())).toMatchObject({
+  expect(await openOutput(denied)).toMatchObject({
     code: ErrorCode.NotFound,
     message: 'Unknown tool gitReviews_updateFindingStatus',
   });
+  await denied.locator('summary').press('Enter');
+  await expect(denied).toHaveJSProperty('open', false);
+  await denied.locator('summary').press('Enter');
+  await expect(denied.locator('pre').last()).toBeVisible();
   const blocked = actions.filter({ hasText: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL });
   await expect(blocked).toHaveAttribute('data-state', 'failed');
-  await blocked.locator('summary').click();
-  expect(JSON.parse(await blocked.locator('pre').last().innerText())).toMatchObject({
+  expect(await openOutput(blocked)).toMatchObject({
     code: ErrorCode.McpToolNotAllowed,
   });
   await expect(blocked).not.toContainText(/inputSchema|gitReviews_updateFindingStatus/);

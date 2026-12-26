@@ -54,7 +54,15 @@ for (const charts of [0, 6]) {
     await stream.getByTestId('assistant-user-message').scrollIntoViewIfNeeded();
     await expect(latest).not.toBeInViewport();
     expect(await checkLayout(stream, input)).toBe(bottom);
-    await stream.getByRole('button', { name: /回到最新/ }).click();
+    if (charts) await page.setViewportSize({ width: 1024, height: 700 });
+    const back = stream.getByRole('button', { name: /回到最新/ });
+    await expect(back).toBeVisible();
+    const feed = stream.locator('[data-away]');
+    await expect(feed).toBeVisible();
+    const edge = await feed.evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(await back.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(edge);
+    if (previews) await page.screenshot({ path: join(previews, `review-${theme}.png`), animations: 'disabled' });
+    await back.click();
     await expect(latest).toBeInViewport();
     expect(await checkLayout(stream, input)).toBe(bottom);
   });

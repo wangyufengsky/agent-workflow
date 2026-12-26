@@ -211,8 +211,8 @@
   gap: var(--s-3);
   padding: var(--s-4) max(var(--s-8), (100% - 792px) / 2) var(--s-5) max(var(--s-5), (100% - 792px) / 2);
 }
-/* 回看历史中的待答问题时，给「回到最新」留出位置，避免遮住输入框和选项。 */
-.feed[data-away]:has(.inlineQuestion) {
+/* 回看消息时给「回到最新」留出位置，避免它截走工具详情或待答问题的点击。 */
+.feed[data-away] {
   margin-block-end: var(--s-12);
 }
 .message {
