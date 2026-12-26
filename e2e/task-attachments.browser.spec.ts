@@ -197,7 +197,7 @@ test('助手生成 Excel：消息里出现文件卡片，可以预览、下载',
   await preview.getByRole('button', { name: '关闭' }).click();
 
   const download = page.waitForEvent('download');
-  await card.getByRole('button', { name: '另存为…' }).click();
+  await card.getByRole('button', { name: '下载', exact: true }).click();
   expect((await download).suggestedFilename()).toBe('区域汇总.xlsx');
 });
 

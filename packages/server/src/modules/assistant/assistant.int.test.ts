@@ -1,11 +1,12 @@
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import {
   type AssistantConversationDTO,
   type AssistantPageRef,
   abortAssistantOp,
   createConversationOp,
   createInitiativeOp,
+  DevelopmentWorkspaceKind,
   deleteConversationOp,
   deleteProjectOp,
   ErrorCode,
@@ -16,10 +17,12 @@ import {
   listExternalMcpOp,
   listInitiativeTemplatesOp,
   OPENCODE_ASSISTANT_AGENT,
+  openDevelopmentConversationOp,
   replyAssistantPermissionOp,
   ServerEventType,
   sendAssistantMessageOp,
   startGitReviewOp,
+  TranscriptEntryKind,
   type TranscriptPage,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -29,6 +32,7 @@ import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { addProject, createTask } from '../../../test/helpers/tasks.ts';
+import { OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
 
 let t: TestApp;
 const HOME: AssistantPageRef = { page: 'home', params: {} };
@@ -57,6 +61,78 @@ async function say(id: string, text: string, context: AssistantPageRef = HOME) {
   await idle;
   return res;
 }
+
+describe('会话产物', () => {
+  async function files(id: string) {
+    const { entries } = await transcript(id);
+    return entries.filter((e) => e.kind === TranscriptEntryKind.Attachment).map((e) => e.data);
+  }
+
+  async function development() {
+    const { project, repo } = await addProject(t);
+    const { body } = await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: DevelopmentWorkspaceKind.Direct,
+    });
+    return { id: body.id, directory: repo.path, outputs: t.app.services.assistant.filesDir(body.id) };
+  }
+
+  it('已绑定工作区也立即展示会话产物，同轮重复编辑与停止结算仍只有一张卡', async () => {
+    const { id, directory, outputs } = await development();
+    const path = join('结果', '报告.md');
+    const target = relative(directory, join(outputs, path));
+    const written = waitForEvent(
+      t.app.events,
+      ServerEventType.AssistantTranscript,
+      (e) => e.conversationId === id && e.entries.some((item) => item.kind === TranscriptEntryKind.Text),
+    );
+    t.fake.enqueue(script().edit(target, '# 初稿').edit(target, '# 定稿').text('已写入').hang());
+    await t.call(sendAssistantMessageOp, { id, text: '整理报告', context: HOME });
+    await written;
+    expect(await files(id)).toEqual([{ path }]);
+    const idle = becomesIdle(id);
+    await t.call(abortAssistantOp, { id });
+    await idle;
+    expect(await files(id)).toEqual([{ path }]);
+  });
+
+  it('仓库里绝对和相对路径的编辑都不生成附件，即使产物目录有同名文件', async () => {
+    const { id, outputs } = await development();
+    mkdirSync(outputs, { recursive: true });
+    writeFileSync(join(outputs, 'README.md'), '副本');
+    t.fake.enqueue(script().edit('README.md', '仓库源码').tool('edit', { filePath: 'README.md' }));
+    await say(id, '更新仓库');
+    expect(await files(id)).toEqual([]);
+  });
+
+  it('脚本写入会话目录后出现卡片，轮末也能收集没有原生写事件的改动', async () => {
+    const { id, outputs } = await development();
+    const path = '统计.csv';
+    const stop = t.fake.subscribe((event) => {
+      if (event.type === OpencodeEventType.Tool && event.status === ToolCallStatus.Running) {
+        writeFileSync(join(outputs, path), event.tool === 'bash' ? '数量\n1' : '数量\n100');
+      }
+    });
+    t.fake.enqueue(script().tool('bash', { command: 'python export.py' }));
+    await say(id, '统计');
+    expect(await files(id)).toEqual([{ path }]);
+    t.fake.enqueue(script().tool('apply_patch', {}));
+    await say(id, '补齐');
+    stop();
+    expect(await files(id)).toEqual([{ path }, { path, updated: true }]);
+  });
+
+  it('新轮次覆盖旧产物标记更新，未改动的轮次不重复出卡', async () => {
+    const { id } = await newConversation();
+    const path = '结论.txt';
+    t.fake.enqueue(script().edit(path, '初稿'));
+    await say(id, '写一份结论');
+    await say(id, '解释结论');
+    t.fake.enqueue(script().edit(path, '修改').edit(path, '修订完毕'));
+    await say(id, '改写');
+    expect(await files(id)).toEqual([{ path }, { path, updated: true }]);
+  });
+});
 
 describe('助手对话（A-02、A-03）', () => {
   it('隔离开发回合只把实际检出标为工作目录，会话和项目页面仍可按项目标识定位', async () => {

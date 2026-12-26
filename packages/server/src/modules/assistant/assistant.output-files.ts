@@ -15,6 +15,11 @@ const FILE_WRITING_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
 const isLocalExcel = (path: string) => path.startsWith(LOCAL_EXCEL_PREFIX);
 const insidePath = (path: string) => !path.startsWith('..') && !isAbsolute(path);
 
+export type OutputWatch = {
+  existed(path: string): boolean;
+  changes(): { path: string }[];
+};
+
 /** 路径由模型或用户提供，访问已有文件和新建文件都要核实真实目录。 */
 function within(dir: string, real: string) {
   return insidePath(relative(dir, real));
@@ -63,25 +68,34 @@ export function createConversationFiles(dataDir: string, requireConversation: (i
         throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'Script output directory unavailable');
       return `${dir.dev}:${dir.ino}`;
     },
-    // 脚本没有原生 write 事件，获准后才取基准。比较时重新核对会话仍在。
-    watchOutputs(id: string) {
+    // 只比较当前会话的两处产物目录。回合开始前就存在的路径才能标记为更新。
+    watchOutputs(id: string): OutputWatch {
       const before = new Map(files(id).map((file) => [file.path, file]));
-      return () =>
-        files(id)
-          .filter(({ path, size, modifiedAt }) => {
-            const old = before.get(path);
-            return !old || old.size !== size || old.modifiedAt !== modifiedAt;
-          })
-          .map(({ path }) => path);
+      return {
+        existed: (path) => before.has(path),
+        changes: () =>
+          files(id)
+            .filter(({ path, size, modifiedAt }) => {
+              const old = before.get(path);
+              return !old || old.size !== size || old.modifiedAt !== modifiedAt;
+            })
+            .map(({ path }) => ({ path })),
+      };
     },
-    // OpenCode 1.19 的 write/edit 通过 filePath 给出卡片路径，实际打开时仍由 fileOf 检查。
-    nativeOutput(id: string, event: Extract<OpencodeEvent, { type: typeof OpencodeEventType.Tool }>) {
+    // 原生相对路径从实际工作目录解析。已绑定工作区时，不能把仓库中同名文件当成产物。
+    nativeOutput(
+      id: string,
+      directory: string,
+      event: Extract<OpencodeEvent, { type: typeof OpencodeEventType.Tool }>,
+    ) {
       if (event.status !== ToolCallStatus.Completed || !FILE_WRITING_TOOLS.has(event.tool)) return;
       const { filePath } = event.input;
       if (typeof filePath !== 'string') return;
       const dir = filesDir(id);
-      const path = relative(dir, resolve(dir, filePath));
-      if (insidePath(path)) return path;
+      const absolute = resolve(directory, filePath);
+      if (!within(dir, absolute) || !existsSync(absolute)) return;
+      const real = realpathSync(absolute);
+      if (within(dir, real) && statSync(real).isFile()) return relative(dir, real);
     },
     /** 只打开本会话目录中的已有文件，拒绝经符号链接越界。 */
     fileOf(id: string, path: string): string {

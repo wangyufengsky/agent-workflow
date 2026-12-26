@@ -122,7 +122,7 @@ function entryById(id: string | undefined): LanguageEntry | undefined {
   return load === undefined ? undefined : { id, load };
 }
 
-function languageOf(path: string): LanguageEntry | undefined {
+export function languageOf(path: string): LanguageEntry | undefined {
   const name = path.split('/').at(-1) ?? path;
   const byName = FILE_NAMES[name];
   if (byName !== undefined) return entryById(byName);

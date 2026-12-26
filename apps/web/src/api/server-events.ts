@@ -151,7 +151,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       }
       // A file the assistant wrote shows as an attachment with its path on disk.
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.Attachment)) {
-        await qc.invalidateQueries({ queryKey: queryKeys.assistantFiles(event.data.conversationId) });
+        await refreshServerQueries(qc, queryKeys.assistantFiles(event.data.conversationId));
       }
       return;
     }

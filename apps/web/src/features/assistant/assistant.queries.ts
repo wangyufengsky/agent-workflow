@@ -86,12 +86,12 @@ export const assistantFilePreviewQuery = (id: string, path: string, sheet: strin
     queryFn: () => callOperation(previewAssistantFileOp, { id, path, ...(sheet === undefined ? {} : { sheet }) }),
   });
 
+export const assistantFileUrl = (id: string, path: string) =>
+  `${API_PREFIX}/assistant/conversations/${encodeURIComponent(id)}/files/raw?path=${encodeURIComponent(path)}`;
+
 /** A file the assistant wrote, as bytes to save (39 §8.2). */
 export async function fetchAssistantFile(id: string, path: string): Promise<Uint8Array> {
-  const res = await fetch(
-    `${API_PREFIX}/assistant/conversations/${encodeURIComponent(id)}/files/raw?path=${encodeURIComponent(path)}`,
-    { headers: { Authorization: `Bearer ${apiToken()}` } },
-  );
+  const res = await fetch(assistantFileUrl(id, path), { headers: { Authorization: `Bearer ${apiToken()}` } });
   if (!res.ok) throw new ApiError(res.status, errorResponseSchema.parse(await res.json()).error);
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -148,6 +148,11 @@ export async function updateConversation(qc: QueryClient, conversation: Assistan
     qc.invalidateQueries({ queryKey: ['context', 'assistant', conversation.id] }),
     // 轮次终态可能先于最后一批工具事件到达，不能复用写入前发出的首读。
     !conversation.busy && refreshServerQueries(qc, queryKeys.assistantTodos(conversation.id)),
+    // 同一轮的后续覆盖或删除不再发卡，轮末按实际目录更新大小、移除状态与已打开的预览。
+    !conversation.busy && refreshServerQueries(qc, queryKeys.assistantFiles(conversation.id)),
+    !conversation.busy &&
+      !conversation.workspace &&
+      refreshServerQueries(qc, ['workspace', conversation.id, 'conversation', 'file']),
     conversation.workspace && qc.invalidateQueries({ queryKey: ['workspace', conversation.id] }),
   ]);
 }

@@ -63,7 +63,8 @@ import { EntityCard } from './entity-card.tsx';
 import { executionHistory } from './execution-history.ts';
 import { segmentExploration } from './exploration-group.ts';
 import { ExplorationGroup } from './exploration-group.tsx';
-import { FileCard } from './file-card.tsx';
+import { FileCards } from './file-card.tsx';
+import { fileBundles } from './file-display.ts';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
@@ -226,6 +227,7 @@ function workByMessage(entries: readonly TranscriptEntry[], items: Collaboration
 }
 
 type Rendered = {
+  bundles: ReturnType<typeof fileBundles>['bundles'];
   peers: ReadonlyMap<string, SessionMessageDTO>;
   work: ReturnType<typeof workByMessage>;
   loadingWork: boolean;
@@ -333,16 +335,10 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
       const confirmation = ctx.confirmations.get(entry.data.confirmationId);
       return confirmation === undefined ? null : <ConfirmationCard confirmation={confirmation} />;
     }
-    case TranscriptEntryKind.Attachment:
-      return (
-        <FileCard
-          conversationId={ctx.conversation.id}
-          projectId={ctx.conversation.projectId}
-          excel={entry.data.excel}
-          path={entry.data.path}
-          lost={entry.data.lost ?? []}
-        />
-      );
+    case TranscriptEntryKind.Attachment: {
+      const files = ctx.bundles.get(entry.seq);
+      return files && <FileCards conversation={ctx.conversation} files={files} />;
+    }
     case TranscriptEntryKind.EntityRef: {
       const work = ctx.work.cards
         .get(entry.seq)
@@ -542,8 +538,10 @@ function Stream({
   const loadingWork = summary.isPending;
   const refreshingWork = summary.isRefetching;
   const work = useMemo(() => workByMessage(entries, items ?? []), [entries, items]);
+  const { ordered, bundles } = useMemo(() => fileBundles(entries), [entries]);
   const ctx = useMemo<Rendered>(
     () => ({
+      bundles,
       conversation,
       work,
       loadingWork,
@@ -561,6 +559,7 @@ function Stream({
       todos,
     }),
     [
+      bundles,
       conversation,
       work,
       loadingWork,
@@ -584,7 +583,7 @@ function Stream({
   );
   const segments = useMemo(
     () =>
-      segmentExploration(entries, {
+      segmentExploration(ordered, {
         busy: conversation.busy,
         results,
         seconds,
@@ -593,7 +592,7 @@ function Stream({
         foldedHistory: history.folded,
       }),
     [
-      entries,
+      ordered,
       conversation.busy,
       results,
       seconds,
