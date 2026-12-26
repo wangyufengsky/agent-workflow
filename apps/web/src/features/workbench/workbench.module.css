@@ -219,7 +219,8 @@
 }
 
 .todoRow:hover .rowMore,
-.todoRow:focus-within .rowMore {
+.todoRow:focus-within .rowMore,
+.rowMore[aria-expanded="true"] {
   opacity: 1;
 }
 
@@ -568,14 +569,19 @@
 }
 
 .detailBar {
-  height: 48px;
+  min-height: 48px;
   flex: none;
-  padding: 0 22px;
+  padding: 8px 22px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.detailBar > select {
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .detailScroll {
@@ -736,8 +742,24 @@
 }
 
 /* Popover menu */
+.menuAnchor {
+  anchor-name: --workbench-actions;
+}
+
 .menuBox {
+  position: fixed;
+  position-anchor: --workbench-actions;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block, flip-inline;
+  position-try-order: most-height;
+  margin: 6px 0;
+  width: max-content;
   min-width: 184px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: min(460px, calc(100% - 14px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   background: var(--raised);
   border: 1px solid var(--line-2);
   border-radius: var(--r-md);
@@ -750,6 +772,7 @@
 }
 
 .menuItem {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -778,6 +801,7 @@
 }
 
 .menuSep {
+  flex-shrink: 0;
   height: 1px;
   background: var(--line);
   margin: 4px 6px;
@@ -830,17 +854,22 @@
 }
 
 .treeBtn {
+  display: block;
   width: 100%;
   text-align: left;
   padding: 5px 8px;
   border-radius: 6px;
   font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 20px;
   color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+.treeBtn:focus-visible {
+  outline-offset: -2px;
 }
 
 .treeBtnActive {
@@ -850,6 +879,9 @@
 }
 
 .codeBox {
+  resize: none;
+  width: 100%;
+  color: var(--ink);
   background: var(--bg-sunken);
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
@@ -861,6 +893,21 @@
   overflow: auto;
   height: 320px;
   margin: 0;
+}
+
+.copyNotice {
+  font-size: var(--fs-sm);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.detailBar > .copyNotice {
+  flex: none;
+  max-width: 35%;
+}
+
+.copyNotice[data-error] {
+  color: var(--danger);
 }
 
 .toastBar {

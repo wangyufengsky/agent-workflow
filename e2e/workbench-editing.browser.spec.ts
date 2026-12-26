@@ -18,8 +18,8 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const noteBody = (page: Page) => page.getByPlaceholder('写下排查记录');
 const noteTitle = (page: Page) => page.getByPlaceholder('笔记标题');
 
-async function choose(page: Page, name: string) {
-  await button(page, '更多操作').last().click();
+async function choose(page: Page, menu: '报告操作' | '笔记操作', name: string) {
+  await button(page, menu).click();
   await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
@@ -54,13 +54,19 @@ test('03 · 空标题笔记切页即保存，标签和慢回执不会重填标�
   try {
     const title = noteTitle(page);
     const body = noteBody(page);
+    await expect(button(page, '未命名笔记')).toBeVisible();
     await title.fill('   ');
+    await body.fill('清算核查 H73');
+    await body.press('Tab');
+    await expect(button(page, '清算核查 H73')).toBeVisible();
     await body.fill('\n\n清算核查 H73\n等待回执');
     await button(page, '今日').click();
     await button(page, '笔记').click();
     await expect(body).toHaveValue('\n\n清算核查 H73\n等待回执');
     await expect(title).toHaveValue('');
     await expect(page.getByText('清算核查 H73', { exact: true })).toBeVisible();
+    await expect(button(page, '清算核查 H73 等待回执')).toBeVisible();
+    await page.screenshot({ path: info.outputPath('note-preview.png'), animations: 'disabled' });
     const held = await holdReply(page, `${base}/notes/save`);
     try {
       await body.fill('清算核查 H73\n初查通过');
@@ -116,7 +122,7 @@ test('04 · 报告切页即保存，超长稿提示失败并留在原处，改�
     expect((await rejected).status()).toBe(400);
     await expect(page.getByRole('alert')).toContainText('保存失败');
     await expect(page.getByText('已保存', { exact: true })).toHaveCount(0);
-    await choose(page, '标记定稿');
+    await choose(page, '报告操作', '标记定稿');
     await button(page, '今日').click();
     await button(page, '报告').click();
     await expect(page.getByRole('alert')).toContainText('保存失败');
@@ -126,10 +132,10 @@ test('04 · 报告切页即保存，超长稿提示失败并留在原处，改�
     await page.screenshot({ path: info.outputPath('report-dark.png'), animations: 'disabled' });
 
     await body.fill('修订版，仍未上线');
-    await choose(page, '标记定稿');
+    await choose(page, '报告操作', '标记定稿');
     await expect(button(page, '编辑')).toHaveCount(0);
     await expect.poll(read).toMatchObject({ status: WorkbenchReportStatus.Finalized, content: '修订版，仍未上线' });
-    await choose(page, '退回为草稿');
+    await choose(page, '报告操作', '退回为草稿');
     await expect(button(page, '编辑')).toBeVisible();
   } finally {
     await request.delete(url, { headers: AUTH });
@@ -149,13 +155,13 @@ test('2A · 笔记提炼等待真实回执，保存失败不打开助手', async
     await button(page, '笔记').click();
     await page.getByRole('button', { name: /会议 K39/ }).click();
     await noteBody(page).fill('禁'.repeat(100_001));
-    await choose(page, '提炼为助手记忆');
+    await choose(page, '笔记操作', '提炼为助手记忆');
     await expect(page.getByRole('alert')).toContainText('保存失败');
     await expect(input).toBeHidden();
     const held = await holdReply(page, `${base}/notes/save`);
     try {
       await noteBody(page).fill('只勾选已核验记录');
-      await choose(page, '提炼为助手记忆');
+      await choose(page, '笔记操作', '提炼为助手记忆');
       await held.received;
       await expect(input).toBeHidden();
     } finally {
@@ -264,7 +270,7 @@ test('2A · 重排等最后一次编辑写入，取消后保留人工稿，旧�
     const first = await holdReply(page, url);
     try {
       await body.fill('正在查账');
-      await choose(page, '按当前模板重排');
+      await choose(page, '报告操作', '按当前模板重排');
       await first.received;
       await body.fill('正在查账，暂不发布');
       await expect(dialog).toBeHidden();
@@ -279,7 +285,7 @@ test('2A · 重排等最后一次编辑写入，取消后保留人工稿，旧�
     const finalized = page.waitForResponse(`${url}/finalize`);
     try {
       await body.fill('账已核对');
-      await choose(page, '标记定稿');
+      await choose(page, '报告操作', '标记定稿');
       await second.received;
       const saved = await read();
       expect(saved.status).toBe(WorkbenchReportStatus.Draft);
@@ -296,7 +302,7 @@ test('2A · 重排等最后一次编辑写入，取消后保留人工稿，旧�
     const final = await holdReply(page, url);
     try {
       await body.fill('已补正差错');
-      await choose(page, '标记定稿');
+      await choose(page, '报告操作', '标记定稿');
       await final.received;
       await button(page, '笔记').click();
     } finally {
@@ -313,7 +319,7 @@ test('2A · 随手记追加在途可继续写，旧回执不能关掉新输入',
   const date = '2031-05-20';
   await page.clock.setFixedTime(new Date(2031, 4, 20, 12));
   await page.goto('/workbench');
-  await button(page, '更多操作').first().click();
+  await button(page, '工作台操作').click();
   await page.getByRole('menuitem', { name: '随手记' }).click();
   const capture = page.getByRole('dialog', { name: '随手记' });
   await capture.getByRole('button', { name: '工作志' }).click();
@@ -388,7 +394,7 @@ test('03 · 非法标签留在输入框，不影响正文、标题或项目，�
     await expect(alert).toContainText('20');
     await expect(input).toHaveValue('第 21 个标签');
     await noteTitle(page).fill('');
-    await choose(page, '归属项目：跨项目');
+    await choose(page, '笔记操作', '归属项目：跨项目');
     await expect.poll(read).toMatchObject({
       title: '',
       content: '正文独立保存',
@@ -431,7 +437,7 @@ test('04 · 定稿请求在途时仅当前报告只读，切走切回来仍受�
     const body = page.getByRole('textbox', { name: '报告正文' });
     try {
       await body.fill('确认金额 A');
-      await choose(page, '标记定稿');
+      await choose(page, '报告操作', '标记定稿');
       await posted.promise;
       await body.press('End');
       await page.keyboard.type('B');
@@ -504,7 +510,7 @@ test('04 · 外部定稿只展示和复制已确认的正文，本地改动仍�
     const copied = () => page.evaluate(() => navigator.clipboard.readText());
     await button(page, '复制发群').click();
     await expect.poll(copied).toBe('已核验 A');
-    await choose(page, '复制 Markdown');
+    await choose(page, '报告操作', '复制 Markdown');
     await expect.poll(copied).toBe('**已核验 A**');
     await button(page, '笔记').click();
     await button(page, '报告').click();
@@ -514,7 +520,7 @@ test('04 · 外部定稿只展示和复制已确认的正文，本地改动仍�
     await expect(local).not.toBeEditable();
     await expect(page.getByText('已核验 A', { exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('report-finalized-local.png'), animations: 'disabled' });
-    await choose(page, '退回为草稿');
+    await choose(page, '报告操作', '退回为草稿');
     await expect(page.getByRole('alert')).toContainText('外部已更新');
     await page.getByText('查看最新内容', { exact: true }).click();
     await expect(page.getByText('**已核验 A**', { exact: true })).toBeVisible();
@@ -524,5 +530,215 @@ test('04 · 外部定稿只展示和复制已确认的正文，本地改动仍�
       .toMatchObject({ status: WorkbenchReportStatus.Draft, content: '本地暂记 B' });
   } finally {
     await request.delete(url, { headers: AUTH });
+  }
+});
+
+for (const action of ['新建后换篇', '新建后键盘换篇', '新建后继续原稿', '删除后换篇', '删除后切页'] as const) {
+  test(`03 · 笔记${action}，慢回执不抢走正在编辑的记录`, async ({ page, request }) => {
+    const ids: string[] = [];
+    async function create(title: string, pinned = false) {
+      const res = await request.post(`${base}/notes/save`, {
+        headers: AUTH,
+        data: { title, content: `${title}正文`, pinned },
+      });
+      const note = workbenchNoteSchema.parse(await res.json());
+      ids.push(note.id);
+      return note;
+    }
+    const deleting = action.startsWith('删除');
+    try {
+      const first = await create('置顶 C67', true);
+      const other = await create('联调 B67');
+      const original = await create('商户 A67');
+      await page.goto('/workbench');
+      await button(page, '笔记').click();
+      await page.getByText(original.title, { exact: true }).click();
+      const body = noteBody(page);
+      await expect(body).toHaveValue(original.content);
+      const url = deleting ? `${base}/notes/${original.id}` : `${base}/notes/save`;
+      const received = page.waitForResponse(url);
+      const held = await holdReply(page, url);
+      const target = action === '新建后继续原稿' ? original : other;
+      const next = button(page, `${other.title} ${other.content}`);
+      try {
+        if (deleting) await choose(page, '笔记操作', '删除笔记');
+        else await button(page, '新建笔记').click();
+        await held.received;
+        if (action === '删除后切页') await button(page, '今日').click();
+        else if (action === '新建后键盘换篇') {
+          await next.press('Enter');
+          await expect(body).toHaveValue(target.content);
+        } else {
+          if (target === other) await page.getByText(other.title, { exact: true }).click();
+          await expect(body).toHaveValue(target.content);
+          await body.focus();
+          await body.evaluate((field: HTMLTextAreaElement) =>
+            field.setSelectionRange(field.value.length, field.value.length),
+          );
+        }
+      } finally {
+        held.release();
+      }
+      const result = await received;
+      expect(result.ok()).toBeTruthy();
+      if (!deleting) ids.push(workbenchNoteSchema.parse(await result.json()).id);
+      if (action === '删除后切页') {
+        await button(page, '笔记').click();
+        await expect(page.getByText(original.title, { exact: true })).toHaveCount(0);
+        await expect(body).toHaveValue(first.content);
+        return;
+      }
+      if (deleting) await expect(page.getByText(original.title, { exact: true })).toHaveCount(0);
+      else await expect(button(page, '新建笔记')).toBeEnabled();
+      await expect(body).toHaveValue(target.content);
+      if (action === '新建后键盘换篇') {
+        await expect(next).toBeFocused();
+        return;
+      }
+      await expect(body).toBeFocused();
+      const saved = page.waitForResponse(`${base}/notes/save`);
+      await expect(body).toHaveJSProperty('selectionStart', target.content.length);
+      await expect(body).toHaveJSProperty('selectionEnd', target.content.length);
+      await page.keyboard.insertText(' 待复核');
+      await page.keyboard.press('Tab');
+      const actual = await saved;
+      expect(actual.request().postDataJSON()).toMatchObject({ id: target.id, content: `${target.content} 待复核` });
+      expect(workbenchNoteSchema.parse(await actual.json())).toMatchObject({
+        id: target.id,
+        content: `${target.content} 待复核`,
+      });
+      const notes = await request.get(`${base}/notes`, { headers: AUTH });
+      expect((await notes.json()).items).toContainEqual(
+        expect.objectContaining({ id: first.id, content: first.content }),
+      );
+    } finally {
+      for (const id of ids) await request.delete(`${base}/notes/${id}`, { headers: AUTH });
+    }
+  });
+}
+
+test('03 · 笔记列表加载期间新建，迟到的置顶记录不替用户换篇', async ({ page, request }) => {
+  const existing = workbenchNoteSchema.parse(
+    await (
+      await request.post(`${base}/notes/save`, {
+        headers: AUTH,
+        data: { title: '既有置顶 P81', content: '原稿 P81', pinned: true },
+      })
+    ).json(),
+  );
+  const list = Promise.withResolvers<void>();
+  await page.route(`${base}/notes`, async (route) => {
+    await list.promise;
+    await route.continue();
+  });
+  const sent = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const save = `${base}/notes/save`;
+  await page.route(save, async (route) => {
+    sent.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  let created: string | undefined;
+  try {
+    await page.goto('/workbench');
+    await button(page, '笔记').click();
+    const body = noteBody(page);
+    await expect(body).toHaveCount(0);
+    const response = page.waitForResponse(save);
+    await button(page, '新建笔记').click();
+    await sent.promise;
+    await expect(body).toHaveCount(0);
+    list.resolve();
+    await expect(body).toHaveValue(existing.content);
+    await expect(button(page, '新建笔记')).toBeDisabled();
+    release.resolve();
+    created = workbenchNoteSchema.parse(await (await response).json()).id;
+    await expect(button(page, '新建笔记')).toBeEnabled();
+    await expect(body).toHaveValue('');
+    await expect(noteTitle(page)).toHaveValue('');
+    const saved = page.waitForResponse(save);
+    await body.fill('新稿 P82');
+    await body.press('Tab');
+    expect(workbenchNoteSchema.parse(await (await saved).json())).toMatchObject({ id: created, content: '新稿 P82' });
+    const notes = await request.get(`${base}/notes`, { headers: AUTH });
+    expect((await notes.json()).items).toContainEqual(
+      expect.objectContaining({ id: existing.id, content: existing.content }),
+    );
+  } finally {
+    list.resolve();
+    release.resolve();
+    await request.delete(`${base}/notes/${existing.id}`, { headers: AUTH });
+    if (created) await request.delete(`${base}/notes/${created}`, { headers: AUTH });
+  }
+});
+
+test('6A · 窄窗长菜单可用键盘到达末项，鼠标能修改归属并删除当前笔记', async ({ page, request }, info) => {
+  const projects: string[] = [];
+  const title = '退款会议 M82';
+  const name = 'SettlementAndReconciliationForInternationalMerchantsWithDeferredRefundProcessingM82';
+  const saved = await request.post(`${base}/notes/save`, { headers: AUTH, data: { title, content: '复核到账日期' } });
+  const note = workbenchNoteSchema.parse(await saved.json());
+  const read = async () => {
+    const result = await request.get(`${base}/notes`, { headers: AUTH });
+    const { items }: { items: Array<{ id: string }> } = await result.json();
+    return items.find((item) => item.id === note.id);
+  };
+  const url = `${base}/notes/${note.id}`;
+  try {
+    for (let i = 0; i < 14; i++) projects.push((await createProject(request, null)).id);
+    const projectId = projects[0];
+    await expect(await request.patch(`${API_BASE}/projects/${projectId}`, { headers: AUTH, data: { name } })).toBeOK();
+    await page.goto('/workbench');
+    await button(page, '笔记').click();
+    await page.getByText(title, { exact: true }).click();
+    const trigger = button(page, '笔记操作');
+    const menu = page.getByRole('menu', { name: '笔记操作' });
+    const owner = menu.getByRole('menuitem', { name: `归属项目：${name}` });
+    const first = menu.getByRole('menuitem', { name: '提炼为助手记忆' });
+    const last = menu.getByRole('menuitem', { name: '删除笔记' });
+    await trigger.press('Enter');
+    await expect(owner).toHaveCount(1);
+    await expect(first).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('menu-end-light.png'), animations: 'disabled' });
+    await page.keyboard.press('Home');
+    await expect(first).toBeFocused();
+    await expect(first).toBeInViewport({ ratio: 1 });
+    const assigned = page.waitForResponse(`${base}/notes/save`);
+    await owner.click();
+    await expect(trigger).toBeFocused();
+    expect(workbenchNoteSchema.parse(await (await assigned).json())).toMatchObject({ id: note.id, projectId });
+    expect(await read()).toMatchObject({ title, projectId });
+    await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Dracula);
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    await trigger.click();
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(owner).toContainText('✓');
+    await page.setViewportSize({ width: 700, height: 520 });
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTitle(name, { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('· 自动保存', { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press('End');
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('menu-end-dark.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    const deleted = page.waitForResponse((res) => res.url() === url && res.request().method() === 'DELETE');
+    await last.click();
+    expect((await deleted).ok()).toBeTruthy();
+    await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    expect(await read()).toBeUndefined();
+  } finally {
+    await request.delete(url, { headers: AUTH });
+    for (const id of projects) await request.delete(`${API_BASE}/projects/${id}`, { headers: AUTH });
+    await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   }
 });

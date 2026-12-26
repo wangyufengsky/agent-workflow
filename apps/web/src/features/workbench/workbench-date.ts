@@ -27,13 +27,3 @@ export function formatChineseDateTitle(date: string): string {
   const dt = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
   return `${m} 月 ${d} 日 · ${WEEKDAYS[dt.getUTCDay()] ?? ''}`;
 }
-
-export function stripMarkdownToPlain(md: string): string {
-  return md
-    .replace(/^#+\s*/gm, '')
-    .replace(/^>\s*/gm, '')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}

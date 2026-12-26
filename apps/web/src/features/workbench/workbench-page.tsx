@@ -61,6 +61,7 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
 
   const { data: templates = [] } = useQuery(workbenchTemplatesQuery);
   const saveNote = useSaveNote();
+  const openCreatedNote = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -96,6 +97,7 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
   function changeTab(next: Tab) {
     if (next === tab) return;
     generation.leave();
+    openCreatedNote.current = false;
     setTab(next);
   }
 
@@ -107,7 +109,15 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
 
   function handlePrimaryAction() {
     if (tab === 'notes') {
-      saveNote.mutate({ title: '', content: '' }, { onSuccess: (note) => setSelectedNoteId(note.id) });
+      openCreatedNote.current = true;
+      saveNote.mutate(
+        { title: '', content: '' },
+        {
+          onSuccess: (note) => {
+            if (openCreatedNote.current) setSelectedNoteId(note.id);
+          },
+        },
+      );
     } else generation.start(tab === 'today' ? WorkbenchTemplateKind.Daily : WorkbenchTemplateKind.Weekly);
   }
 
@@ -159,7 +169,7 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
           <Icon name="message" />
         </button>
         <ActionMenu
-          label={C.moreActions}
+          label={C.workbenchActions}
           items={[
             { kind: 'item', label: C.quickCapture, hint: '⌘⌥N', onSelect: () => setCaptureOpen(true) },
             {
@@ -188,7 +198,13 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
       {generation.error && <ErrorState error={generation.error} />}
       {generation.dialog}
       <ScheduleFailures />
-      <div className={styles.body}>
+      {/* 新建时以用户主动回到列表或正文为准。加载完成后的默认选中不取消本次新建。 */}
+      <div
+        className={styles.body}
+        onFocusCapture={() => {
+          openCreatedNote.current = false;
+        }}
+      >
         {tab === 'today' && (
           <TodayView
             date={date}
@@ -227,7 +243,6 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
             onRedraft={generation.redraft}
             templates={templates}
             onOpenTemplates={() => setSettingsOpen(true)}
-            onToast={showToast}
           />
         )}
         {tab === 'notes' && (
@@ -237,6 +252,7 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
               generation.leave();
               setSelectedNoteId(id);
             }}
+            onDeleteNote={(id) => setSelectedNoteId((current) => (current === id ? null : current))}
             initialQuery={query}
             onExtractMemory={prepareMemory}
           />

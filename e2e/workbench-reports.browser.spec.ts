@@ -88,7 +88,7 @@ async function manual(
 }
 
 async function more(page: Page, name: string | RegExp) {
-  await button(page, '更多操作').last().click();
+  await button(page, '报告操作').click();
   await page.getByRole('menuitem', { name }).first().click();
 }
 
@@ -239,7 +239,7 @@ test('11 · 整理周报期间换到另一天，迟到的结果不切回报告�
     const held = await holdReply(page, generateUrl);
     const response = page.waitForResponse(generateUrl);
     try {
-      await button(page, '更多操作').first().click();
+      await button(page, '工作台操作').click();
       await page.getByRole('menuitem', { name: '整理周报' }).click();
       await held.received;
       await button(page, '后一天').click();
@@ -544,7 +544,7 @@ test('复审 · 今日换模板等待工作志写入时不可重复发起，保�
       await page.getByPlaceholder('随手记下今天的进展').fill(`${fact}，已提交测试`);
       await more(page, /换模板重排/);
       await held.received;
-      await button(page, '更多操作').last().click();
+      await button(page, '报告操作').click();
       const retry = page.getByRole('menuitem', { name: /换模板重排/ }).first();
       if (await retry.isEnabled()) await retry.click();
       else await expect(retry).toBeDisabled();

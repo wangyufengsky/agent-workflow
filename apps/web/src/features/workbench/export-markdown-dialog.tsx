@@ -1,11 +1,14 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { COMMON_COPY } from '../../copy/common.ts';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import styles from './workbench.module.css';
 import { useExportMarkdown, workbenchExportPreviewQuery } from './workbench.queries.ts';
+import { useWorkbenchCopy } from './workbench-copy.tsx';
 
 type Props = {
   open: boolean;
@@ -14,14 +17,18 @@ type Props = {
 };
 
 export function ExportMarkdownDialog({ open, onOpenChange, onToast }: Props) {
-  const { data } = useQuery({ ...workbenchExportPreviewQuery, enabled: open });
+  const preview = useQuery({ ...workbenchExportPreviewQuery, enabled: open });
   const exportMd = useExportMarkdown();
   const [selectedPath, setSelectedPath] = useState('');
   const [targetDir, setTargetDir] = useState('');
   const [overwrite, setOverwrite] = useState(false);
 
-  const files = data?.files ?? [];
-  const current = files.find((f) => f.path === selectedPath) ?? files[0] ?? null;
+  const files = preview.data?.files ?? [];
+  const ready = preview.isSuccess && !preview.isFetching;
+  // 初次预览也记住实际路径。刷新时该文件可能已被删除，不能改选另一份。
+  if (open && ready && !selectedPath && files[0]) setSelectedPath(files[0].path);
+  const current = files.find((f) => f.path === selectedPath);
+  const { copy, feedback } = useWorkbenchCopy(open && !preview.isError ? current?.path : undefined, current?.content);
 
   function downloadCurrent() {
     if (!current) return;
@@ -37,32 +44,48 @@ export function ExportMarkdownDialog({ open, onOpenChange, onToast }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="modal-bg" />
-        <Dialog.Content className="modal" style={{ maxWidth: 760 }}>
+        <Dialog.Overlay className="scrim" />
+        <Dialog.Content className="dialog dialog-body" data-wide style={{ maxWidth: 760, paddingBottom: 20 }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
             <Dialog.Title className="section-title">{C.exportTitle}</Dialog.Title>
             <IconButton icon="x" label={C.cancel} onClick={() => onOpenChange(false)} />
           </div>
-          <p className="hint" style={{ marginBottom: 12 }}>
-            {C.exportDesc}
-          </p>
+          <Dialog.Description className="hint" style={{ marginBottom: 12 }}>
+            {preview.isFetching && preview.data ? <span role="status">{C.exportUpdating}</span> : C.exportDesc}
+          </Dialog.Description>
 
-          <div className={styles.exportGrid}>
-            <div style={{ maxHeight: 320, overflow: 'auto' }}>
-              {files.map((f) => (
-                <button
-                  key={f.path}
-                  type="button"
-                  className={`${styles.treeBtn} ${current?.path === f.path ? styles.treeBtnActive : ''}`}
-                  onClick={() => setSelectedPath(f.path)}
-                >
-                  {f.path}
-                </button>
-              ))}
-            </div>
-            <pre className={styles.codeBox}>{current?.content ?? ''}</pre>
-          </div>
-
+          {preview.isError ? (
+            <ErrorState error={preview.error} onRetry={() => void preview.refetch()} />
+          ) : preview.isPending ? (
+            <p className="hint">{COMMON_COPY.loading}</p>
+          ) : (
+            <>
+              {ready && selectedPath && !current && (
+                <p role="status">{preview.data.truncated ? C.exportUnlisted : C.exportMissing}</p>
+              )}
+              <div className={styles.exportGrid}>
+                <div style={{ maxHeight: 320, overflow: 'auto' }}>
+                  {files.map((f) => (
+                    <button
+                      key={f.path}
+                      aria-pressed={current?.path === f.path}
+                      type="button"
+                      className={`${styles.treeBtn} ${current?.path === f.path ? styles.treeBtnActive : ''}`}
+                      onClick={() => setSelectedPath(f.path)}
+                    >
+                      {f.path}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  className={styles.codeBox}
+                  aria-label={C.exportPreview}
+                  readOnly
+                  value={current?.content ?? ''}
+                />
+              </div>
+            </>
+          )}
           <div className="col" style={{ marginTop: 14, gap: 8 }}>
             <div className="row">
               <input
@@ -75,7 +98,7 @@ export function ExportMarkdownDialog({ open, onOpenChange, onToast }: Props) {
               <button
                 type="button"
                 className="btn secondary sm"
-                disabled={!targetDir.trim() || exportMd.isPending}
+                disabled={!ready || !targetDir.trim() || exportMd.isPending}
                 onClick={() =>
                   exportMd.mutate(
                     { targetDir: targetDir.trim(), overwrite },
@@ -91,25 +114,32 @@ export function ExportMarkdownDialog({ open, onOpenChange, onToast }: Props) {
                 {C.exportToDir}
               </button>
             </div>
+            {exportMd.isError &&
+              exportMd.variables.targetDir === targetDir.trim() &&
+              exportMd.variables.overwrite === overwrite && (
+                <ErrorState error={exportMd.error} message={C.exportFailed} />
+              )}
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <label className={styles.quietCheck}>
                 <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
                 <span>{C.exportOverwrite}</span>
               </label>
+              {feedback}
               <div className="row">
                 <button
                   type="button"
                   className="btn ghost sm"
-                  disabled={!current}
-                  onClick={() => {
-                    if (!current) return;
-                    void navigator.clipboard?.writeText(current.content);
-                    onToast(C.toastCopied);
-                  }}
+                  disabled={!ready || !current}
+                  onClick={() => copy('markdown')}
                 >
                   {C.copyContent}
                 </button>
-                <button type="button" className="btn primary sm" disabled={!current} onClick={downloadCurrent}>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  disabled={!ready || !current}
+                  onClick={downloadCurrent}
+                >
                   <Icon name="download" size="sm" />
                   {C.downloadMd}
                 </button>

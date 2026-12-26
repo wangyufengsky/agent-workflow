@@ -16,7 +16,8 @@ import { recordAnchor, useOpenWorkbenchRecord } from './workbench-link.tsx';
 
 type Props = {
   selectedNoteId: string | null;
-  onSelectNote(id: string | null): void;
+  onSelectNote(id: string): void;
+  onDeleteNote(id: string): void;
   initialQuery: string;
   onExtractMemory(note: WorkbenchNoteDTO): void;
 };
@@ -25,7 +26,7 @@ type NoteInput = Pick<WorkbenchNoteDTO, 'title' | 'content'> &
   Partial<Pick<WorkbenchNoteDTO, 'tags' | 'pinned' | 'projectId'>>;
 const useNoteEditor = createWorkbenchEditor<WorkbenchNoteDTO, NoteInput>();
 
-export function NotesView({ selectedNoteId, onSelectNote, initialQuery, onExtractMemory }: Props) {
+export function NotesView({ selectedNoteId, onSelectNote, onDeleteNote, initialQuery, onExtractMemory }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const openRecord = useOpenWorkbenchRecord();
   const { data: notes = [] } = useQuery(workbenchNotesQuery());
@@ -51,7 +52,7 @@ export function NotesView({ selectedNoteId, onSelectNote, initialQuery, onExtrac
     if (immediate) editor.flush();
   }
 
-  const projectMap = new Map(projects.map((p) => [p.id, p.name]));
+  const projectName = projects.find((p) => p.id === note?.projectId)?.name ?? C.noProject;
   return (
     <div className={styles.splitPane}>
       <div className={styles.listCol}>
@@ -94,20 +95,24 @@ export function NotesView({ selectedNoteId, onSelectNote, initialQuery, onExtrac
               {C.noNotes}
             </p>
           ) : (
-            notes.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                className={`${styles.listRow} ${current?.id === n.id ? styles.listRowActive : ''}`}
-                onClick={() => onSelectNote(n.id)}
-              >
-                <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className={styles.listRowTitle}>{C.noteName(n.title, n.content)}</span>
-                  {n.pinned && <span className={`${styles.badge} ${styles.badgeAccent}`}>{C.pinned}</span>}
-                </div>
-                <span className={styles.listRowSub}>{n.content.replace(/[#`*]/g, '').slice(0, 64)}</span>
-              </button>
-            ))
+            notes.map((n) => {
+              const body = n.title.trim() ? n.content : n.content.trimStart().replace(/^[^\n]*/, '');
+              const preview = body.trimStart().replace(/[#`*]/g, '').slice(0, 64);
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  className={`${styles.listRow} ${current?.id === n.id ? styles.listRowActive : ''}`}
+                  onClick={() => onSelectNote(n.id)}
+                >
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span className={styles.listRowTitle}>{C.noteName(n.title, n.content)}</span>
+                    {n.pinned && <span className={`${styles.badge} ${styles.badgeAccent}`}>{C.pinned}</span>}
+                  </div>
+                  {preview && <span className={styles.listRowSub}>{preview}</span>}
+                </button>
+              );
+            })
           )}
         </div>
       </div>
@@ -117,12 +122,14 @@ export function NotesView({ selectedNoteId, onSelectNote, initialQuery, onExtrac
         {current && note ? (
           <>
             <div className={styles.detailBar}>
-              <span className="hint">
-                {note.projectId ? (projectMap.get(note.projectId) ?? C.noProject) : C.noProject} ·{' '}
-                {!editor.error && (editor.saving ? C.saving : C.autoSaved)}
+              <span className="hint row grow">
+                <span className="ellipsis" title={projectName}>
+                  {projectName}
+                </span>
+                {!editor.error && <span className="nowrap">· {editor.saving ? C.saving : C.autoSaved}</span>}
               </span>
               <ActionMenu
-                label={C.moreActions}
+                label={C.noteActions}
                 items={[
                   {
                     kind: 'item',
@@ -156,10 +163,11 @@ export function NotesView({ selectedNoteId, onSelectNote, initialQuery, onExtrac
                     label: C.deleteNote,
                     danger: true,
                     onSelect: () => {
-                      deleteNote.mutate(current.id, {
-                        onSuccess: () => {
+                      deleteNote.mutate({
+                        id: current.id,
+                        onDeleted: () => {
                           editor.discard();
-                          onSelectNote(null);
+                          onDeleteNote(current.id);
                         },
                       });
                     },
