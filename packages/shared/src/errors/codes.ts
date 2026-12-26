@@ -227,6 +227,7 @@ export const ErrorCode = {
   WorkbenchTemplateNotFound: 'WORKBENCH_TEMPLATE_NOT_FOUND',
   WorkbenchTemplateBuiltinReadonly: 'WORKBENCH_TEMPLATE_BUILTIN_READONLY',
   WorkbenchReportFinalized: 'WORKBENCH_REPORT_FINALIZED',
+  WorkbenchEditConflict: 'WORKBENCH_EDIT_CONFLICT',
   WorkbenchInvalidPeriod: 'WORKBENCH_INVALID_PERIOD',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -421,6 +422,7 @@ export const ERROR_HTTP_STATUS = {
   [ErrorCode.WorkbenchTemplateNotFound]: 404,
   [ErrorCode.WorkbenchTemplateBuiltinReadonly]: 400,
   [ErrorCode.WorkbenchReportFinalized]: 409,
+  [ErrorCode.WorkbenchEditConflict]: 409,
   [ErrorCode.WorkbenchInvalidPeriod]: 400,
 } as const satisfies Record<ErrorCode, number | null>;
 

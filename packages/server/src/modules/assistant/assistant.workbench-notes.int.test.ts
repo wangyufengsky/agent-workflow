@@ -36,8 +36,12 @@ it('个人笔记允许主会话新建和明确追加，不能借已有 ID 覆写
     expect(card.operationId).toBe(saveWorkbenchNoteOp.id);
     expect(await notes()).toEqual([note]);
     expect((await t.call(confirmAssistantCallOp, { id: card.id })).body.result).toMatchObject({ ok: true });
-    expect(await notes()).toMatchObject([{ id: note.id, content: '人工记录\n\n另作补充' }]);
-    expect((await t.call(saveWorkbenchNoteOp, { ...edit, content: '用户自行修改' })).body.content).toBe('用户自行修改');
+    const appended = await notes();
+    expect(appended).toMatchObject([{ id: note.id, content: '人工记录\n\n另作补充' }]);
+    expect(
+      (await t.call(saveWorkbenchNoteOp, { ...edit, updatedAt: appended[0]?.updatedAt, content: '用户自行修改' })).body
+        .content,
+    ).toBe('用户自行修改');
     expect(await save({ title: '新建', content: '新笔记' })).toMatchObject({ body: { status: 'needs_confirmation' } });
     const pending = (await cards()).find((item) => item.id !== card.id);
     if (!pending) throw new Error('Missing create approval');

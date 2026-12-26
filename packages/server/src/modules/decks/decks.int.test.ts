@@ -389,6 +389,129 @@ describe('PPT', () => {
     });
   });
 
+  it('只提交改过的标题会保留 AI 的最新要点、讲稿和恢复点，版式失效时不写入', async () => {
+    const deck = await made();
+    const page = deck.slides[1];
+    if (!page) throw new Error('Missing slide');
+    const target = { id: deck.id, slideId: page.id };
+    const content = bullets(['只在测试环境开放']);
+    t.fake.enqueue(script().callTool('submit_slide', { page: 2, content, notes: '暂不对外发布' }), WRITER);
+    await work(() => t.call(reviseSlidesOp, { id: deck.id, slideIds: [page.id], instruction: '核对范围' }));
+
+    const title = '退款范围';
+    const saved = await t.call(updateSlideOp, { ...target, content: { layout: SlideLayout.Bullets, title } });
+    expect(saved.status, saved.raw.body).toBe(200);
+    const result = await get(deck.id);
+    expect(result.slides[1]).toMatchObject({
+      id: page.id,
+      content: { ...content, title },
+      notes: '暂不对外发布',
+      hasPrevious: true,
+    });
+    expect(result.slides[0]).toEqual(deck.slides[0]);
+    expect(result.slides[2]).toEqual(deck.slides[2]);
+    expect(
+      (await t.call(updateSlideOp, { ...target, content: { layout: SlideLayout.Cover, title } })).body,
+    ).toMatchObject({ error: { code: ErrorCode.StateTransitionInvalid } });
+    expect((await get(deck.id)).slides).toEqual(result.slides);
+    const restored = await t.call(restoreSlideOp, target);
+    expect(restored.body.slides[1]).toMatchObject({ content: page.content, notes: page.notes, hasPrevious: false });
+  });
+
+  it('允许清空副标题和单独改讲稿，合并后仍按当前版式校验', async () => {
+    const deck = await made();
+    const page = deck.slides[0];
+    if (!page) throw new Error('Missing cover');
+    const target = { id: deck.id, slideId: page.id };
+    const layout = SlideLayout.Cover;
+    expect((await t.call(updateSlideOp, { ...target, content: { layout }, notes: '新讲稿' })).status).toBe(200);
+    expect((await get(deck.id)).slides[0]).toMatchObject({ content: page.content, notes: '新讲稿' });
+    expect((await t.call(updateSlideOp, { ...target, content: { layout, subtitle: null } })).status).toBe(200);
+    const updated = (await get(deck.id)).slides[0];
+    expect(updated?.content).toEqual({ layout, title: cover().title });
+    expect(updated?.notes).toBe('新讲稿');
+    expect((await t.call(updateSlideOp, { ...target, content: { layout, title: '   ' } })).body).toMatchObject({
+      error: { code: ErrorCode.ValidationFailed },
+    });
+    expect((await get(deck.id)).slides[0]).toEqual(updated);
+  });
+
+  it('双栏小标题单独更新，表头与行整项修改，写入前核对每行列数', async () => {
+    const deck = await made();
+    const second = deck.slides[1];
+    const third = deck.slides[2];
+    if (!second || !third) throw new Error('Missing slide');
+    const pair = {
+      layout: SlideLayout.TwoColumn,
+      title: '渠道对比',
+      left: { heading: '线上', bullets: ['按原路返回'] },
+      right: { heading: '线下', bullets: ['由门店处理'] },
+    };
+    const table = {
+      layout: SlideLayout.Table,
+      title: '退款周期',
+      columns: ['渠道', '天数'],
+      rows: [['转账', '2 天']],
+    };
+    t.fake.enqueue(
+      script()
+        .callTool('submit_slide', { page: 2, content: pair })
+        .callTool('submit_slide', { page: 3, content: table }),
+      WRITER,
+    );
+    await work(() => t.call(reviseSlidesOp, { id: deck.id, slideIds: [second.id, third.id], instruction: '补充对比' }));
+    const left = { heading: '原渠道' };
+    const heading = await t.call(updateSlideOp, {
+      id: deck.id,
+      slideId: second.id,
+      content: { layout: SlideLayout.TwoColumn, left },
+    });
+    expect(heading.body.slides[1]?.content).toEqual({ ...pair, left: { ...pair.left, ...left } });
+
+    const target = { id: deck.id, slideId: third.id };
+    const layout = SlideLayout.Table;
+    const columns = ['渠道', '周期', '备注'];
+    for (const content of [
+      { layout, rows: [['汇款', '3 天']] },
+      { layout, columns, rows: table.rows },
+    ]) {
+      const failed = await t.call(updateSlideOp, { ...target, content });
+      expect(failed.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+      expect((await get(deck.id)).slides[2]).toEqual(heading.body.slides[2]);
+    }
+    const rows = [['汇款', '3 天', '节假日顺延']];
+    const saved = await t.call(updateSlideOp, { ...target, content: { layout, columns, rows } });
+    expect(saved.body.slides[2]?.content).toEqual({ ...table, columns, rows });
+  });
+
+  it('助手需要提交完整内容与讲稿，残缺的整页请求不会进入审批或写库', async () => {
+    const deck = await made();
+    const slide = deck.slides[1];
+    if (!slide) throw new Error('Missing slide');
+    const target = { id: deck.id, slideId: slide.id };
+    const {
+      body: { id },
+    } = await t.call(createConversationOp, {});
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+    t.fake.enqueue(
+      script()
+        .callDeferredTool('decks_updateSlide', {
+          ...target,
+          content: { layout: SlideLayout.Bullets, title: '只有标题' },
+          notes: '新讲稿',
+        })
+        .callDeferredTool('decks_updateSlide', { ...target, content: bullets(['缺少讲稿']) }),
+    );
+    await t.call(sendAssistantMessageOp, {
+      id,
+      text: '按结论改第二页',
+      context: { page: AssistantPage.PptDeck, params: { deckId: deck.id, slideId: slide.id } },
+    });
+    expect((await idle).pendingConfirmationIds).toHaveLength(0);
+    expect(t.fake.toolCalls.slice(-2).map((call) => call.isError)).toEqual([true, true]);
+    expect((await get(deck.id)).slides).toEqual(deck.slides);
+  });
+
   it('助手提交整页内容也能恢复修改前已保存的内容和讲稿', async () => {
     const deck = await made();
     const page = deck.slides[1];

@@ -137,7 +137,7 @@
 | `tomorrow_suggestions_json` | TEXT | NOT NULL DEFAULT `'[]'` | [明日计划](#tomorrow)的 `{ text, todoId? }[]`，沿用原列 |
 | `source_conversation_id` | TEXT | NULL → `assistant_conversations.id` ON DELETE SET NULL | 自然语言请求的真实来源会话。按钮和定时不关联聊天 |
 | `trigger` | TEXT | NOT NULL | `manual`、`agent`、`schedule`，记录整理来源 |
-| `manually_edited`（59 PR 2） | INTEGER | NOT NULL | `manuallyEdited`。手工编辑后置为真，历史稿保留为受保护稿。新生成且未手改的草稿为假 |
+| `manually_edited`（59 PR 2） | INTEGER | NOT NULL DEFAULT true | `manuallyEdited`。手工编辑后置为真，历史稿保留为受保护稿。新生成且未手改的草稿为假 |
 | `evidence_at`（59 PR 3） | INTEGER | 可空 | `evidenceAt`，本次跨项目取证的开始时间，随成功结果写入。没有可靠起点时不自动重写 |
 | `created_at` / `updated_at` | INTEGER | NOT NULL | 创建与更新时间 |
 
@@ -207,6 +207,7 @@ aw-workbench-export/
 | `WORKBENCH_TEMPLATE_NOT_FOUND` | 404 | 模板不存在 |
 | `WORKBENCH_TEMPLATE_BUILTIN_READONLY` | 400 | 试图修改或删除内置模板（引导复制为自定义模板） |
 | `WORKBENCH_REPORT_FINALIZED` | 409 | 试图直接覆盖已定稿报告 |
+| `WORKBENCH_EDIT_CONFLICT` | 409 | 写入版本落后于当前记录，或试图未核对版本就覆盖人工稿 |
 | `WORKBENCH_INVALID_PERIOD` | 400 | 日期格式非法或 `periodStart > periodEnd` |
 
 ---
@@ -330,10 +331,10 @@ aw-workbench-export/
 | 对象 | 现有接口 | 59 的行为要求 |
 | --- | --- | --- |
 | 工作日、活动、检索 | `GET /day`、`GET /activity`、`GET /search` | 依据、过滤与定位使用同一对象标识 |
-| 工作志 | `PUT /journals/:date`、`POST /journals/:date/append` | 手工替换与明确追加分开处理 |
+| 工作志 | `PUT /journals/:date`、`POST /journals/:date/append` | 正文按 `updatedAt` 替换。排除活动只提交一项，明确追加每次保留 |
 | 待办 | `GET /todos`、`POST /todos/upsert`、`POST /todos/carry-over`、`DELETE /todos/:id` | 顺延保留原 ID 及项目、会话和任务关联 |
-| 笔记 | `GET /notes`、`POST /notes/save`、`DELETE /notes/:id` | 空标题可保存。助手对已有笔记只追加 |
-| 报告 | `GET /reports`、`GET /reports/:id`、`PATCH /reports/:id`、`DELETE /reports/:id` | 手工编辑自动保存，预览不写入 |
+| 笔记 | `GET /notes`、`POST /notes/save`、`DELETE /notes/:id` | 页面按 `updatedAt` 保存已有笔记，空标题可保存。助手对已有笔记只追加 |
+| 报告 | `GET /reports`、`GET /reports/:id`、`PATCH /reports/:id`、`DELETE /reports/:id` | 手工编辑按 `updatedAt` 自动保存，预览不写入 |
 | 整理和写草稿 | `POST /reports/generate`、`POST /reports/draft` | 前者发起页面整理，后者保存助手给出的草稿。成功只返回已保存的报告 |
 | 定稿和退回 | `POST /reports/:id/finalize`、`POST /reports/:id/reopen` | 状态转换遵守 §4.2 |
 | 模板 | `GET /templates`、`POST /templates/upsert`、`DELETE /templates/:id` | 内置只读，修改偏好可创建自定义模板 |

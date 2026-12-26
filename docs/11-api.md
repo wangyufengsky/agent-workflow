@@ -647,7 +647,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 | PUT | `/decks/:id/outline` | `decks.updateOutline` | write | `{ slides: [{ id?, layout, title, points }] }`：整体替换；已确认 409 |
 | POST | `/decks/:id/generate` | `decks.generate` | write | `{ model? }`：第一次调用时确认大纲，制作全部未制作的页（也用于继续制作）；没有未制作的页 409 |
 | POST | `/decks/:id/revise` | `decks.reviseSlides` | write | `{ slideIds, instruction, model? }`：页面必须都已制作 |
-| PUT | `/decks/:id/slides/:slideId` | `decks.updateSlide` | write | `{ content, notes }`：手动修改，按 `slideContentSchema` 校验 |
+| PATCH | `/decks/:id/slides/:slideId` | `decks.updateSlide` | write | `{ content: { layout, ...改过的字段 }, notes? }`。省略的字段保留当前值。列表整项提交，表格同时提交 `columns` 和 `rows`。用 `null` 删除副标题、图注或署名，用空串清除讲稿。页面未制作或版式已变时返回 409。空修改、版式外的字段或合入后不符合 `slideContentSchema` 时返回 400 |
 | POST | `/decks/:id/slides/:slideId/restore` | `decks.restoreSlide` | write | 恢复 AI 最近一次修改之前的内容；没有上一版 409 |
 | POST | `/decks/:id/slides` | `decks.insertSlide` | write | `{ afterSlideId?, layout, title, points, model? }`：加一页并只让 AI 做这一页（制作阶段） |
 | POST | `/decks/:id/slides/:slideId/move` | `decks.moveSlide` | write | `{ toSeq }` |
@@ -888,6 +888,20 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 `POST /tasks` 选择 `perf_optimize` 时必须提交 `performanceOptimization: { rounds, paths, cases }`。轮数为正整数，`paths` 为非空 Git 相对路径 glob 列表，`cases` 为可空数组，每项用 `{taskId, executionId}` 指定一次已执行的修订和对应环境，或用 `{taskId, caseId, version}` 指定同项目已保存的修订。后一种沿用来源任务的测试目标和最近一次准备就绪的配置，首次运行按原有项目或模块配置准备。任务详情返回轮数、允许路径和选中的执行，结果附带基线和候选各轮的指标、退出码、归档名及行为结论。
 
 `POST /tasks/:id/reverify-performance` 从范围验收失败或待交付状态重新验证。请求可带 `paths`，平台将其追加到允许列表。范围不符时交付返回失败及 `outside`，候选提交与最近测量不符时也必须重新验证才能交付。
+
+## 个人工作台编辑（58 §8，59 §4.2）
+
+以下操作均以 `/workbench` 为前缀。成功返回已存记录和新的 `updatedAt`。提交的版本过期时返回 409 `WORKBENCH_EDIT_CONFLICT`，页面重新读取当前记录供核对。已定稿的正文和模板保持只读。
+
+| 方法及路径 | 操作 |
+| --- | --- |
+| `PUT /journals/:date` | 提交 `{ content, updatedAt }` 替换正文（首次为 0），或单独提交 `{ activity: { key, excluded } }` 改一条活动 |
+| `POST /journals/:date/append` | 将 `{ content, heading? }` 追加到最新正文。每次明确追加都保留 |
+| `POST /notes/save` | 无 ID 时创建，允许空标题。页面编辑已有笔记时提交 ID、标题、正文和 `updatedAt`，可一并修改项目、标签、置顶。对已有笔记的 `append: true` 只追加正文 |
+| `PATCH /reports/:id` | 提交 `updatedAt` 和修改字段。标题或正文修改与设置 `manuallyEdited` 在同一事务完成 |
+| `POST /reports/draft` | 写已有草稿需要 `id` 和读取时的 `updatedAt`，人工稿的助手操作沿用单次确认，执行时再核对版本。只改正文时保留未提交的依据和明日建议 |
+| `POST /reports/generate` | 页面重排指定 `reportId` 时提交所见版本 `updatedAt`，覆盖人工稿前须确认。写回再次核对版本 |
+| `POST /reports/:id/finalize` | 页面先等保存成功，再提交该版 `updatedAt`。助手沿用已有定稿确认 |
 
 ## 日常工作台（50 · 01–06）
 

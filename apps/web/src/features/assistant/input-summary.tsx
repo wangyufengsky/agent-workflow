@@ -12,6 +12,7 @@ import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { z } from 'zod';
 import { CONFIRMATION_COPY, INPUT_REF_LABEL } from '../../copy/assistant.ts';
+import { formatDateTime } from '../../copy/common.ts';
 import { FUNCTIONAL_TEST_COPY } from '../../copy/functional-testing.ts';
 import { INPUT_FIELD_LABEL, INPUT_VALUE_LABEL } from '../../copy/operations.ts';
 import { frequencyText } from '../../copy/schedules.ts';
@@ -38,7 +39,7 @@ const idsSchema = z.union([z.string().transform((id) => [id]), z.array(z.string(
 /** A scalar in words; objects (a plan, a workflow definition) stay JSON. */
 function valueText(field: string, value: unknown): string | undefined {
   if (typeof value === 'boolean') return value ? CONFIRMATION_COPY.yes : CONFIRMATION_COPY.no;
-  if (typeof value === 'number') return String(value);
+  if (typeof value === 'number') return field === 'updatedAt' ? formatDateTime(value) : String(value);
   if (typeof value === 'string') {
     const labels = Object.hasOwn(INPUT_VALUE_LABEL, field) ? INPUT_VALUE_LABEL[field] : undefined;
     return labels && Object.hasOwn(labels, value) ? labels[value] : value;

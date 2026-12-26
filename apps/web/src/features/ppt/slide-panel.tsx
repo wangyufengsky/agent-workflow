@@ -122,7 +122,14 @@ export function SlidePanel({
         <p className="hint">{making ? C.pageMaking : C.pageNotMade}</p>
       ) : (
         <>
-          <SlideFields id={deck.id} slideId={slide.id} content={content} notes={slide.notes} disabled={busy} />
+          <SlideFields
+            id={deck.id}
+            slideId={slide.id}
+            updatedAt={slide.updatedAt}
+            content={content}
+            notes={slide.notes}
+            disabled={busy}
+          />
           <AskAi deck={deck} slide={slide} model={model} busy={busy} overflow={overflow} />
           {slide.hasPrevious && (
             <Button

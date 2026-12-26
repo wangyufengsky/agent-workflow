@@ -212,6 +212,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await tab(presentation.title).click();
     await expectDraft(deck);
     await deck.getByRole('button', { name: '保存本页' }).click();
+    await expect(deck.getByLabel('标题', { exact: true })).toHaveCount(0);
     await expect(deck.getByTestId('slide-canvas')).toContainText(amended);
     await expect(deck.getByTestId('slide-canvas')).toContainText(summary);
     evidence.material = await current.material(knowledge.id, presentation.id);

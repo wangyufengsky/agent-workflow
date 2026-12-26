@@ -1,19 +1,22 @@
 import {
   type WorkbenchActivityItemDTO,
+  type WorkbenchJournalDTO,
   type WorkbenchReportDTO,
   type WorkbenchTemplateDTO,
   WorkbenchTodoPriority,
   WorkbenchTodoStatus,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
-import { createDebouncedSaver, reconcileRemoteText } from './debounced-save.ts';
+import { EditFailure } from './edit-failure.tsx';
+import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import {
   useAppendJournal,
@@ -38,6 +41,8 @@ type Props = {
   onToast(msg: string): void;
 };
 
+const useJournalEditor = createWorkbenchEditor<WorkbenchJournalDTO, string>();
+
 export function TodayView({
   date,
   onDateChange,
@@ -50,7 +55,8 @@ export function TodayView({
   onSendTodoToAgent,
   onToast,
 }: Props) {
-  const { data: day } = useQuery(workbenchDayQuery(date));
+  const dayQuery = useQuery(workbenchDayQuery(date));
+  const day = dayQuery.data;
   const { data: projects = [] } = useQuery(projectsQuery);
   const saveJournal = useSaveJournal();
   const appendJournal = useAppendJournal();
@@ -59,93 +65,21 @@ export function TodayView({
   const deleteTodo = useDeleteTodo();
 
   const [newTodo, setNewTodo] = useState('');
-  const [journalDraft, setJournalDraft] = useState('');
   const [carryDismissed, setCarryDismissed] = useState(false);
   const [projectFilter, setProjectFilter] = useState('all');
   const [slashOpen, setSlashOpen] = useState(false);
   const [syncTomorrow, setSyncTomorrow] = useState(true);
-  const [hasPendingSave, setHasPendingSave] = useState(false);
-  const [loadedDate, setLoadedDate] = useState('');
-  const lastLoadedDate = useRef('');
-  const lastSyncedRef = useRef<{ date: string; updatedAt: number; content: string } | null>(null);
-  const submittedContentsRef = useRef<Set<string>>(new Set());
-  const journalDraftRef = useRef(journalDraft);
-  journalDraftRef.current = journalDraft;
-  const mutateJournalRef = useRef(saveJournal.mutate);
-  mutateJournalRef.current = saveJournal.mutate;
-  const saverRef = useRef(
-    createDebouncedSaver<{ date: string; content: string }>((payload) => {
-      setHasPendingSave(false);
-      submittedContentsRef.current.add(payload.content);
-      mutateJournalRef.current(payload);
-    }, 450),
+  const setActivity = useSaveJournal();
+  const editor = useJournalEditor(date, day?.journal, (content, updatedAt) =>
+    saveJournal.mutateAsync({ date, content, updatedAt }),
   );
-
-  const journalReady = day !== undefined && day.date === date && loadedDate === date;
-
-  function flushJournalSave() {
-    if (saverRef.current.flush()) setHasPendingSave(false);
-  }
-
-  useEffect(() => {
-    if (!day || day.date !== date) return;
-    if (lastLoadedDate.current !== day.date) {
-      if (lastLoadedDate.current) saverRef.current.flush();
-      submittedContentsRef.current.clear();
-      setHasPendingSave(false);
-      setJournalDraft(day.journal.content);
-      setCarryDismissed(false);
-      lastLoadedDate.current = day.date;
-      setLoadedDate(day.date);
-      lastSyncedRef.current = {
-        date: day.date,
-        updatedAt: day.journal.updatedAt,
-        content: day.journal.content,
-      };
-      return;
-    }
-    const prev = lastSyncedRef.current;
-    if (prev && (day.journal.updatedAt !== prev.updatedAt || day.journal.content !== prev.content)) {
-      const hasLocalEdit = saverRef.current.isPending() || saveJournal.isPending;
-      const isSelfEcho = submittedContentsRef.current.delete(day.journal.content);
-      const res = reconcileRemoteText(
-        journalDraftRef.current,
-        prev.content,
-        day.journal.content,
-        hasLocalEdit,
-        isSelfEcho,
-      );
-      lastSyncedRef.current = {
-        date: day.date,
-        updatedAt: day.journal.updatedAt,
-        content: day.journal.content,
-      };
-      if (res.nextDraft !== journalDraftRef.current) {
-        setJournalDraft(res.nextDraft);
-        if (res.needsResave) {
-          setHasPendingSave(true);
-          saverRef.current.schedule({ date: day.date, content: res.nextDraft });
-        }
-      }
-    }
-  }, [day, date, saveJournal.isPending]);
-
-  useEffect(
-    () => () => {
-      saverRef.current.flush();
-    },
-    [],
-  );
-
-  function scheduleJournalSave(nextText: string) {
-    if (!journalReady || !day) return;
-    setJournalDraft(nextText);
-    setHasPendingSave(true);
-    saverRef.current.schedule({ date: day.date, content: nextText });
-  }
+  const journalDraft = editor.value ?? day?.journal.content ?? '';
+  const journalReady = day?.date === date;
 
   function changeDate(nextDate: string) {
-    flushJournalSave();
+    editor.flush();
+    setCarryDismissed(false);
+    setSlashOpen(false);
     onDateChange(nextDate);
   }
 
@@ -158,18 +92,12 @@ export function TodayView({
     };
     const next = `${journalDraft.replace(/\/$/, '')}${snippets[kind]}\n`;
     setSlashOpen(false);
-    scheduleJournalSave(next);
+    editor.edit(next);
   }
 
   function toggleActivityExcluded(item: WorkbenchActivityItemDTO) {
     if (!journalReady || !day) return;
-    saverRef.current.cancel();
-    setHasPendingSave(false);
-    const set = new Set(day.journal.excludedActivityKeys);
-    if (set.has(item.key)) set.delete(item.key);
-    else set.add(item.key);
-    submittedContentsRef.current.add(journalDraft);
-    saveJournal.mutate({ date: day.date, content: journalDraft, excludedActivityKeys: [...set] });
+    setActivity.mutate({ date, activity: { key: item.key, excluded: !item.excluded } });
   }
 
   const todos = day?.todos ?? [];
@@ -275,10 +203,15 @@ export function TodayView({
                         kind: 'item',
                         label: C.appendToJournal,
                         onSelect: () => {
-                          appendJournal.mutate({ date, content: draftReport.content });
-                          lastLoadedDate.current = '';
-                          onCloseDraft();
-                          onToast(C.toastSaved);
+                          appendJournal.mutate(
+                            { date, content: draftReport.content },
+                            {
+                              onSuccess: () => {
+                                onCloseDraft();
+                                onToast(C.toastSaved);
+                              },
+                            },
+                          );
                         },
                       },
                       { kind: 'item', label: C.closeDraft, onSelect: onCloseDraft },
@@ -374,8 +307,15 @@ export function TodayView({
           <section>
             <div className={styles.secLabel}>
               <span>{C.journalTitle}</span>
-              <span>{saveJournal.isPending || hasPendingSave ? C.saving : C.autoSaved}</span>
+              {journalReady && !editor.error && <span>{editor.saving ? C.saving : C.autoSaved}</span>}
             </div>
+            <EditFailure
+              error={editor.error}
+              latest={dayQuery.isFetching || dayQuery.isError ? undefined : day?.journal.content}
+              retry={editor.retry}
+            />
+            {dayQuery.isError && <ErrorState error={dayQuery.error} onRetry={() => void dayQuery.refetch()} />}
+            {appendJournal.isError && <ErrorState error={appendJournal.error} />}
             {slashOpen && (
               <div className={styles.slashBar} role="menu" aria-label={C.slashHeading}>
                 <span className="hint">{C.slashHeading}</span>
@@ -395,10 +335,10 @@ export function TodayView({
               className={styles.journalArea}
               value={journalReady ? journalDraft : ''}
               disabled={!journalReady}
-              onBlur={flushJournalSave}
+              onBlur={editor.flush}
               onChange={(e) => {
                 const value = e.target.value;
-                scheduleJournalSave(value);
+                editor.edit(value);
                 if (value.endsWith('/') && (value.length === 1 || /[\s\n]\/$/.test(value))) {
                   setSlashOpen(true);
                 } else if (slashOpen) {
@@ -431,6 +371,7 @@ export function TodayView({
               ))}
             </select>
           </div>
+          {setActivity.isError && <ErrorState error={setActivity.error} />}
           {shownActivities.length === 0 ? (
             <p className="hint">{C.noActivity}</p>
           ) : (
@@ -453,13 +394,18 @@ export function TodayView({
                           if (!journalReady || !day) return;
                           const line = `- [${item.time}] ${item.title}`;
                           const next = journalDraft.trim() ? `${journalDraft.trimEnd()}\n${line}` : line;
-                          scheduleJournalSave(next);
+                          editor.edit(next);
                           onToast(C.toastCited);
                         }}
                       >
                         {C.cite}
                       </button>
-                      <button type="button" className={styles.tlMiniBtn} onClick={() => toggleActivityExcluded(item)}>
+                      <button
+                        type="button"
+                        className={styles.tlMiniBtn}
+                        disabled={setActivity.isPending}
+                        onClick={() => toggleActivityExcluded(item)}
+                      >
                         {item.excluded ? C.restoreInclude : C.exclude}
                       </button>
                     </div>

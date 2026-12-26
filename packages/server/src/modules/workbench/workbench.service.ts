@@ -3,8 +3,12 @@ import {
   AppError,
   BUILTIN_WORKBENCH_TEMPLATES,
   ErrorCode,
+  type SaveWorkbenchJournal,
+  type SaveWorkbenchNote,
+  type SaveWorkbenchReportDraft,
   ServerEventType,
   transition,
+  type UpdateWorkbenchReport,
   type WorkbenchActivityResponse,
   type WorkbenchDayResponse,
   type WorkbenchEvidenceItemDTO,
@@ -174,6 +178,23 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     return row;
   }
 
+  // 同一毫秒的两次写入也必须能用原有时间戳区分先后。
+  const nextUpdate = (row: { updatedAt: number }) => Math.max(deps.clock.now(), row.updatedAt + 1);
+
+  function assertVersion(row: { updatedAt: number }, updatedAt: number | undefined) {
+    if (updatedAt !== row.updatedAt) throw new AppError(ErrorCode.WorkbenchEditConflict, 'This record has changed');
+  }
+
+  function writeJournal(date: string, change: (row: WorkbenchJournalDTO) => void): WorkbenchJournalDTO {
+    return deps.unit.transact(() => {
+      const row = getJournal(date);
+      change(row);
+      const saved = repo.upsertJournal(date, row.content, row.excludedActivityKeys, nextUpdate(row));
+      publishUpdated('journal', { date });
+      return saved;
+    });
+  }
+
   const service = {
     setAiRunner(runner: WorkbenchAiReportRunner | null) {
       aiRunner = runner;
@@ -185,26 +206,25 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
 
     getJournal,
 
-    saveJournal(input: {
-      date: string;
-      content: string;
-      excludedActivityKeys?: string[] | undefined;
-    }): WorkbenchJournalDTO {
-      const existing = repo.getJournal(input.date);
-      const excluded = input.excludedActivityKeys ?? existing?.excludedActivityKeys ?? [];
-      const saved = deps.unit.transact(() => {
-        const row = repo.upsertJournal(input.date, input.content, excluded, deps.clock.now());
-        publishUpdated('journal', { date: input.date });
-        return row;
+    saveJournal(input: SaveWorkbenchJournal): WorkbenchJournalDTO {
+      return writeJournal(input.date, (row) => {
+        if (input.activity) {
+          const keys = new Set(row.excludedActivityKeys);
+          if (input.activity.excluded) keys.add(input.activity.key);
+          else keys.delete(input.activity.key);
+          row.excludedActivityKeys = [...keys];
+        } else if (input.content !== undefined) {
+          assertVersion(row, input.updatedAt);
+          row.content = input.content;
+        }
       });
-      return saved;
     },
 
     appendJournal(input: { date: string; content: string; heading?: string | undefined }): WorkbenchJournalDTO {
-      const existing = repo.getJournal(input.date);
-      const block = input.heading ? `### ${input.heading}\n${input.content.trim()}` : input.content.trim();
-      const next = existing?.content.trim() ? `${existing.content.trimEnd()}\n\n${block}` : block;
-      return service.saveJournal({ date: input.date, content: next });
+      return writeJournal(input.date, (row) => {
+        const block = input.heading ? `### ${input.heading}\n${input.content}` : input.content;
+        row.content = row.content.trim() ? `${row.content.trimEnd()}\n\n${block}` : block;
+      });
     },
 
     listTodos(
@@ -318,17 +338,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       return repo.listNotes(filter);
     },
 
-    saveNote(input: {
-      id?: string | undefined;
-      title: string;
-      content: string;
-      tags?: string[] | undefined;
-      projectId?: string | null | undefined;
-      pinned?: boolean | undefined;
-      sourceType?: WorkbenchNoteSource | undefined;
-      sourceId?: string | null | undefined;
-      append?: boolean | undefined;
-    }): WorkbenchNoteDTO {
+    saveNote(input: SaveWorkbenchNote): WorkbenchNoteDTO {
       const now = deps.clock.now();
       return deps.unit.transact(() => {
         if (!input.id) {
@@ -349,19 +359,22 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         }
         const current = repo.getNote(input.id);
         if (!current) throw new AppError(ErrorCode.WorkbenchNoteNotFound, 'Note not found', { id: input.id });
-        const nextContent =
-          input.append && current.content.trim()
-            ? `${current.content.trimEnd()}\n\n${input.content.trim()}`
-            : input.content;
+        if (!input.append) assertVersion(current, input.updatedAt);
         const updated = repo.updateNote(current.id, {
-          title: input.title,
-          content: nextContent,
-          ...(input.tags === undefined ? {} : { tags: input.tags }),
-          ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
-          ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
-          ...(input.sourceType === undefined ? {} : { sourceType: input.sourceType }),
-          ...(input.sourceId === undefined ? {} : { sourceId: input.sourceId }),
-          updatedAt: now,
+          ...(input.append
+            ? {
+                content: current.content.trim()
+                  ? `${current.content.trimEnd()}\n\n${input.content.trim()}`
+                  : input.content,
+              }
+            : {
+                title: input.title,
+                content: input.content,
+                ...(input.tags === undefined ? {} : { tags: input.tags }),
+                ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+                ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+              }),
+          updatedAt: nextUpdate(current),
         });
         publishUpdated('note', { id: updated.id });
         return updated;
@@ -514,26 +527,15 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
 
     getReport,
 
-    saveReportDraft(input: {
-      id?: string | undefined;
-      kind: WorkbenchReportKind;
-      periodStart: string;
-      periodEnd: string;
-      title: string;
-      templateId: string;
-      content: string;
-      evidence?: WorkbenchEvidenceItemDTO[] | undefined;
-      tomorrowSuggestions?: string[] | undefined;
-      sourceConversationId?: string | null | undefined;
-      trigger?: WorkbenchReportTrigger | undefined;
-    }): WorkbenchReportDTO {
+    saveReportDraft(input: SaveWorkbenchReportDraft): WorkbenchReportDTO {
       assertValidPeriod(input.periodStart, input.periodEnd);
       const tpl = getTemplate(input.templateId);
       const now = deps.clock.now();
       return deps.unit.transact(() => {
         let saved: WorkbenchReportDTO;
         if (input.id) {
-          assertEditableReport(input.id);
+          const current = assertEditableReport(input.id);
+          assertVersion(current, input.updatedAt);
           saved = repo.updateReport(input.id, {
             kind: input.kind,
             periodStart: input.periodStart,
@@ -542,11 +544,11 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
             templateId: tpl.id,
             templateName: tpl.name,
             content: input.content,
-            evidence: input.evidence ?? [],
-            tomorrowSuggestions: input.tomorrowSuggestions ?? [],
+            evidence: input.evidence ?? current.evidence,
+            tomorrowSuggestions: input.tomorrowSuggestions ?? current.tomorrowSuggestions,
             ...(input.sourceConversationId === undefined ? {} : { sourceConversationId: input.sourceConversationId }),
             trigger: input.trigger ?? WorkbenchReportTrigger.Agent,
-            updatedAt: now,
+            updatedAt: nextUpdate(current),
           });
         } else {
           saved = repo.insertReport({
@@ -558,6 +560,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
             templateId: tpl.id,
             templateName: tpl.name,
             status: WorkbenchReportStatus.Draft,
+            manuallyEdited: false,
             content: input.content,
             evidence: input.evidence ?? [],
             tomorrowSuggestions: input.tomorrowSuggestions ?? [],
@@ -576,30 +579,28 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       });
     },
 
-    updateReport(input: {
-      id: string;
-      title?: string | undefined;
-      content?: string | undefined;
-      tomorrowSuggestions?: string[] | undefined;
-    }): WorkbenchReportDTO {
+    updateReport({ id, updatedAt, ...patch }: UpdateWorkbenchReport): WorkbenchReportDTO {
       return deps.unit.transact(() => {
-        getReport(input.id);
-        const updated = repo.updateReport(input.id, {
-          ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.content === undefined ? {} : { content: input.content }),
-          ...(input.tomorrowSuggestions === undefined ? {} : { tomorrowSuggestions: input.tomorrowSuggestions }),
-          updatedAt: deps.clock.now(),
+        const current = assertEditableReport(id);
+        assertVersion(current, updatedAt);
+        const updated = repo.updateReport(id, {
+          ...(patch.title === undefined ? {} : { title: patch.title }),
+          ...(patch.content === undefined ? {} : { content: patch.content }),
+          ...(patch.tomorrowSuggestions === undefined ? {} : { tomorrowSuggestions: patch.tomorrowSuggestions }),
+          manuallyEdited: current.manuallyEdited || patch.title !== undefined || patch.content !== undefined,
+          updatedAt: nextUpdate(current),
         });
-        publishUpdated('report', { id: updated.id });
+        publishUpdated('report', { id });
         return updated;
       });
     },
 
-    finalizeReport(id: string): WorkbenchReportDTO {
+    finalizeReport(id: string, updatedAt?: number): WorkbenchReportDTO {
       return deps.unit.transact(() => {
         const current = getReport(id);
+        if (updatedAt !== undefined) assertVersion(current, updatedAt);
         const next = transition(workbenchReportMachine, current.status, WorkbenchReportEvent.Finalize);
-        const updated = repo.updateReport(id, { status: next, updatedAt: deps.clock.now() });
+        const updated = repo.updateReport(id, { status: next, updatedAt: nextUpdate(current) });
         publishUpdated('report', { id });
         return updated;
       });
@@ -609,7 +610,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       return deps.unit.transact(() => {
         const current = getReport(id);
         const next = transition(workbenchReportMachine, current.status, WorkbenchReportEvent.Reopen);
-        const updated = repo.updateReport(id, { status: next, updatedAt: deps.clock.now() });
+        const updated = repo.updateReport(id, { status: next, updatedAt: nextUpdate(current) });
         publishUpdated('report', { id });
         return updated;
       });
@@ -654,14 +655,16 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         periodEnd: string;
         templateId?: string | undefined;
         reportId?: string | undefined;
+        updatedAt?: number | undefined;
         projectIds?: string[] | undefined;
         useAi?: boolean | undefined;
       },
       trigger: WorkbenchReportTrigger = WorkbenchReportTrigger.Manual,
     ): Promise<WorkbenchReportDTO> {
       assertValidPeriod(input.periodStart, input.periodEnd);
-      if (input.reportId) {
-        const existing = assertEditableReport(input.reportId);
+      const existing = input.reportId ? assertEditableReport(input.reportId) : undefined;
+      if (existing) {
+        if (existing.manuallyEdited || input.updatedAt !== undefined) assertVersion(existing, input.updatedAt);
         if (existing.periodStart !== input.periodStart || existing.periodEnd !== input.periodEnd) {
           throw new AppError(ErrorCode.ValidationFailed, 'Cannot regenerate a report with a different period', {
             id: input.reportId,
@@ -726,7 +729,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       }
 
       return service.saveReportDraft({
-        ...(input.reportId ? { id: input.reportId } : {}),
+        ...(existing ? { id: existing.id, updatedAt: existing.updatedAt } : {}),
         kind: input.kind === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly,
         periodStart: input.periodStart,
         periodEnd: input.periodEnd,

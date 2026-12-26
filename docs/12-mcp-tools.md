@@ -745,7 +745,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 [56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。委派停下来等发起会话答复时另标 `waitingForReply: true`，不计入用户审批数。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
 
-缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。需要按原文填写或先确认整页具体措辞时，用 `decks_updateSlide` 提交完整内容和讲稿，同样保留上一次保存的版本。未预授权且采用询问模式时，原审批卡展示本次请求。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
+缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。需要按原文填写或先确认整页具体措辞时，用 `decks_updateSlide` 提交完整的 `content` 和 `notes`，同样保留上一次保存的版本。只提交修改字段的接口限手工编辑，主助手仍需完整说明整页改动。未预授权且采用询问模式时，原审批卡展示本次请求。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。
 
@@ -818,7 +818,9 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ### 委派业务对象
 
-个人工作台在主会话通过 `aw-workbench` 的三个主题按需提供 17 项操作，见 [58 §6](58-personal-workbench.md)。工作志、待办、笔记、报告、模板和活动检索跨项目。委派不会获得目录、方法或参数，使用已知名称调用仍拒绝。主会话沿用具体业务操作的确认，网页专用操作不进入助手目录。`workbench_saveNote` 未提供 `id` 时为新建，指定 `id` 时要求显式 `append: true`。省略或设为 `false` 返回 `VALIDATION_FAILED` 和 `append` 字段提示，旧确认执行时复核。网页编辑沿用原操作。
+`workbench_saveReportDraft` 更新已有草稿时带上 `workbench_getReport` 或列表中读到的 `id` 和 `updatedAt`。服务端根据原稿判断是否需要本次确认。人工修订稿即使曾允许写入普通草稿，也要由用户确认这一份修改。确认后若原稿又有变更，本次写入失败，原文保留。
+
+个人工作台在主会话通过 `aw-workbench` 的三个主题按需提供 17 项操作，见 [58 §6](58-personal-workbench.md)。工作志、待办、笔记、报告、模板和活动检索跨项目。委派不会获得目录、方法或参数，使用已知名称调用仍拒绝。主会话沿用具体业务操作的确认，网页专用操作不进入助手目录。`workbench_saveNote` 未提供 `id` 时为新建，指定 `id` 时要求显式 `append: true`。省略或设为 `false` 返回 `VALIDATION_FAILED` 和 `append` 字段提示，旧确认执行时复核。追加只写最新正文，保留原题、标签和归属。网页编辑已有笔记和定稿报告时传入的版本参数 `updatedAt` 不进入助手参数。
 
 子会话只能按获准项目列举、读取或操作业务对象。项目集合、批量动作、待办、统计与专业资料遵守同一归属判断，分页和聚合先筛选。单纯引用冻结材料校验来源对象，继续运行和现场文件证据还要复核工作区和权限上限。无项目文稿只认本会话创建关联。共享数据库连接可按项目授权读取，管理共享连接需回到数据库页。
 

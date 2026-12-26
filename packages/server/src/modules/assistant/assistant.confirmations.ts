@@ -20,6 +20,7 @@ import {
   replaceRequirementsOp,
   ServerEventType,
   saveWorkbenchNoteOp,
+  saveWorkbenchReportDraftOp,
   startGitReviewOp,
   transition,
 } from '@aw/shared';
@@ -61,6 +62,7 @@ export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & 
   settings: SettingsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
   decks: Pick<DecksService, 'materialProject'>;
+  workbench: Pick<import('../workbench/index.ts').WorkbenchService, 'getReport'>;
   gitReviews: Pick<GitReviewsService, 'get'>;
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
@@ -195,14 +197,17 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         ? conversations.delegationSignal(conversationId, origin.opencodeSessionId)
         : undefined;
       const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
-      const input = await operationTarget(
-        deps.db,
-        conversations.development,
-        deps.decks,
-        origin,
-        impl.contract,
-        scoped,
-      );
+      let input = await operationTarget(deps.db, conversations.development, deps.decks, origin, impl.contract, scoped);
+      // 复核原稿是否受保护，版本仍取助手实际读到的那一份，审批等待期间不可推进。
+      if (operationId === saveWorkbenchReportDraftOp.id && typeof input.id === 'string') {
+        const report = deps.workbench.getReport(input.id);
+        if (input.updatedAt !== report.updatedAt)
+          throw new AppError(
+            ErrorCode.WorkbenchEditConflict,
+            'Read the current report and pass its updatedAt before revising',
+          );
+        if (report.manuallyEdited) input = { ...input, manuallyEdited: true };
+      }
       const { risk, requiresGrant } = policy(conversationId, impl.contract, input);
       const sourceSeq = conversations.requestSource(conversationId);
       const approval = await checkouts.capture(origin, impl.contract, input);

@@ -1143,6 +1143,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...(config.nodeEnv === 'production' ? [] : debug.operations),
   ];
   const assistant = createAssistantModule({
+    workbench: workbench.service,
     insights: insights.service,
     databases: databases.service,
     pruneTargets: repository.service.pruneTargets,

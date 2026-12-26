@@ -131,7 +131,7 @@
 - **左侧缩略图栏**：每页一个真实渲染的缩略图；制作中的页显示「正在制作」、尚未制作的页显示标题占位；上移 / 下移 / 删除、「加一页」（填标题与要点，AI 只做这一页）。文字放不下的页（§5.4）角上有提示图标。
 - **中间预览**：当前页按 16:9 缩放到可用宽度；`←` `→` 翻页；往下编辑本页字段与讲稿时预览固定在可视区（sticky）。窗口窄于 1280 时（最小 1024）缩略图改为预览上方的一行横向滚动、右侧面板 260px，把宽度让给预览；缩略图按按钮内剩下的宽度渲染，不越过选中边框。
 - **右侧「这一页」面板**：
-  - **内容**：按该页版式的字段逐项编辑（标题、要点、两栏、卡片、步骤、数字、表格、代码、引言，§5.1），编辑时输入框保留原样输入的文字（回车、空格不会被即时整理掉），焦点离开表单即保存（不合版式字数的修改不保存并提示），预览同步变化；要换版式就「让 AI 改」（如「改成流程图」）。
+  - **内容**：按该页版式的字段逐项编辑（标题、要点、两栏、卡片、步骤、数字、表格、代码、引言，§5.1），编辑时输入框保留原样输入的文字（回车、空格不会被即时整理掉），焦点离开表单时仅保存修改过的字段（本页已更新时先核对，见 §9。不合版式或字数限制时提示并保留输入），预览同步变化；要换版式就「让 AI 改」（如「改成流程图」）。
   - **讲稿**：演讲备注，导出 PPTX 时写入备注页。
   - **让 AI 改**：范围「本页 / 全部页面」+ 一句要求（「精简到三条」「全部改成英文」）。AI 基于当前内容（包括你手改过的）修改；修改中该页显示「正在修改」。文字放不下时面板顶部有提示与一键「让 AI 精简这一页」。
   - **恢复上一版**：撤销这一页最近一次由 AI 做的修改（只保留一步，D95）。
@@ -383,7 +383,7 @@ AI 提交、应用保存与渲染的都是 `SlideContent`（`shared/contracts/de
 | `decks.updateOutline` | `PUT /decks/:id/outline` `{ slides: [{ id?, layout, title, points }] }` | write | 保存手改的大纲（整体替换；有 id 的保留，没有的新建）；已确认后 → `STATE_TRANSITION_INVALID` |
 | `decks.generate` | `POST /decks/:id/generate` `{ model? }` | write | 第一次调用时确认大纲；制作全部未制作的页（也用于「继续制作」）；没有未制作的页 → `STATE_TRANSITION_INVALID` |
 | `decks.reviseSlides` | `POST /decks/:id/revise` `{ slideIds, instruction, model? }` | write | 让 AI 修改这些页（必须都已制作） |
-| `decks.updateSlide` | `PUT /decks/:id/slides/:slideId` `{ layout, content, notes }` | write | 手动修改一页（同 §5.1 校验，失败 `VALIDATION_FAILED`） |
+| `decks.updateSlide` | `PATCH /decks/:id/slides/:slideId` `{ content: { layout, ...改过的字段 }, notes? }` | write | 手工修改当前页。版式已变时返回 `STATE_TRANSITION_INVALID`。合入后按 §5.1 校验，失败时返回 `VALIDATION_FAILED` |
 | `decks.restoreSlide` | `POST /decks/:id/slides/:slideId/restore` | write | 恢复上一版；没有上一版 → `STATE_TRANSITION_INVALID` |
 | `decks.insertSlide` | `POST /decks/:id/slides` `{ afterSlideId?, layout, title, points, model? }` | write | 加一页并让 AI 只做这一页（制作阶段） |
 | `decks.moveSlide` | `POST /decks/:id/slides/:slideId/move` `{ toSeq }` | write | 移动 |
@@ -414,7 +414,9 @@ type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; p
 
 ## 9. 与应用助手（D96）
 
-[56](56-session-collaboration.md) 中基于结论的修改优先用 `decks_reviseSlides`，只传目标页的稳定 ID 和要求。修改提示要求保留未涉及的原文，新增结论以请求或已核实的材料为依据。助手直接提交整页内容和讲稿时，`decks_updateSlide` 也把原来已保存的版本写入 `previous`。前者按制稿轮次显示实际进度，后者保存后直接更新。用户在完整页失焦保存或在分屏点「保存本页」走同一手工接口，不覆盖上述恢复点。两处共用文稿 ID 和页 ID 对应的内存草稿。
+[56](56-session-collaboration.md) 中基于结论的修改优先用 `decks_reviseSlides`，只传目标页的稳定 ID 和要求。修改提示要求保留未涉及的原文，新增结论以请求或已核实的材料为依据。助手直接提交整页内容和讲稿时，`decks_updateSlide` 也把原来已保存的版本写入 `previous`。前者按制稿轮次显示实际进度，后者保存后直接更新。用户在完整页失焦保存或在分屏点「保存本页」走同一手工接口，不覆盖上述恢复点。两处按文稿 ID 和页 ID 共享尚未提交的字段。表单、缩略图和预览叠加这些输入，其他字段始终读取当前页。
+
+按 [59 §4.1](59-work-continuity.md#pr2) 保存时，只改标题就只传当前版式和标题。双栏的小标题与要点可独立修改，列表整体提交，表格的表头和数据行一起提交。可选的副标题、图注或署名用 `null` 移除，讲稿用空串清除。服务在写入时读取最新页并合入修改，沿用同一套完整页校验。编辑中本页的 `updatedAt` 变化时，显示待写字段的最新值，暂停失焦保存，允许核对后直接保存。版式已变时保留原输入供复制，停止本次写入。其他页更新不打断输入。两个入口按页共用正在保存的请求。保存中可继续编辑，完整页再次失焦时按顺序提交后改的字段。分屏等前一次写入结束后再开放「保存本页」。
 
 - 完全访问时助手操作直接执行，其他档位按操作风险审批（15 §3）：`decks_create`、`decks_generate`、`decks_reviseSlides` 等为 write，**出现确认卡片**，用户可以「确认并总是允许」；`decks_delete` 为 critical，每次确认；列表、详情为 read，直接执行。
 - 助手创建的 PPT 含项目设计或 Git 审查报告（含版本对比）时按高风险操作审批，包含混合资料。完全访问直接执行，其余档位逐次确认。只含其他类型资料的创建沿用原权限。
@@ -455,7 +457,7 @@ type SlideDTO = { id: string; seq: number; layout: SlideLayout; title: string; p
 packages/shared/src/
 ├─ enums/deck.ts                       §10 枚举
 ├─ deck/status.ts                      deckStatusOf（前后端共用）
-├─ contracts/deck/slide.ts             SlideContent 与字数校验（submit_slide 与 updateSlide 共用）
+├─ contracts/deck/slide.ts             SlideContent、SlideEdits 与字数校验（完整页与手工修改共用）
 ├─ contracts/api/decks.ts              DTO
 ├─ contracts/mcp/submit-outline.ts、submit-slide.ts
 └─ operations/decks.ts

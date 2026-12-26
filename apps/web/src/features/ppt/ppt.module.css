@@ -352,6 +352,19 @@
   min-width: 0;
 }
 
+.slideChanges {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+  padding: var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--warn-fill);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  user-select: text;
+}
+
 .codeInput {
   white-space: pre;
 }

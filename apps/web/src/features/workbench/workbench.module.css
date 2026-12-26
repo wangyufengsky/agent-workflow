@@ -534,6 +534,17 @@
   gap: 16px;
 }
 
+.localReport {
+  margin: 10px 22px;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.localReport textarea {
+  margin-top: 8px;
+  max-height: 18vh;
+}
+
 .evidenceLine {
   font-size: 12px;
   color: var(--muted);
@@ -562,6 +573,17 @@
   background: transparent;
   border: 0;
   outline: none;
+}
+
+.tagInput {
+  flex-basis: 130px;
+  font-size: 12px;
+}
+
+.tagError {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--danger);
 }
 
 .docBodyInput {
@@ -634,6 +656,12 @@
   white-space: nowrap;
 }
 
+.noteTags .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .badgeOk {
   background: var(--ok-fill);
   color: var(--ok);
@@ -682,7 +710,12 @@
   text-align: left;
 }
 
-.menuItem:hover {
+.menuItem:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.menuItem:enabled:hover {
   background: var(--fill-3);
   color: var(--ink);
 }
@@ -818,4 +851,22 @@
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
+}
+
+.editFailure {
+  margin: 8px;
+  overflow: auto;
+  max-height: 36vh;
+  flex: none;
+}
+
+.editFailure > details {
+  margin-top: 8px;
+}
+
+.editFailure pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 14vh;
+  overflow: auto;
 }

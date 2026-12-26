@@ -143,7 +143,7 @@ export const updateSlideOp = defineOperationContract({
   input: updateSlideRequestSchema,
   output: deckSchema,
   risk: OperationRisk.Write,
-  http: { method: 'PUT', path: '/decks/:id/slides/:slideId' },
+  http: { method: 'PATCH', path: '/decks/:id/slides/:slideId' },
 });
 
 export const restoreSlideOp = defineOperationContract({

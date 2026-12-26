@@ -151,6 +151,7 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   await page.getByRole('link', { name: '返回原讨论' }).click();
   await expectDraft(deck);
   await deck.getByRole('button', { name: '保存本页' }).click();
+  await expect(deck.getByLabel('标题', { exact: true })).toHaveCount(0);
   await expect(deck.getByTestId('slide-canvas')).toContainText(amended);
   await expect(deck.getByLabel('按大纲跳转').locator('button[aria-current="page"]')).toContainText(amended);
   const mainInput = page.getByLabel('告诉助手，或开始任务', { exact: true });

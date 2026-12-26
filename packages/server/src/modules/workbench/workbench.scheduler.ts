@@ -106,7 +106,7 @@ async function maybeGenerate(
   templateId: string,
 ): Promise<void> {
   const existing = deps.service.findReportByPeriod(kind, periodStart, periodEnd);
-  if (existing?.status === WorkbenchReportStatus.Finalized) return;
+  if (existing?.status === WorkbenchReportStatus.Finalized || existing?.manuallyEdited) return;
 
   const activity = await deps.service.getActivity({ from: periodStart, to: periodEnd, includeExcluded: false });
   const todos = deps.service.listTodos({ from: periodStart, to: periodEnd });

@@ -19,6 +19,7 @@ import {
   OperationRisk,
   permissionResponseSchema,
   resolveInboxOp,
+  saveWorkbenchReportDraftOp,
   startGitReviewOp,
 } from '@aw/shared';
 
@@ -41,6 +42,8 @@ const testScopes = createTaskRequestSchema.pick({ functionalTest: true, browserT
 
 /** 对话档位用于当前范围内的操作。其他会话的权限和独立测试目标需要各自的授权。 */
 function requestsNewGrant(operationId: string, input: Record<string, unknown>): boolean {
+  // 原稿是否经用户修订由工作台判定，已允许写普通草稿也不能自动覆盖修订。
+  if (operationId === saveWorkbenchReportDraftOp.id) return input.manuallyEdited === true;
   if (operationId === resolveInboxOp.id) return permissionResponseSchema.safeParse(input.response).success;
   if (operationId !== createTaskOp.id) return false;
   const { functionalTest, browserTest } = testScopes.parse(input);

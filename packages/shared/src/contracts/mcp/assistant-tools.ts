@@ -5,6 +5,7 @@ import { deckExportFormatSchema } from '../../enums/deck.ts';
 import { runtimeStatusSchema } from '../../enums/system.ts';
 import { createBatchOp } from '../../operations/batches.ts';
 import { createDbConnectionOp, updateDbConnectionOp } from '../../operations/databases.ts';
+import { updateSlideOp } from '../../operations/decks.ts';
 import { assistantInputSchema, type OperationContract } from '../../operations/define.ts';
 import { createInitiativeOp, getInitiativeOp } from '../../operations/initiatives.ts';
 import { createProjectOp, setProjectHostingOp } from '../../operations/projects.ts';
@@ -14,6 +15,8 @@ import { createTaskOp, getPlanOp } from '../../operations/tasks.ts';
 import { assistantPageRefSchema } from '../api/assistant.ts';
 import { developmentDeliverySchema, openDevelopmentConversationSchema } from '../api/assistant-development.ts';
 import { readWebsiteRequestSchema } from '../api/browser.ts';
+import { deckSlideRefSchema } from '../api/decks.ts';
+import { slideContentSchema, slideNotesSchema } from '../deck/slide.ts';
 import { browserScreenshotInputSchema } from './browser.ts';
 
 // 仅助手入口拒绝写错的目标字段，防止它们被当成缺省值而切到默认服务。HTTP 保留原有兼容行为。
@@ -39,7 +42,16 @@ export const assistantTaskInputSchema = createTaskOp.input
 /** 正式工作的默认项目在读取基准前补齐。没有工作树选择，HTTP 仍要显式传项目。 */
 export const assistantProjectStarts = [createTaskOp, createBatchOp, createInitiativeOp, createScheduleOp] as const;
 
+// 主助手提出整页措辞供确认，需同时给出全部内容与讲稿。
+export const assistantSlideInputSchema = deckSlideRefSchema
+  .extend({
+    content: slideContentSchema,
+    notes: slideNotesSchema,
+  })
+  .strict();
+
 export function assistantOperationInput(contract: OperationContract) {
+  if (contract.id === updateSlideOp.id) return assistantSlideInputSchema;
   const input: z.ZodObject =
     contract.id === createTaskOp.id ? assistantTaskInputSchema : assistantInputSchema(contract);
   const start = assistantProjectStarts.find((op) => op.id === contract.id);

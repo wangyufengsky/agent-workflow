@@ -1,0 +1,1 @@
+ALTER TABLE `workbench_reports` ADD `manually_edited` integer DEFAULT true NOT NULL;

@@ -6,6 +6,7 @@ import {
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
   assistantProjectStarts,
+  assistantSlideInputSchema,
   assistantToolName,
   attachmentIdsSchema,
   createAssistantMemoryOp,
@@ -58,6 +59,7 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SchedulesService } from '../schedules/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import type { TeamService } from '../team/index.ts';
+import type { WorkbenchService } from '../workbench/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { createAnalysisRelay } from './assistant.analyses.ts';
 import { createBreakdownRelay } from './assistant.breakdowns.ts';
@@ -110,6 +112,7 @@ export type AssistantModuleDeps = Omit<
   workflows: WorkflowsService;
   knowledge: KnowledgeService;
   decks: DecksService;
+  workbench: Pick<WorkbenchService, 'getReport'>;
   batches: BatchesService;
   schedules: SchedulesService;
   initiatives: InitiativesService;
@@ -163,8 +166,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         assistantBrowserConfirmationSchema.parse(input).requestId,
       );
     if (impl.contract.id === updateSlideOp.id) {
-      const { id, slideId, content, notes } = updateSlideOp.input.parse(input);
-      return deps.decks.updateSlide(id, slideId, content, notes, 'assistant');
+      const { id, slideId, content, notes } = assistantSlideInputSchema.parse(input);
+      return deps.decks.updateSlide(id, slideId, { author: 'assistant', content, notes });
     }
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);
