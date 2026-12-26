@@ -899,6 +899,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | `POST /journals/:date/append` | 将 `{ content, heading? }` 追加到最新正文。每次明确追加都保留 |
 | `POST /notes/save` | 无 ID 时创建，允许空标题。页面编辑已有笔记时提交 ID、标题、正文和 `updatedAt`，可一并修改项目、标签、置顶。对已有笔记的 `append: true` 只追加正文 |
 | `PATCH /reports/:id` | 提交 `updatedAt` 和修改字段。标题或正文修改与设置 `manuallyEdited` 在同一事务完成 |
+| `POST /reports/draft` | 写已有草稿需要 `id` 和读取时的 `updatedAt`，人工稿的助手操作沿用单次确认，执行时再核对版本。只改正文时保留未提交的依据和明日建议 |
 | `POST /reports/generate` | 页面重排指定 `reportId` 时提交所见版本 `updatedAt`，覆盖人工稿前须确认。写回再次核对版本 |
 | `POST /reports/:id/finalize` | 页面先等保存成功，再提交该版 `updatedAt`。助手沿用已有定稿确认 |
 

@@ -181,6 +181,7 @@ export const listWorkbenchReportsQuerySchema = z.object({
 });
 
 export const saveWorkbenchReportDraftInputSchema = z.object({
+  updatedAt: editTimestamp.optional().describe('When revising a draft, use the updatedAt from the report you read.'),
   id: z.string().min(1).optional(),
   kind: workbenchReportKindSchema,
   periodStart: workbenchDateSchema,
@@ -193,6 +194,8 @@ export const saveWorkbenchReportDraftInputSchema = z.object({
   sourceConversationId: z.string().min(1).nullable().optional(),
   trigger: workbenchReportTriggerSchema.optional(),
 });
+
+export type SaveWorkbenchReportDraft = z.infer<typeof saveWorkbenchReportDraftInputSchema>;
 
 export const updateWorkbenchReportInputSchema = z
   .object({

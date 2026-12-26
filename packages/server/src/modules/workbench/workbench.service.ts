@@ -5,6 +5,7 @@ import {
   ErrorCode,
   type SaveWorkbenchJournal,
   type SaveWorkbenchNote,
+  type SaveWorkbenchReportDraft,
   ServerEventType,
   transition,
   type UpdateWorkbenchReport,
@@ -526,22 +527,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
 
     getReport,
 
-    saveReportDraft(
-      input: {
-        id?: string | undefined;
-        kind: WorkbenchReportKind;
-        periodStart: string;
-        periodEnd: string;
-        title: string;
-        templateId: string;
-        content: string;
-        evidence?: WorkbenchEvidenceItemDTO[] | undefined;
-        tomorrowSuggestions?: string[] | undefined;
-        sourceConversationId?: string | null | undefined;
-        trigger?: WorkbenchReportTrigger | undefined;
-      },
-      updatedAt?: number,
-    ): WorkbenchReportDTO {
+    saveReportDraft(input: SaveWorkbenchReportDraft): WorkbenchReportDTO {
       assertValidPeriod(input.periodStart, input.periodEnd);
       const tpl = getTemplate(input.templateId);
       const now = deps.clock.now();
@@ -549,7 +535,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         let saved: WorkbenchReportDTO;
         if (input.id) {
           const current = assertEditableReport(input.id);
-          if (current.manuallyEdited || updatedAt !== undefined) assertVersion(current, updatedAt);
+          assertVersion(current, input.updatedAt);
           saved = repo.updateReport(input.id, {
             kind: input.kind,
             periodStart: input.periodStart,
@@ -558,8 +544,8 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
             templateId: tpl.id,
             templateName: tpl.name,
             content: input.content,
-            evidence: input.evidence ?? [],
-            tomorrowSuggestions: input.tomorrowSuggestions ?? [],
+            evidence: input.evidence ?? current.evidence,
+            tomorrowSuggestions: input.tomorrowSuggestions ?? current.tomorrowSuggestions,
             ...(input.sourceConversationId === undefined ? {} : { sourceConversationId: input.sourceConversationId }),
             trigger: input.trigger ?? WorkbenchReportTrigger.Agent,
             updatedAt: nextUpdate(current),
@@ -742,22 +728,19 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         }
       }
 
-      return service.saveReportDraft(
-        {
-          ...(input.reportId ? { id: input.reportId } : {}),
-          kind: input.kind === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly,
-          periodStart: input.periodStart,
-          periodEnd: input.periodEnd,
-          title,
-          templateId: template.id,
-          content,
-          evidence: baseline.evidence,
-          tomorrowSuggestions,
-          sourceConversationId,
-          trigger,
-        },
-        existing?.updatedAt,
-      );
+      return service.saveReportDraft({
+        ...(existing ? { id: existing.id, updatedAt: existing.updatedAt } : {}),
+        kind: input.kind === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly,
+        periodStart: input.periodStart,
+        periodEnd: input.periodEnd,
+        title,
+        templateId: template.id,
+        content,
+        evidence: baseline.evidence,
+        tomorrowSuggestions,
+        sourceConversationId,
+        trigger,
+      });
     },
 
     search(q: string, limit?: number): WorkbenchSearchResponse {

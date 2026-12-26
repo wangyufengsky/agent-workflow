@@ -59,6 +59,7 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { SchedulesService } from '../schedules/index.ts';
 import type { TasksService } from '../tasks/index.ts';
 import type { TeamService } from '../team/index.ts';
+import type { WorkbenchService } from '../workbench/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { createAnalysisRelay } from './assistant.analyses.ts';
 import { createBreakdownRelay } from './assistant.breakdowns.ts';
@@ -111,6 +112,7 @@ export type AssistantModuleDeps = Omit<
   workflows: WorkflowsService;
   knowledge: KnowledgeService;
   decks: DecksService;
+  workbench: Pick<WorkbenchService, 'getReport'>;
   batches: BatchesService;
   schedules: SchedulesService;
   initiatives: InitiativesService;

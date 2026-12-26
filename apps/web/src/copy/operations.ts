@@ -633,6 +633,8 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   periodStart: '开始日期',
   periodEnd: '结束日期',
   evidence: '依据快照',
+  updatedAt: '原稿更新时间',
+  manuallyEdited: '含人工修订',
   tomorrowSuggestions: '明日建议',
   sourceConversationId: '来源会话',
   trigger: '触发方式',
