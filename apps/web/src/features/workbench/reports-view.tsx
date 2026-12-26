@@ -15,6 +15,7 @@ import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { EditFailure } from './edit-failure.tsx';
 import type { Redraft } from './report-generation.tsx';
+import { TomorrowPlan } from './tomorrow-plan.tsx';
 import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import {
@@ -305,6 +306,11 @@ function ReportEditor({
           ) : (
             <Markdown source={body} />
           )}
+          <TomorrowPlan
+            report={current}
+            disabled={generating || finalizeReport.pending}
+            afterSave={isDraft ? editor.afterSave : undefined}
+          />
         </div>
       </div>
     </>

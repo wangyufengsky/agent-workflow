@@ -16,6 +16,13 @@ function useDraftKey<T>(key: string | undefined, store: StoreApi<Record<string, 
 /** 工作区内以来源区分尚未送出的文字，侧栏收起或从主页切回时仍可编辑。 */
 type Draft = { text: string; source: string | undefined };
 const useDrafts = create<Record<string, Draft | undefined>>(() => ({}));
+/** 预填时读取当前存稿。用户已经输入的文字和关联附件仍归同一草稿。 */
+export function prefillTextDraft(key: string, text: string, append = false, initial = '') {
+  const current = useDrafts.getState()[key]?.text ?? initial;
+  if (current && !append) return;
+  useDrafts.setState({ [key]: { text: current ? `${current}\n${text}` : text, source: undefined } });
+}
+
 export function useTextDraft(draftId: string | undefined, initial = '', source?: string) {
   const key = useDraftKey(draftId, useDrafts);
   const saved = useDrafts((s) => s[key]);

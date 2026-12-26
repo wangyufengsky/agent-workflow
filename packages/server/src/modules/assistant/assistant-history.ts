@@ -69,6 +69,16 @@ export function readAssistantHistory(file: string, before?: number): AssistantHi
   return { entries: mergeTranscriptParts(entries.reverse()), lastSeq, before: offset || null };
 }
 
+// 仅使用原始发言明确指定的唯一待办。不能把其他回合或一组同名事项猜作这次任务的来源。
+export function sourceTodo(file: string, seq: number) {
+  for (const { entry } of newestEntries(file)) {
+    if (entry.seq > seq) continue;
+    if (entry.seq !== seq || entry.kind !== TranscriptEntryKind.UserMessage) return;
+    const todos = entry.data.workRefs?.filter((ref) => ref.kind === 'todo');
+    return todos?.length === 1 ? todos[0]?.id : undefined;
+  }
+}
+
 /** 业务来源定位可以回溯到旧卡片。卡片本身的位置只能用于定位，不能作为用户选择。 */
 export function confirmationSource(file: string, confirmationId: string) {
   for (const { entry } of newestEntries(file))

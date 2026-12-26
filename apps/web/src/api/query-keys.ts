@@ -156,6 +156,7 @@ export const queryKeys = {
   workbenchAll: ['workbench'],
   workbenchReportFailures: ['workbench', 'report-failures'],
   workbenchTodos: (date: string) => ['workbench', 'todos', date],
+  workbenchTodosByIds: (ids: string) => ['workbench', 'todos', { ids }],
   workbenchDay: (date: string) => ['workbench', 'day', date],
   workbenchReports: (filter: Record<string, string | undefined>) => ['workbench', 'reports', filter],
   workbenchReport: (id: string) => ['workbench', 'report', id],

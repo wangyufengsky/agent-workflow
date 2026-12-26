@@ -8,8 +8,10 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { COLLABORATION_COPY as COL } from '../../copy/collaboration.ts';
-import { useUiStore } from '../../state/ui.store.ts';
+import { WORKBENCH_COPY } from '../../copy/workbench.ts';
+import { type AssistantRecipient, useUiStore } from '../../state/ui.store.ts';
 import { Character } from '../companion/character.tsx';
+import { projectsQuery } from '../projects/projects.queries.ts';
 import styles from './assistant.module.css';
 import { conversationsQuery, useDeleteConversation } from './assistant.queries.ts';
 import { AssistantWelcome } from './assistant-welcome.tsx';
@@ -29,7 +31,7 @@ function Panel({
   onClosed,
   recipient,
 }: {
-  recipient: { id: string } | null;
+  recipient: AssistantRecipient | null;
   open: boolean;
   docked: boolean;
   onClosed: () => void;
@@ -62,7 +64,25 @@ function Panel({
     list.find((c) => c.id === activeId) ??
     (!recipient ? list.find((c) => !c.archived && !c.delegationParentId) : undefined);
   const drafting = !recipient && draft !== null && draft.activeId === activeId;
-  const active = drafting ? undefined : menuActive;
+  const requestedProject = recipient?.draftProjectId;
+  const directedDraft = requestedProject !== undefined;
+  const projectId = directedDraft ? requestedProject : drafting ? draft.projectId : null;
+  const active = drafting || directedDraft ? undefined : menuActive;
+  const destinationProjectId = active?.projectId ?? projectId;
+  const project = useQuery({
+    ...projectsQuery,
+    enabled: !!recipient && destinationProjectId !== null,
+    select: (items) => items.find((item) => item.id === destinationProjectId)?.name,
+  });
+  const destination = active
+    ? project.data
+      ? `${titleOf(active)} · ${project.data}`
+      : titleOf(active)
+    : directedDraft
+      ? projectId === null
+        ? WORKBENCH_COPY.general
+        : `${project.data ?? C.sessionProject} · ${C.newConversation}`
+      : undefined;
   const busy = active?.busy === true;
   useEffect(() => {
     setDraft((current) => (current?.activeId === activeId ? current : null));
@@ -113,12 +133,8 @@ function Panel({
         <header className={styles.head}>
           <Character mood={busy ? 'thinking' : undefined} />
           {recipient ? (
-            <span
-              className={`${styles.headTitle} ellipsis`}
-              data-testid="assistant-recipient"
-              title={active && titleOf(active)}
-            >
-              {active ? COL.recipient(titleOf(active)) : C.panel}
+            <span className={`${styles.headTitle} ellipsis`} data-testid="assistant-recipient" title={destination}>
+              {destination ? COL.recipient(destination) : C.panel}
             </span>
           ) : menuActive === undefined ? (
             <span className={styles.headTitle}>{drafting ? C.newConversation : C.panel}</span>
@@ -159,11 +175,11 @@ function Panel({
           )}
           {active === undefined ? (
             conversations.isSuccess &&
-            (recipient ? (
+            (recipient && !directedDraft ? (
               <p className="hint">{COL.sourceRemoved}</p>
             ) : (
               <div className={styles.feed}>
-                <AssistantWelcome conversation={undefined} projectId={drafting ? draft.projectId : null} />
+                <AssistantWelcome conversation={undefined} projectId={projectId} />
               </div>
             ))
           ) : (
@@ -172,13 +188,13 @@ function Panel({
         </div>
         {active && <PinnedTodoBar key={`todo-${active.id}`} conversation={active} />}
         {active && <WaitBar id={active.id} />}
-        {(!recipient || active) && (
+        {(!recipient || active || directedDraft) && (
           <Composer
             key={active?.id ?? 'draft'}
             conversation={active}
             inputRef={input}
             disabled={conversations.isPending}
-            projectId={drafting ? draft.projectId : null}
+            projectId={projectId}
             onProjectChange={recipient ? undefined : (projectId) => setDraft({ activeId, projectId })}
           />
         )}

@@ -5,12 +5,14 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
+import { useSourceAnchor } from '../assistant/source-location.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { EditFailure } from './edit-failure.tsx';
 import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import { useDeleteNote, useSaveNote, workbenchNotesQuery, workbenchSearchQuery } from './workbench.queries.ts';
+import { recordAnchor } from './workbench-link.tsx';
 
 type Props = {
   selectedNoteId: string | null;
@@ -34,7 +36,8 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   const shownNotes =
     query.trim().length > 0 && searchRes ? notes.filter((n) => searchRes.notes.some((hit) => hit.id === n.id)) : notes;
 
-  const current = notes.find((n) => n.id === selectedNoteId) ?? shownNotes[0] ?? null;
+  const current = (selectedNoteId === null ? shownNotes[0] : notes.find((n) => n.id === selectedNoteId)) ?? null;
+  const anchor = useSourceAnchor(recordAnchor('note', current?.id ?? ''));
   const editor = useNoteEditor(current?.id ?? '', current ?? undefined, (value, updatedAt) =>
     saveNote.mutateAsync({ ...value, id: current?.id, updatedAt }),
   );
@@ -201,6 +204,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                 />
                 <NoteTags key={current.id} tags={note.tags} onChange={(tags) => edit({ tags }, true)} />
                 <textarea
+                  ref={anchor}
                   className={styles.docBodyInput}
                   value={note.content}
                   onBlur={editor.flush}

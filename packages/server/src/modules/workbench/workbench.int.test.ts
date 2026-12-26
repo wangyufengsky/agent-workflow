@@ -261,7 +261,7 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
       title: '支付网关压测日报',
       content: '## 结论\n支付网关超时已定位。\n\n## 进展\n完成压测复核。\n\n## 下一步\n灰度发布。',
       evidenceKeys: ['journal:' + today],
-      tomorrowSuggestions: ['跟进灰度监控'],
+      tomorrowSuggestions: [{ text: '跟进灰度监控' }],
     });
   };
 
@@ -286,7 +286,7 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
     expect(typeof noteItem?.at).toBe('number');
     expect(aiDraft.title).toBe('支付网关压测日报');
     expect(aiDraft.content).toContain('## 结论');
-    expect(aiDraft.tomorrowSuggestions).toEqual(['跟进灰度监控']);
+    expect(aiDraft.tomorrowSuggestions).toEqual([{ text: '跟进灰度监控' }]);
 
     // Guard: regenerating an existing report with a different period is rejected.
     const mismatch = await t.call(generateWorkbenchReportOp, {
@@ -934,7 +934,7 @@ it('升级 0088 的报告原文、建议、时间和 FTS 不变，旧报告默�
   expect(saved).toMatchObject({
     status: WorkbenchReportStatus.Draft,
     evidenceAt: null,
-    tomorrowSuggestions: ['继续核查退款'],
+    tomorrowSuggestions: [{ text: '继续核查退款' }],
   });
   const { body: archived } = await app.call(getWorkbenchReportOp, { id: 'archive' });
   expect(archived).toMatchObject({
@@ -944,7 +944,7 @@ it('升级 0088 的报告原文、建议、时间和 FTS 不变，旧报告默�
     createdAt: 3,
     updatedAt: 4,
     evidenceAt: null,
-    tomorrowSuggestions: ['继续核查退款'],
+    tomorrowSuggestions: [{ text: '继续核查退款' }],
   });
   expect((await app.call(searchWorkbenchOp, { q: 'F86' })).body.reports).toMatchObject([{ id: 'archive' }]);
   const preview = (await app.call(previewWorkbenchExportOp, {})).body.files.filter((f) =>

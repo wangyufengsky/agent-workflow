@@ -120,13 +120,13 @@
 
 - [今日页](../apps/web/src/features/workbench/today-view.tsx)传待办 ID。优先打开同项目可用的关联主会话，未关联则准备所属项目的新对话草稿，无项目则准备普通对话。已有目标归档、不匹配或为受限子会话时说明原因，用户可选新对话。不能转到碰巧打开的其他项目。
 - 复用定向接收和 [workRefs](../packages/shared/src/contracts/api/assistant-collaboration.ts)。输入框显示可移除的待办或笔记引用，保留文字和附件。打开或取消不创建空会话、不发消息。发送时由[引用读取器](../packages/server/src/modules/assistant/assistant.work-reader.ts)按类型读取最新记录，沿用 57 主会话权限。个人记录不加入协作树，引用失效时保留输入。
-- 消息受理后回挂真实 `linkedConversationId`，正式任务创建成功后回挂 `linkedTaskId`。取消和失败不改变关联。笔记提炼记忆、模板定制使用原输入区与原确认流程。[历史引用](../apps/web/src/features/assistant/work-links.tsx)能按 ID 回原记录。
+- 消息受理后按原关联回挂真实 `linkedConversationId`。正式任务创建成功后，按发言来源回挂唯一待办的 `linkedTaskId`，不用后续回合猜测来源，不覆盖已有任务。取消和失败不改变关联。笔记提炼记忆、模板定制使用原输入区与原确认流程。[历史引用](../apps/web/src/features/assistant/work-links.tsx)能按 ID 回原记录。
 
 ### 6.2 只安排用户勾选的明日事项
 
 [58 §7.3](58-personal-workbench.md#tomorrow) 只定义一种建议格式 `{ text, todoId? }`。从取证、模型输入、结构化输出到保存都传递已有待办 ID。明日计划只在点「安排到明天」时执行，保存、复制、定稿均无此副作用。
 
-- 页面一次提交报告 ID、当前报告的 `updatedAt` 和勾选位置。位置只对应眼前这版建议。报告已更新时返回最新结果，不把旧选择套到另一版。
+- 页面通过 `POST /workbench/reports/:id/arrange` 一次提交日报 ID、当前报告的 `updatedAt` 和从 0 开始的勾选位置 `positions`。位置只对应眼前这版建议。报告已更新时返回最新结果，不把旧选择套到另一版。
 - 已关联项按实际日期和状态决定是否可顺延，复用 `carryOverTodos`。未关联项才创建待办，并把返回的 ID 写回原建议。批量动作和关联更新同事务完成。再次打开直接看关联结果，无需建议表、独立建议 ID 或采纳状态机。
 - [仓库读取处](../packages/server/src/modules/workbench/workbench.repo.ts)仅将合法的历史字符串转为 `{ text }`。原文可读，未勾选不会创建待办。新写入只用对象格式，其他非法数据按契约报错。无需重写历史 JSON，不按同名归并或清理用户数据。
 
@@ -138,7 +138,7 @@
 | 08 · P2 | 选一条原待办和一条新建议，安排后重开报告再操作，重排后次日再顺延。原 ID 和关联保留，新项只建一次，两个项目同名待办仍独立。 |
 | 4A | 原引用被删、关联归档、受限子会话、正式任务取消或成功分别核对。无效选择不产生部分写入。历史字符串可读，不自动建项。 |
 
-扩展[助手工作台](../packages/server/src/modules/assistant/assistant.workbench.int.test.ts)、[笔记权限](../packages/server/src/modules/assistant/assistant.workbench-notes.int.test.ts)与[待办计数](../e2e/personal-workbench-badge.browser.spec.ts)，保持进入普通会话只加载今日计数所需的待办。
+[交接与权限](../packages/server/src/modules/assistant/assistant.workbench-handoff.int.test.ts)、[明日计划](../packages/server/src/modules/workbench/workbench.tomorrow.int.test.ts)与[转交](../e2e/workbench-handoff.browser.spec.ts)、[勾选安排](../e2e/workbench-tomorrow.browser.spec.ts)互相对照。保持[进入普通会话](../e2e/personal-workbench-badge.browser.spec.ts)只加载今日计数所需的待办。
 
 <a id="pr5"></a>
 

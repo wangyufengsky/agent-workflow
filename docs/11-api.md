@@ -476,8 +476,9 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `knowledge_conversation` | 问答线程 ID，可带 `turnId`。从 1 开始的 `cite` 须同时提供 `turnId` |
 | `task` | 任务 ID，可带当前计划中的 `nodeId` |
 | `delegation` | 委派 ID，读取已记录的委派结果 |
+| `todo`、`note` | 个人待办或笔记 ID，交给同一项目的主会话。无项目记录送入未指定项目的主会话 |
 
-每个引用只接受表中的字段。发送前核对工作属于本会话或可见下级，并核对页、轮次、引用序号和节点归属。字段错误返回 `VALIDATION_FAILED`，原件或位置不再可用时沿用相应业务的未找到错误。验证失败不写入用户消息或调用模型。工作引用不改变角色和项目权限。
+每个引用只接受表中的字段。协作资料须属于本会话或可见下级，并核对页、轮次、引用序号和节点归属。个人记录单独按主会话的工作台权限与项目归属核对，入队与实际发送时重新读取，个人记录不进入协作树。受理后按原关联回填待办的 `linkedConversationId`，用户另选的关联不得覆盖。字段错误返回 `VALIDATION_FAILED`，原件或位置不再可用时沿用相应业务的未找到错误。首次校验失败不写入用户消息。入队后才失效的引用保留原发言和错误。两种情况都不交给模型，也不回挂待办。工作引用不改变角色和项目权限。
 
 确认结果与待发通知持久化在同一事务；会话忙、运行时不可用或发送失败时保留通知，重启后可随下一条用户消息投递，投递成功才移除，不重新执行业务操作。应用回传结果时，若用户上一条消息所在页面的对象已被删除，system 明确说明该页面已失效，仍正常发送结果；用户主动发送消息时仍严格校验所报页面对象。
 
@@ -899,11 +900,13 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | `GET /activity` | `from`、`to`、可选的逗号分隔 `projectIds` 和 `includeExcluded`。传 `reportKind` 时可指定 `reportId`、`templateId`，总是过滤排除项，另返回 `report` 内的取证起点、范围、模板、原稿、工作志和待办 |
 | `PUT /journals/:date` | 提交 `{ content, updatedAt }` 替换正文（首次为 0），或单独提交 `{ activity: { key, excluded } }` 改一条活动 |
 | `POST /journals/:date/append` | 将 `{ content, heading? }` 追加到最新正文。每次明确追加都保留 |
+| `GET /todos?ids=…`、`GET /notes?id=…` | 可按逗号分隔的待办 ID 或单条笔记 ID 筛选，仍返回列表。用于定位和读取已关联事项 |
 | `POST /notes/save` | 无 ID 时创建，允许空标题。页面编辑已有笔记时提交 ID、标题、正文和 `updatedAt`，可一并修改项目、标签、置顶。对已有笔记的 `append: true` 只追加正文 |
 | `GET /reports` | 可按 `kind`、`status`、`periodStart`、`periodEnd` 精确筛选，先筛选再按 `limit` 限制条数。整理前按类型和起止日查是否有唯一目标，无需读取 Git 时间线 |
 | `PATCH /reports/:id` | 提交 `updatedAt` 和修改字段。标题或正文修改与设置 `manuallyEdited` 在同一事务完成 |
 | `POST /reports/draft` | 直接提交标题、正文、类型和周期视作人工草稿，更新时带 `id` 和 `updatedAt`。沿用原依据和省略的建议。主会话通过[本轮取证与确认](12-mcp-tools.md)交给同一写入事务 |
 | `POST /reports/generate` | `{ kind, periodStart, periodEnd, projectIds?, templateId?, reportId?, updatedAt? }`。日报一天，周报周一至周日。指定目标时页面提交所见版本，覆盖人工稿前须确认。返回一份实际写入的报告 |
+| `POST /reports/:id/arrange` | 仅页面。提交 `{ updatedAt, positions }`，`positions` 为当前日报建议中从 0 开始的位置，至少选择一项。一次事务顺延和新建勾选项，返回含实际待办 ID 的报告。版本冲突返回 409 和 `details.report`，原事项已删返回 404，不写入其他项 |
 | `POST /reports/:id/finalize` | 页面先等保存成功，再提交该版 `updatedAt`。助手沿用已有定稿确认 |
 
 整理失败不写数据库，不发草稿成功通知。用户请求通过 HTTP 收到[领域错误](58-personal-workbench.md#43-领域错误码)。定时整理失败发布 `workbench.report.failed`，包含类型、起止日期和 `error`。符合跳过条件时不发失败。成功后 `workbench.updated` 负责刷新，`workbench.report.drafted` 携带 `reportId`、`kind`、`periodStart`、`periodEnd`、`trigger`，清除同一周期的失败提示。

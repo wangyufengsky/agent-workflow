@@ -954,7 +954,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 - `user_skills` 按 UUID 保存 `name`（唯一）、`description`、`source`（完整 SKILL.md）与 `version`（从 1 开始，内容有变化时递增）与 `assistant_enabled`（允许助手手动选用，默认开启）。
 - [迁移 0076](../packages/server/migrations/0076_skill_role_grants.sql) 新增 `skill_role_grants`，一行授权一个 `skill_id` 给一个 `role_id`。`project_id` 为 null 时覆盖所有项目，包括以后新增的项目。有项目来源的包只能授权给原项目。三列联合唯一，全局授权另以条件唯一索引去重。三处外键均随删除级联清理，删除项目不会将授权转为全局。已有流程绑定和任务快照不变。
 - `project_skill_bindings` 主键为 `(project_id, workflow_key, skill_id)`，按 `position` 保存选用顺序。`role_ids` 保存精确角色 ID 的 JSON 数组，null 适用于该流程全部角色。新建任务将合并的授权写入 `tasks.skills`，沿用快照字段 `automatic: true` 表示按需加载。历史快照未设置该字段时保留必读行为。迁移 0042 为旧选用和绑定保留原范围。外键随项目或 Skill 删除级联清理。流程下线或角色删除时，同一事务清理所涉及的绑定。若最后一个显式绑定角色被删除，则解除该条绑定。
-- 助手 JSONL 的 `user_message` 可选 `workRefs` 数组只保存用户选中的工作和位置 ID（[56 §4](56-session-collaboration.md#4-实现入口与最小接口变更)）。原有会话无需迁移。发送时由服务端重新读取所选内容，历史定位不搬运原文，不建立新的协作归属。
+- 助手 JSONL 的 `user_message` 可选 `workRefs` 数组只保存用户选中的工作和位置 ID（[56 §4](56-session-collaboration.md#4-实现入口与最小接口变更)）。原有会话无需迁移。发送时由服务端重新读取所选内容，历史定位不搬运原文，不建立新的协作归属。个人待办与笔记各保存 `kind` 和 `id`。回复的首个文本片段可记录发起该轮的 `sourceSeq`。转任务时据此回看原始用户消息，只有来源明确、仍关联同一会话且尚无任务的唯一待办才回填任务 ID。
 - 助手 JSONL 的 `user_message` 可选 `skills` 字段保存当轮选用的 `id`、`name`、`version`。
 
 ## 功能测试记录（v1.6）
@@ -1022,6 +1022,8 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 ## 个人工作台（58 §3，59 §4–5）
 
 [0088](../packages/server/migrations/0088_personal_workbench.sql) 的五张表和全文检索见 [58 §3](58-personal-workbench.md#3-数据模型与-sqlite-存储方案-a)。[0089](../packages/server/migrations/0089_workbench_manual_edits.sql) 只给 `workbench_reports` 增加非空布尔列 `manually_edited`。默认值为真，避免定时任务改写来源不明的旧稿。首次由模型生成的报告显式写入假，重新整理人工稿保留原标记。
+
+报告既有建议 JSON 列保存 `{ text, todoId? }`。新提交最多 20 条，每条最多 300 字。旧版自动生成的建议可能更长、更多，仓储层读取非空旧字符串时仅在内存中转成 `{ text }`，保留全文和次序。实际安排新事项时在同一事务内创建待办、回填 ID、推进报告 `updatedAt`。没有新表或批量重写。见 [58 §7.3](58-personal-workbench.md#tomorrow)。
 
 [0090](../packages/server/migrations/0090_workbench_report_evidence.sql) 只增加可空整数列 `evidence_at`。跨项目取证的起点与成功结果在同一事务保存。旧稿和指定项目的报告无可靠的跨项目起点，值为空，不参与自动覆盖。工作台的工作志、待办和笔记写入与取证按毫秒区分先后，重启从已存记录和取证时间继续。原正文、证据、建议 JSON 和时间均不改写。
 

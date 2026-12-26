@@ -19,3 +19,10 @@
 - 从日报筛选发起周报整理，分别核对[没有旧日报的亮色窗口](weekly-light.png)和[有旧日报的暗色窗口](weekly-dark.png)。两图均为 1024 × 700。选中的周报、证据、模板和复制正文一致。
 
 浏览器回归见 `workbench-reports.browser.spec.ts` 和 `assistant-report.browser.spec.ts`，使用临时 SQLite 和可控模型响应。`live/workbench-reports.live.test.ts` 用真实模型分别检查无工具页面整理和主会话确认更新。
+
+## 06、08、4A · 转交原记录与安排明日事项
+
+- 1024 × 700 下，使用[键盘菜单](keyboard-menu.png)把待办交给[已关联的主会话](linked-destination.png)或[同项目的新对话草稿](project-draft.png)。核对接收方、文字、附件和可移除的待办引用。模板要求可编辑，实际写入沿用[模板确认](template-confirm.png)。
+- [今日页](tomorrow-light.png)显示同名待办的项目和新建议，只安排勾选项。[已定稿日报](tomorrow-final-dark.png)中已安排的事项不可重复勾选。若[原待办已删除](tomorrow-deleted.png)，提示原因，同批勾选没有部分写入。
+
+见 `workbench-handoff.browser.spec.ts` 和 `workbench-tomorrow.browser.spec.ts`。服务端用临时 SQLite 验证历史建议、原 ID、任务与会话关联。

@@ -8,6 +8,9 @@ export type AssistantUiRequest =
   | { kind: 'reveal'; absolutePath: string }
   | { kind: 'export'; deckId: string; format: DeckExportFormat };
 
+/** 指定会话，或尚未发出首条消息的项目草稿。null 表示普通对话。 */
+export type AssistantRecipient = { id: string; draftProjectId?: string | null };
+
 /** Pure UI state only (06 §4); server data stays in TanStack Query. */
 type UiState = {
   activePreview: import('zod').input<typeof bindAssistantPreviewOp.input>['preview'];
@@ -16,7 +19,7 @@ type UiState = {
   setPaletteOpen(open: boolean): void;
   assistantOpen: boolean;
   /** 工作页点名的直接发起方，独立于主页子对话与通用助手选中的会话。 */
-  assistantRecipient: { id: string } | null;
+  assistantRecipient: AssistantRecipient | null;
   setAssistantOpen(open: boolean): void;
   /**
    * Bumped to focus the home page's input: there ⌘J and the top bar's assistant button go to the page's own input

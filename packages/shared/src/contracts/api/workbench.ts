@@ -59,6 +59,7 @@ export const workbenchTodoSchema = z.object({
 export type WorkbenchTodoDTO = z.infer<typeof workbenchTodoSchema>;
 
 export const listWorkbenchTodosQuerySchema = z.object({
+  ids: z.string().min(1).optional(),
   date: workbenchDateSchema.optional(),
   from: workbenchDateSchema.optional(),
   to: workbenchDateSchema.optional(),
@@ -66,10 +67,12 @@ export const listWorkbenchTodosQuerySchema = z.object({
   status: workbenchTodoStatusSchema.optional(),
 });
 
+export const workbenchTodoTitleSchema = z.string().trim().min(1).max(400);
+
 export const upsertWorkbenchTodoInputSchema = z.object({
   id: z.string().min(1).optional(),
   date: workbenchDateSchema.optional(),
-  title: z.string().trim().min(1).max(400).optional(),
+  title: workbenchTodoTitleSchema.optional(),
   note: z.string().max(10_000).optional(),
   status: workbenchTodoStatusSchema.optional(),
   priority: workbenchTodoPrioritySchema.optional(),
@@ -99,6 +102,7 @@ export const workbenchNoteSchema = z.object({
 export type WorkbenchNoteDTO = z.infer<typeof workbenchNoteSchema>;
 
 export const listWorkbenchNotesQuerySchema = z.object({
+  id: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
   tag: z.string().min(1).optional(),
   pinnedOnly: z.boolean().optional(),
@@ -154,6 +158,18 @@ export const workbenchEvidenceItemSchema = z.object({
 });
 export type WorkbenchEvidenceItemDTO = z.infer<typeof workbenchEvidenceItemSchema>;
 
+// 旧版模型可以返回超过 20 条建议，按待办生成的旧条目也可能超过 300 字。只有新提交受这两项限制。
+const suggestionText = z.string().refine((text) => text.trim().length > 0);
+const suggestion = z.strictObject({ text: suggestionText, todoId: z.string().min(1).optional() });
+const reportSuggestions = z.array(suggestion.extend({ text: suggestionText.max(300) })).max(20);
+
+export const arrangeWorkbenchTomorrowInputSchema = z.object({
+  id: z.string().min(1),
+  updatedAt: editTimestamp,
+  positions: z.array(z.number().int().nonnegative()).min(1),
+});
+export type ArrangeWorkbenchTomorrow = z.infer<typeof arrangeWorkbenchTomorrowInputSchema>;
+
 export const workbenchReportSchema = z.object({
   id: z.string(),
   kind: workbenchReportKindSchema,
@@ -165,7 +181,7 @@ export const workbenchReportSchema = z.object({
   status: workbenchReportStatusSchema,
   content: z.string(),
   evidence: z.array(workbenchEvidenceItemSchema),
-  tomorrowSuggestions: z.array(z.string()),
+  tomorrowSuggestions: z.array(suggestion),
   sourceConversationId: z.string().nullable(),
   trigger: workbenchReportTriggerSchema,
   manuallyEdited: z.boolean(),
@@ -188,7 +204,6 @@ export type ListWorkbenchReports = z.infer<typeof listWorkbenchReportsQuerySchem
 const reportTitle = z.string().trim().min(1).max(160);
 const reportBody = z.string().trim().min(1).max(100_000);
 const reportKeys = z.array(z.string().min(1)).min(1).max(200);
-const reportSuggestions = z.array(z.string().trim().min(1).max(300)).max(20);
 
 export const workbenchReportResultSchema = z.strictObject({
   title: reportTitle,
