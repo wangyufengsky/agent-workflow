@@ -83,6 +83,7 @@ export function AttachmentList({ draft }: { draft: AttachmentDraft }) {
         <ul className={styles.list} aria-label={C.listLabel}>
           {draft.items.map((item) => (
             <DraftCard
+              submitted={item.state === 'ready' && draft.isSubmitted(item.attachment.id)}
               setVisibility={draft.setVisibility}
               key={item.key}
               item={item}
@@ -139,11 +140,13 @@ function metaOf(item: DraftAttachment): string {
 }
 
 function DraftCard({
+  submitted,
   setVisibility,
   item,
   onOpen,
   onRemove,
 }: {
+  submitted: boolean;
   setVisibility: AttachmentDraft['setVisibility'];
   item: DraftAttachment;
   onOpen: (target: { id: string; name: string }) => void;
@@ -193,6 +196,7 @@ function DraftCard({
           <label>
             {C.visibilityLabel}
             <select
+              disabled={submitted}
               aria-label={C.visibility(item.name)}
               value={visibility}
               onChange={(e) => {

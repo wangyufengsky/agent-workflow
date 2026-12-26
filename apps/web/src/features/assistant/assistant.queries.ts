@@ -205,27 +205,34 @@ export function useCreateConversation() {
 
 // The conversation's busy state and permission requests arrive in order over SSE (`assistant.updated`). These
 // responses are not written to the cache: one can arrive after the event saying the turn already ended.
-export function useSendMessage() {
+type PendingMessage = Omit<SendAssistantMessageRequest, 'id'> & {
+  id: string | (() => Promise<string>);
+  onAccepted?: (target: AssistantConversationDTO) => void;
+};
+export function useSendMessage(draftId?: string) {
   const bind = useBindPreview();
   return useMutation({
     // 发送后立刻收起侧栏，组件级回调会被卸载。已接受消息的草稿清理须跟随请求完成。
-    onSuccess: (_, input) => input.onAccepted?.(),
-    mutationFn: async ({ onAccepted: _, ...input }: SendAssistantMessageRequest & { onAccepted?: () => void }) => {
+    mutationKey: [...queryKeys.assistantSend, draftId],
+    onSuccess: (conversation, input) => input.onAccepted?.(conversation),
+    mutationFn: async ({ id: recipient, onAccepted: _, ...input }: PendingMessage) => {
+      const preview = useUiStore.getState().activePreview;
+      const id = typeof recipient === 'string' ? recipient : await recipient();
       const before = useUiStore.getState();
-      let changed = false;
+      let changed = preview !== before.activePreview;
       // 连续离开再返回也算切换：旧消息不能借等待中的关联重新获得页面。
       const unsubscribe = useUiStore.subscribe((state) => {
         if (state.activePreview !== before.activePreview || state.activeConversationId !== before.activeConversationId)
           changed = true;
       });
       try {
-        await bind.mutateAsync({ id: input.id, preview: before.activePreview });
+        if (!changed) await bind.mutateAsync({ id, preview });
         if (changed)
           throw new ApiError(409, {
             code: ErrorCode.AssistantContextChanged,
             message: 'The preview or conversation changed before the message was sent',
           });
-        return callOperation(sendAssistantMessageOp, input);
+        return callOperation(sendAssistantMessageOp, { id, ...input });
       } finally {
         unsubscribe();
       }

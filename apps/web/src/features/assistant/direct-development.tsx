@@ -30,7 +30,7 @@ export function CommitDialog({
   paths: string[];
   close: () => void;
 }) {
-  const chat = useAsk();
+  const chat = useAsk(conversation);
   const text = C.commitRequest(paths);
   const status = useQuery({ ...changesQuery(conversation), refetchOnMount: 'always' });
   const branch = status.data?.branch ?? null;
@@ -51,7 +51,7 @@ export function CommitDialog({
             variant="primary"
             disabled={!delivery.request || conversation.busy || chat.isPending}
             onClick={() => {
-              if (delivery.request) chat.sendTo(conversation, text, [], [], close, undefined, delivery.request);
+              if (delivery.request) chat.ask(text, { onAccepted: close, delivery: delivery.request });
             }}
           >
             {C.commit}

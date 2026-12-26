@@ -101,6 +101,7 @@ export const queryKeys = {
   memoryCandidatesAll: ['assistant-memory-candidates'],
   sessionTimers: ['session-timers'],
   assistantTodos: (id: string) => ['assistant', id, 'todos'],
+  assistantSend: ['assistant-send'],
   assistantConversations: ['assistant', 'conversations'],
   assistantTranscript: (id: string) => ['assistant', id, 'transcript'],
   assistantTranscriptLive: (id: string) => ['assistant', id, 'transcript-live'],

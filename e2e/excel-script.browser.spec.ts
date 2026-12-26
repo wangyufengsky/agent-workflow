@@ -2,6 +2,7 @@ import { EXCEL_TOOL, ExcelVisibility, OFFICE_WORKER_TIMEOUT_MS } from '@aw/share
 import { expect, type Page } from '@playwright/test';
 import { newWorkbook } from '../packages/server/test/helpers/excel.ts';
 import { test } from './assistant-fixtures.ts';
+import { holdReply } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { addFromMenu, createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
@@ -171,4 +172,29 @@ test('普通附件试算显示实际原值和变更，尚未发布文件', async
   await expect(action.getByRole('row').filter({ hasText: 'EF4' })).toContainText('一致');
   await expect(page.getByRole('region', { name: '助手生成的文件' })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('trial.png') });
+});
+
+test('首条消息等待创建时只锁定已提交表格的可见范围', async ({ page }) => {
+  await page.goto('/');
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const column = (file: string) => page.getByRole('combobox', { name: '发送给模型的 Excel 内容 · ' + file });
+  await wideSheet(page, '首份.xlsx', '009');
+  await column('首份.xlsx').selectOption(ExcelVisibility.Structure);
+  await expect(column('首份.xlsx')).toHaveValue(ExcelVisibility.Structure);
+  await input.fill('只核对结构');
+  const creating = await holdReply(page, API_BASE + '/assistant/conversations');
+  try {
+    await input.press('Enter');
+    await creating.received;
+    await expect(column('首份.xlsx')).toBeDisabled();
+    await wideSheet(page, '补充.xlsx', '001');
+    await column('补充.xlsx').selectOption(ExcelVisibility.Headers);
+    await expect(column('补充.xlsx')).toHaveValue(ExcelVisibility.Headers);
+  } finally {
+    creating.release();
+  }
+  await expect(page.getByTestId('home-messages')).toContainText('只核对结构');
+  await expect(column('首份.xlsx')).toHaveCount(0);
+  await expect(column('补充.xlsx')).toHaveValue(ExcelVisibility.Headers);
+  await expect(column('补充.xlsx')).toBeEnabled();
 });

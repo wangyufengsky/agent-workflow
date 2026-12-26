@@ -1,6 +1,6 @@
 # 59 · 可用性与工作连续性
 
-**精简修订稿 · 待实施**　｜　基线 [`6732b82e`](https://github.com/wangyufengsky/agent-workflow/commit/6732b82e55168cd093cacc256d2e5cc03006ccf8)　｜　6 个 PR，4 项 P1，8 项 P2
+**精简修订稿 · 实施中**　｜　基线 [`6732b82e`](https://github.com/wangyufengsky/agent-workflow/commit/6732b82e55168cd093cacc256d2e5cc03006ccf8)　｜　6 个 PR，4 项 P1，8 项 P2
 
 [56 会话协作](56-session-collaboration.md) · [57 统一主 Agent](57-unified-main-agent.md) · [58 个人工作台](58-personal-workbench.md) · [开发规范](06-coding-standards.md) · [测试规范](07-testing-standards.md)
 

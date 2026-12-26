@@ -1,8 +1,9 @@
-import { assistantConversationSchema, developmentAgentSchema } from '@aw/shared';
-import { expect } from '@playwright/test';
+import { assistantConversationSchema, attachmentSchema, builtinSkillId, developmentAgentSchema } from '@aw/shared';
+import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { holdReply } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject } from './helpers.ts';
+import { addFromMenu, createProject, patchSettings, pickWorkflow, queueAssistantTurn } from './helpers.ts';
 
 for (const surface of ['主页', '侧栏']) {
   test(`${surface}保存工作环境中的角色，不发送原会话的草稿`, async ({ page, request, ownConversation }) => {
@@ -80,3 +81,256 @@ for (const surface of ['主页', '侧栏']) {
     }
   });
 }
+
+async function attach(page: Page, name: string) {
+  const chooser = page.waitForEvent('filechooser');
+  await page.keyboard.press('ControlOrMeta+u');
+  const upload = page.waitForResponse((r) => r.url() === `${API_BASE}/attachments` && r.request().method() === 'POST');
+  await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+  return attachmentSchema.parse(await (await upload).json()).id;
+}
+
+async function selectChart(page: Page) {
+  await addFromMenu(page, '添加 Skill');
+  await page
+    .getByRole('listbox', { name: '选择 Skill' })
+    .getByRole('option', { name: /图表与流程图/ })
+    .click();
+}
+
+for (const surface of ['主页', '侧栏']) {
+  test(`${surface}只清理本次受理的输入，保留后选的技能和附件`, async ({ page, request, ownConversation }, info) => {
+    const home = surface === '主页';
+    await createProject(request, null);
+    const theme = home ? 'codex' : 'dracula';
+    await patchSettings(request, { 'ui.theme': theme });
+    const response = await request.post(`${API_BASE}/assistant/conversations`, {
+      headers: AUTH,
+      data: { title: '账务核对' },
+    });
+    const { id } = assistantConversationSchema.parse(await response.json());
+    ownConversation(id);
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await page.goto(`/?conversation=${id}`);
+    await expect(page.getByTestId('home-messages')).toBeVisible();
+    if (!home) {
+      await page.keyboard.press('ControlOrMeta+,');
+      await expect(page).toHaveURL(/settings/);
+      await page.keyboard.press('ControlOrMeta+j');
+    }
+    const input = page.getByLabel(home ? '告诉助手，或开始任务' : '发给助手的消息', { exact: true });
+    const selected = page.getByRole('button', { name: '移除 图表与流程图' });
+    await input.fill('核对第一份');
+    const first = await attach(page, '第一份.txt');
+    if (home) await selectChart(page);
+    const url = `${API_BASE}/assistant/conversations/${id}/messages`;
+    const held = await holdReply(page, url);
+    const sent = page.waitForRequest((r) => r.url() === url && r.method() === 'POST');
+    await queueAssistantTurn(request, [{ type: 'text', text: '已核对第一份' }]);
+    const skillIds = [builtinSkillId('aw-assistant-charts')];
+    let second: string;
+    try {
+      await input.press('Enter');
+      await held.received;
+      await expect(page.getByText('已核对第一份', { exact: true })).toBeVisible();
+      const initial = (await sent).postDataJSON();
+      expect(initial).toMatchObject({ text: '核对第一份', attachmentIds: [first] });
+      expect(initial.skillIds).toEqual(home ? skillIds : undefined);
+      await input.fill('再核对下一份');
+      second = await attach(page, '第二份.txt');
+      if (home) await selected.click();
+      await selectChart(page);
+      await expect(selected).toBeVisible();
+      await input.press('End');
+      await input.press('ArrowLeft');
+    } finally {
+      held.release();
+    }
+    await expect(page.getByRole('button', { name: '移除 第一份.txt' })).toHaveCount(0);
+    await expect(input).toHaveValue('再核对下一份');
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe('再核对下一'.length);
+    await expect(selected).toBeInViewport();
+    await expect(page.getByRole('button', { name: '移除 第二份.txt' })).toBeInViewport();
+    await page.screenshot({ path: info.outputPath(`composer-${theme}.png`), animations: 'disabled' });
+    await queueAssistantTurn(request, [{ type: 'text', text: '已核对第二份' }]);
+    const next = page.waitForRequest((r) => r.url() === url && r.method() === 'POST');
+    await input.press('ControlOrMeta+Enter');
+    expect((await next).postDataJSON()).toMatchObject({ text: '再核对下一份', attachmentIds: [second], skillIds });
+    await expect(page.getByText('已核对第二份', { exact: true })).toBeVisible();
+    await expect(input).toHaveValue('');
+    await expect(selected).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '移除 第二份.txt' })).toHaveCount(0);
+  });
+}
+
+test('首条消息被拒绝后可以原地修改，受理前继续输入和上传的文件跟随新会话', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.goto(`/?assistantProjectId=${project.id}`);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const long = '长'.repeat(20_001);
+  await input.fill(long);
+  const file = await attach(page, '附件甲.txt');
+  const refused = page.waitForResponse((r) => r.url().endsWith('/messages') && r.request().method() === 'POST');
+  await input.press('Enter');
+  const first = await refused;
+  expect(first.status()).toBe(400);
+  await expect(input).toHaveValue(long);
+  await expect(page.getByRole('button', { name: '移除 附件甲.txt' })).toBeVisible();
+  const held = await holdReply(page, first.url());
+  await queueAssistantTurn(request, [{ type: 'text', text: '收到修改后的消息' }]);
+  await input.fill('改过的第一条');
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url() === first.url());
+  await input.press('Enter');
+  expect((await sent).postDataJSON()).toMatchObject({ text: '改过的第一条', attachmentIds: [file] });
+  await held.received;
+  const upload = Promise.withResolvers<void>();
+  const uploading = Promise.withResolvers<void>();
+  await page.route(`${API_BASE}/attachments`, async (route) => {
+    uploading.resolve();
+    await upload.promise;
+    await route.continue();
+  });
+  await input.fill('第二条正在输入');
+  const attached = attach(page, '附件乙.txt');
+  try {
+    await uploading.promise;
+    await input.press('End');
+    await input.press('Shift+ArrowLeft');
+    await expect(page.getByText('上传中…')).toBeVisible();
+    held.release();
+    await expect(page.getByTestId('home-messages')).toContainText('收到修改后的消息');
+    await expect(input).toHaveValue('第二条正在输入');
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([6, 7]);
+    await expect(page.getByText('上传中…')).toBeVisible();
+  } finally {
+    upload.resolve();
+    await attached;
+  }
+  await expect(page.getByRole('button', { name: '查看 附件乙.txt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '移除 附件甲.txt' })).toHaveCount(0);
+  const next = page.waitForRequest((r) => r.method() === 'POST' && r.url() === first.url());
+  await page.keyboard.press('Enter');
+  expect((await next).postDataJSON()).toMatchObject({ text: '第二条正在输入', attachmentIds: [await attached] });
+  await expect(input).toHaveValue('');
+});
+
+test('同一目录排队时保留下一条文件选区和草稿，已受理的失败显示在原消息', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  async function open() {
+    const response = await request.post(`${API_BASE}/assistant/development/conversations`, {
+      headers: AUTH,
+      data: { projectId: project.id, kind: 'direct', agentId: 'build' },
+    });
+    const { id } = assistantConversationSchema.parse(await response.json());
+    ownConversation(id);
+    return `${API_BASE}/assistant/conversations/${id}`;
+  }
+  const busy = await open();
+  const queued = await open();
+  for (const steps of [[{ type: 'hang' }], [{ type: 'error', name: 'APIError', message: '本轮模型中断' }]]) {
+    await expect(
+      await request.post(`${API_BASE}/dev/fake-opencode/scripts`, {
+        headers: AUTH,
+        data: { match: { directory: project.repoPath }, steps },
+      }),
+    ).toBeOK();
+  }
+  await expect(
+    await request.post(`${busy}/messages`, {
+      headers: AUTH,
+      data: { text: '持有写入权', context: { page: 'home', params: {} } },
+    }),
+  ).toBeOK();
+  await page.goto(`/?conversation=${queued.split('/').pop()}`);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('说明脚本 @package.json');
+  await page.getByRole('option', { name: 'package.json' }).click();
+  await expect(page.getByRole('button', { name: '移除引用 package.json', exact: true })).toBeVisible();
+  const held = await holdReply(page, `${queued}/messages`);
+  try {
+    await input.press('Enter');
+    await held.received;
+    const state = assistantConversationSchema.parse(await (await request.get(queued, { headers: AUTH })).json());
+    expect(state.writeOwnerId).toBe(busy.split('/').pop());
+    await input.fill('核对第一行 @package.json:1');
+    await page.getByRole('option', { name: 'package.json' }).click();
+    await expect(page.getByRole('button', { name: '移除引用 package.json:1-1' })).toBeVisible();
+  } finally {
+    held.release();
+  }
+  await expect(page.getByRole('button', { name: '移除引用 package.json', exact: true })).toHaveCount(0);
+  await expect(await request.post(`${busy}/abort`, { headers: AUTH, data: {} })).toBeOK();
+  await expect(page.getByTestId('home-messages')).toContainText('本轮模型中断');
+  await expect(input).toHaveValue('核对第一行 ');
+  await expect(page.getByRole('button', { name: '移除引用 package.json:1-1' })).toBeVisible();
+});
+
+test('创建期间移除已提交的附件不会删除首条消息需要的原件', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.goto(`/?assistantProjectId=${project.id}`);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('核对账单');
+  const id = await attach(page, '账单.txt');
+  const creating = await holdReply(page, `${API_BASE}/assistant/conversations`);
+  const result = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/messages'));
+  try {
+    await input.press('Enter');
+    await creating.received;
+    await page.getByRole('button', { name: '移除 账单.txt' }).click();
+    await expect(page.getByRole('button', { name: '移除 账单.txt' })).toHaveCount(0);
+  } finally {
+    creating.release();
+  }
+  const message = await result;
+  expect(message.request().postDataJSON().attachmentIds).toEqual([id]);
+  expect(message.status()).toBe(200);
+  await expect(page.getByTestId('home-messages').getByRole('button', { name: '查看 账单.txt' })).toBeVisible();
+});
+
+test('首发等待时开始写任务，受理后保留任务模式、焦点和新附件', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.goto(`/?projectId=${project.id}&assistantProjectId=${project.id}`);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const requirement = page.getByRole('textbox', { name: '需求', exact: true });
+  await input.fill('核对账单');
+  await attach(page, '旧账单.txt');
+  const reply = await holdReply(page, API_BASE + '/assistant/conversations/*/messages');
+  try {
+    await input.press('Enter');
+    await reply.received;
+    await pickWorkflow(page, '修 Bug');
+    await requirement.fill('修复计算错误');
+    await attach(page, '新账单.txt');
+    await requirement.focus();
+  } finally {
+    reply.release();
+  }
+  await expect(page.getByRole('button', { name: '移除 旧账单.txt' })).toHaveCount(0);
+  await expect(requirement).toHaveValue('修复计算错误');
+  await expect(requirement).toBeFocused();
+  await expect(page.getByRole('button', { name: '查看 新账单.txt' })).toBeVisible();
+});
+
+test('预填任务改为问助手后，后续输入与附件能跟随首条消息', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.goto(`/?projectId=${project.id}&workflow=bugfix&requirement=核对折扣`);
+  await page.getByRole('button', { name: '改为问助手' }).click();
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await expect(input).toHaveValue('核对折扣');
+  const reply = await holdReply(page, API_BASE + '/assistant/conversations/*/messages');
+  try {
+    await input.press('Enter');
+    await reply.received;
+    await input.fill('补充上月的折扣表');
+    await attach(page, '折扣表.txt');
+    await input.focus();
+  } finally {
+    reply.release();
+  }
+  await expect(page.getByTestId('home-messages')).toContainText('核对折扣');
+  await expect(input).toHaveValue('补充上月的折扣表');
+  await expect(input).toBeFocused();
+  await expect(page.getByRole('button', { name: '查看 折扣表.txt' })).toBeVisible();
+});

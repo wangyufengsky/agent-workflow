@@ -29,6 +29,7 @@ export const COMMAND_COPY = {
   modelDefault: '当前默认模型',
   shell: '将先在工作区执行以下脚本，输出会发送给模型。脚本修改的文件不会随消息撤销。',
   blocked: '脚本需要项目开发对话的 Build 角色。请先进入项目开发并切换角色。',
+  attachmentsBlocked: '请等待附件上传完成，或返回输入框移除上传失败的附件。',
   busy: '助手正在工作，请等待当前回复结束。',
   cancel: '取消',
   run: '执行命令',

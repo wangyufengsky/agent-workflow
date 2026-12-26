@@ -9,7 +9,7 @@ import { HOME_COPY } from '../../copy/home.ts';
 import { Character } from '../companion/character.tsx';
 import styles from './assistant.module.css';
 import { WorkChoices } from './session-start.tsx';
-import { useAsk, useDraftPermission } from './use-ask.ts';
+import { useAsk } from './use-ask.ts';
 
 type Props = {
   conversation: AssistantConversationDTO | undefined;
@@ -46,8 +46,7 @@ export function AssistantWelcome({
 }
 
 function PanelWelcome({ conversation, projectId }: Props) {
-  const { ask, isPending, error } = useAsk();
-  const [permission] = useDraftPermission(projectId);
+  const { ask, isPending, error } = useAsk(conversation, projectId);
   return (
     <div className={styles.welcome}>
       <Character size="lg" />
@@ -55,13 +54,7 @@ function PanelWelcome({ conversation, projectId }: Props) {
       <p className={styles.welcomeBody}>{C.empty}</p>
       <div className={styles.suggestions}>
         {C.suggestions.map((text) => (
-          <button
-            key={text}
-            type="button"
-            className={styles.suggestion}
-            disabled={isPending}
-            onClick={() => ask(text, conversation, undefined, [], projectId, [], permission)}
-          >
+          <button key={text} type="button" className={styles.suggestion} disabled={isPending} onClick={() => ask(text)}>
             {text}
           </button>
         ))}

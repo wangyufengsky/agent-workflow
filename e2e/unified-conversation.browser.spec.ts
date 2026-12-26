@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { holdReply } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, queueAssistantTurn } from './helpers.ts';
 
@@ -268,4 +269,162 @@ test('项目草稿权限与普通对话隔离，切换设置并返回后仍显�
   await page.goBack();
   await expect(input(page)).toHaveValue('保存权限草稿');
   await expect(button(page, '对话权限 · 帮我批准')).toBeVisible();
+});
+
+test('侧栏创建项目会话时换项目，原请求按原目标发出且不会抢走焦点', async ({ page, request }) => {
+  const a = await createProject(request, null);
+  const b = await createProject(request, null);
+  await page.goto('/settings');
+  await page.getByRole('button', { name: /打开助手/ }).click();
+  const panel = page.getByRole('complementary', { name: '应用助手' });
+  const change = async (name: string) => {
+    await panel.getByRole('button', { name: '会话项目' }).click();
+    await panel.getByRole('menuitemradio', { name, exact: true }).click();
+  };
+  await panel.getByRole('button', { name: '新对话' }).click();
+  await change(a.name);
+  const editor = panel.getByLabel('发给助手的消息');
+  await editor.fill('确认原项目的变更');
+  await queueAssistantTurn(request, [{ type: 'text', text: '已收到原项目消息' }]);
+  const conversations = API_BASE + '/assistant/conversations';
+  const create = await holdReply(page, conversations);
+  const created = page.waitForResponse((r) => r.url() === conversations && r.request().method() === 'POST');
+  const sent = page.waitForResponse((r) => r.url().endsWith('/messages') && r.request().method() === 'POST');
+  try {
+    await editor.press('Enter');
+    await create.received;
+    await change(b.name);
+    await editor.fill('另一项目的草稿');
+    await expect(panel.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
+    await editor.press('ArrowLeft');
+  } finally {
+    create.release();
+  }
+  const target = await (await created).json();
+  expect(target.projectId).toBe(a.id);
+  const result = await sent;
+  expect(result.url()).toBe(conversations + '/' + target.id + '/messages');
+  expect(result.request().postDataJSON().text).toBe('确认原项目的变更');
+  expect(result.ok()).toBe(true);
+  await expect(panel.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
+  await expect(editor).toHaveValue('另一项目的草稿');
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe('另一项目的草'.length);
+  await expect(panel.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription(b.name);
+  await change(a.name);
+  await expect(editor).toHaveValue('');
+  await change(b.name);
+  await expect(editor).toHaveValue('另一项目的草稿');
+});
+
+test('旧会话首发受理时，不迁走在别处重新打开的同项目草稿', async ({ page, request }) => {
+  const a = await createProject(request, null);
+  const b = await createProject(request, null);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?assistantProjectId=' + a.id);
+  await input(page).fill('先发出第一条');
+  const reply = await holdReply(page, API_BASE + '/assistant/conversations/*/messages');
+  try {
+    await input(page).press('Enter');
+    await reply.received;
+    await button(page, `在${b.name}中新建对话`).click();
+    await button(page, `在${a.name}中新建对话`).click();
+    await input(page).fill('这次开的新对话');
+  } finally {
+    reply.release();
+  }
+  await expect(button(page, '发送')).toBeEnabled();
+  await expect(input(page)).toHaveValue('这次开的新对话');
+  await expect(input(page)).toBeFocused();
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get('assistantProjectId') === a.id && !url.searchParams.has('conversation'),
+  );
+});
+
+test('首发被拒后改在已创建的会话发言，再开新对话不会误发给它', async ({ page, request }) => {
+  const a = await createProject(request, null);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/?assistantProjectId=${a.id}`);
+  const postMessage = () =>
+    page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/messages'));
+  const rejected = postMessage();
+  await input(page).fill('长'.repeat(20_001));
+  await input(page).press('Enter');
+  const first = await rejected;
+  expect(first.status()).toBe(400);
+  await rail(page)
+    .getByRole('region', { name: a.name, exact: true })
+    .getByRole('button', { name: '新对话', exact: true })
+    .click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('conversation') === first.url().split('/').at(-2));
+  await input(page).fill('已从原会话发送');
+  const accepted = postMessage();
+  await input(page).press('Enter');
+  expect((await accepted).url()).toBe(first.url());
+  await expect(messages(page)).toContainText('已从原会话发送');
+  await button(page, `在${a.name}中新建对话`).click();
+  await input(page).fill('另一件事');
+  const next = postMessage();
+  await input(page).press('Enter');
+  expect((await next).url()).not.toBe(first.url());
+  await expect(messages(page)).toContainText('另一件事');
+  await expect(messages(page)).not.toContainText('已从原会话发送');
+});
+
+test('首发期间收紧权限，新草稿不能发进之前的高权限会话', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.goto('/?assistantProjectId=' + project.id);
+  await button(page, '对话权限 · 始终询问').click();
+  await page.getByRole('button', { name: /^帮我批准/ }).click();
+  await input(page).fill('先做例行整理');
+  const reply = await holdReply(page, API_BASE + '/assistant/conversations/*/messages');
+  const sends = () => page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/messages'));
+  const first = sends();
+  try {
+    await input(page).press('Enter');
+    await reply.received;
+    await button(page, '对话权限 · 帮我批准').click();
+    await page.getByRole('button', { name: /^始终询问/ }).click();
+    await input(page).fill('这件事先问我');
+  } finally {
+    reply.release();
+  }
+  const before = await first;
+  await expect(button(page, '发送')).toBeEnabled();
+  await expect(button(page, '对话权限 · 始终询问')).toBeVisible();
+  await expect(input(page)).toHaveValue('这件事先问我');
+  await expect(input(page)).toBeFocused();
+  const second = sends();
+  await input(page).press('Enter');
+  const after = await second;
+  expect(after.url()).not.toBe(before.url());
+  expect((await after.json()).permissionMode).toBe('ask');
+  await expect(messages(page)).toContainText('这件事先问我');
+});
+
+test('首发受理时目标已从侧栏删除，不迁走剩余输入', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?assistantProjectId=' + project.id);
+  await input(page).fill('临时查看');
+  const reply = await holdReply(page, API_BASE + '/assistant/conversations/*/messages');
+  const group = rail(page).getByRole('region', { name: project.name, exact: true });
+  const manage = group.getByRole('button', { name: /^管理对话 ·/ });
+  try {
+    await input(page).press('Enter');
+    await reply.received;
+    await group.hover();
+    await manage.focus();
+    await manage.press('Enter');
+    await group.getByRole('button', { name: '删除这个对话' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '删除这个对话' }).click();
+    await expect(manage).toHaveCount(0);
+    await input(page).fill('要继续编辑的内容');
+  } finally {
+    reply.release();
+  }
+  await expect(button(page, '发送')).toBeEnabled();
+  await expect(input(page)).toHaveValue('要继续编辑的内容');
+  await expect(input(page)).toBeFocused();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('conversation'));
 });
