@@ -1,5 +1,5 @@
-import { budgetSnapshotSchema, type ContextToolSizes, projectionReceiptSchema } from '@aw/shared';
-import { IMAGE_TOKEN_ESTIMATE, type Messages } from '@aw/shared/context';
+import { budgetSnapshotSchema, CacheMissReason, type ContextToolSizes, projectionReceiptSchema } from '@aw/shared';
+import { cacheUsage, IMAGE_TOKEN_ESTIMATE, type Messages } from '@aw/shared/context';
 import type { Hooks, PluginInput } from '@opencode-ai/plugin';
 import { expect, it, vi } from 'vitest';
 import { contextHooks } from './context.ts';
@@ -42,7 +42,7 @@ function reply(input: number): Messages[number] {
 
 function budgetBridge(
   limit: { context: number; output: number },
-  sizes: () => ContextToolSizes,
+  sizes: () => ContextToolSizes & { toolDigests?: string[] },
   lastToolInput?: string,
 ) {
   const ctx = {
@@ -70,27 +70,107 @@ function budgetBridge(
   async function start(config: Parameters<NonNullable<Hooks['config']>>[0] = {}) {
     const hooks = contextHooks(ctx, 'http://127.0.0.1/context/', 'test');
     await hooks.config?.(config);
-    return async (m: Messages[number], history: Messages = []) => {
+    return async (
+      m: Messages[number],
+      history: Messages = [],
+      system = ['fixed'],
+      model = { providerID: 'p', npm: '@ai-sdk/openai-compatible' },
+      options: Record<string, unknown> = {},
+    ) => {
       await hooks['experimental.chat.messages.transform']?.({}, { messages: [...history, m] } as Parameters<
         NonNullable<Hooks['experimental.chat.messages.transform']>
       >[1]);
-      await hooks['chat.params']?.(
-        {
-          sessionID: 's',
-          agent: 'test',
-          message: m.info,
-          model: { providerID: 'p', id: 'm', limit },
-        } as unknown as Params[0],
-        {} as Params[1],
-      );
+      const input = {
+        sessionID: 's',
+        agent: 'test',
+        message: m.info,
+        model: { providerID: model.providerID, id: 'm', api: { npm: model.npm }, limit },
+      } as unknown as Params[0];
+      await hooks['experimental.chat.system.transform']?.(input, { system });
+      await hooks['chat.params']?.(input, { options, temperature: 0, topK: 0, topP: 1, maxOutputTokens: undefined });
       return budgetSnapshotSchema
         .omit({ blocked: true })
         .extend({ receipt: projectionReceiptSchema })
         .parse(reports.at(-1));
     };
   }
-  return { start, compactions, close: () => fetch.mockRestore() };
+  return { start, compactions, reports, close: () => fetch.mockRestore() };
 }
+
+it('按系统与工具内容区分等长替换，历史摘要排除本轮输入与消息时间，账单与回复对应', async () => {
+  let digest = 'one';
+  const bridge = budgetBridge({ context: 100000, output: 2048 }, () => ({
+    toolCount: 1,
+    toolBytes: 100,
+    wrapperBytes: 10,
+    toolDigests: [digest],
+  }));
+  try {
+    const send = await bridge.start();
+    const a = await send(entry('old', 1, 'first'));
+    expect(a).toMatchObject({
+      cacheMissReason: CacheMissReason.FirstTurn,
+      cacheHitRate: null,
+      cacheRead: null,
+      cacheWrite: null,
+    });
+    const bill = reply(600);
+    if (bill.info.role !== 'assistant') throw new Error('Expected a model bill');
+    bill.info.tokens.cache.write = 200;
+    const b = await send(entry('next', 3, 'new'), [entry('old', 1, 'first'), bill]);
+    expect(b).toMatchObject({
+      cacheMissReason: CacheMissReason.Stable,
+      systemHash: a.systemHash,
+      toolsHash: a.toolsHash,
+      cacheRead: 200,
+      cacheWrite: 200,
+      inputTokens: 600,
+      cacheHitRate: 0.2,
+    });
+    expect(b.historyPrefixHash).not.toBe(a.historyPrefixHash);
+    const c = await send(entry('third', 4, 'changed'), [entry('old', 0, 'first'), bill], ['other']);
+    expect(c).toMatchObject({
+      cacheMissReason: CacheMissReason.SystemChanged,
+      historyPrefixHash: b.historyPrefixHash,
+      cacheHitRate: null,
+    });
+    digest = 'two';
+    const d = await send(entry('last'), [entry('old', 0, 'later'), bill], ['other']);
+    expect(d.cacheMissReason).toBe(CacheMissReason.ToolsChanged);
+    expect(d.historyPrefixHash).not.toBe(c.historyPrefixHash);
+    expect(cacheUsage(0, 0, 0).cacheHitRate).toBeNull();
+    expect(JSON.stringify(bridge.reports)).not.toMatch(/"first"|fixed|other|"changed"/);
+  } finally {
+    bridge.close();
+  }
+});
+
+it('仅原生 OpenAI 适配器设置会话稳定的匿名键，保留已有选项，预算回执不含键', async () => {
+  const bridge = budgetBridge({ context: 100000, output: 2048 }, () => ({
+    toolCount: 0,
+    toolBytes: 0,
+    wrapperBytes: 0,
+  }));
+  try {
+    const send = await bridge.start();
+    const native = { providerID: 'openai', npm: '@ai-sdk/openai' };
+    const a: Record<string, unknown> = {},
+      b: Record<string, unknown> = {},
+      other: Record<string, unknown> = {};
+    await send(entry('u1'), [], [], native, a);
+    await send(entry('u2'), [], [], native, b);
+    await send(entry('u3'), [], [], { providerID: 'openai', npm: '@ai-sdk/openai-compatible' }, other);
+    expect(a.promptCacheKey).toMatch(/^[a-f0-9]{64}$/);
+    expect(b).toEqual(a);
+    expect(other).toEqual({});
+    const configured = { promptCacheKey: 'configured' };
+    await send(entry('u4'), [], [], native, configured);
+    expect(configured.promptCacheKey).toBe('configured');
+    expect(JSON.stringify(bridge.reports)).not.toContain(a.promptCacheKey);
+  } finally {
+    bridge.close();
+  }
+});
 
 it('按会话更新工具预算，未计量的外部服务不能复制整份应用目录，已知定义和包装只计一次', async () => {
   let sizes: ContextToolSizes = { toolCount: 4, toolBytes: 4000, wrapperBytes: 80, nativeToolBytes: 320 };

@@ -262,8 +262,10 @@ export function developmentPermissionRules(role: DevelopmentRole): PermissionRul
   const allow = (permission: string): PermissionRule => ({ permission, pattern: '*', action: 'allow' });
   return [
     { permission: '*', pattern: '*', action: 'deny' },
-    ...DEVELOPMENT_READ_TOOLS.map(allow),
-    ...developmentReadMcp.map((tool) => allow(MCP_ASSISTANT_TOOL_PREFIX + tool)),
+    // 只排序同级的精确名称，保留通配符、例外与后续覆盖规则的优先级。
+    ...[...DEVELOPMENT_READ_TOOLS, ...developmentReadMcp.map((tool) => MCP_ASSISTANT_TOOL_PREFIX + tool)]
+      .sort()
+      .map(allow),
     ...(role === DevelopmentRole.Build
       ? [
           allow(ASSISTANT_TOOLS),
@@ -366,7 +368,7 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
   });
   return {
     mcp: {
-      ...(input.managedMcp ?? {}),
+      ...Object.fromEntries(Object.entries(input.managedMcp ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
       [MCP_SERVER_NAME]: remote(input.mcpUrl, input.mcpToken),
       [MCP_ASSISTANT_SERVER_NAME]: remote(input.assistantMcpUrl, input.assistantMcpToken),
     },

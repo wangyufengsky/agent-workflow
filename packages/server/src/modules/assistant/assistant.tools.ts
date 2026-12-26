@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { McpTools } from '../../core/http/mcp-endpoint.ts';
 import type { Logger } from '../../core/logger.ts';
 import type { OperationImpl } from '../../core/operations/operations.ts';
+import { compareToolName } from '../../core/tool-definition.ts';
 import type { AppCallRef, VerifiedAppCall } from '../opencode/index.ts';
 import { appCallInput, appEntries, discover, hasCallMetadata, invalidArguments } from './assistant.app-tools.ts';
 import type { Confirmations } from './assistant.confirmations.ts';
@@ -153,7 +154,7 @@ function errorResult(info: ErrorInfo, hint: string | undefined): CallToolResult 
  * session id (12 §3), the role check, input validation and error mapping (12 §5), in that order.
  */
 export function createAssistantToolRegistry(
-  tools: readonly AssistantTool[],
+  entries: readonly AssistantTool[],
   deps: {
     log: Logger;
     findBySession(sessionId: string): Conversation | undefined;
@@ -172,6 +173,7 @@ export function createAssistantToolRegistry(
   visible(conversationId?: string): readonly Tool[];
 } {
   const { log } = deps;
+  const tools = entries.toSorted(compareToolName);
   const business = new Map(tools.map((t) => [t.name, t]));
   const wrappers = new Set<string>(appEntries.map((t) => t.name));
   if (business.size !== tools.length || tools.some((t) => wrappers.has(t.name)))
@@ -195,7 +197,7 @@ export function createAssistantToolRegistry(
   }
   let guides: ReturnType<typeof createToolGuides> | undefined;
   const catalog = () => tools.map(definition);
-  const advertised = [...tools.filter((t) => direct.has(t.name)), ...appEntries];
+  const advertised = [...tools.filter((t) => direct.has(t.name)), ...appEntries].sort(compareToolName);
   const unavailable = () => new AppError(ErrorCode.McpToolNotAllowed, 'Application tool or guide is unavailable');
 
   function resolveConversation(sessionId: unknown): Conversation {

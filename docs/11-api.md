@@ -516,6 +516,8 @@ type AttemptDTO = AttemptSummaryDTO & {
 | GET | `/insights?period&from&to` | `insights.summary` | `InsightsSummaryDTO`：时间段（含时区）、tokens 用量合计（不含成本，D79）与按项目 / 流程 / 角色 / 模型 / 用途的拆分、按天趋势、质量、`attention`；`period = custom` 缺日期、其余时间段带日期、`from > to` 或超过 `INSIGHTS_MAX_DAYS` 天为 400 |
 | GET | `/insights/tasks?period&from&to` | `insights.tasks` | `{ items: InsightsTaskDTO[] }`：时间段内结束或有用量的任务及其数字（钻取用） |
 
+全局 `insights.summary` 可附带 `cache?: CacheSummary`，只取所选时段内的近期助手请求，字段见「会话上下文详情」。项目受限的委派请求和没有样本的时间段省略该字段。任务统计、分组与钻取维持原口径。
+
 ## 13b′. 团队（v1.3，33 §8.1）
 
 全部 `expose.assistant = true`、不进命令面板；不打分、不排名（D128）。时间段参数 `ref?`（缺省为项目默认分支，本地或远端分支都可）、`period`（`TeamPeriod`）、`from` / `to`（只随 `custom`，最多 `TEAM_MAX_DAYS` 天）、`granularity?`（`day` 时最多 `TEAM_MAX_BUCKETS` 天）。第一次读取一个项目的提交时请求等到读完，期间发 `team.scan_updated`。
@@ -834,6 +836,17 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 `budget` 是最近一次受管请求发送前的分类估算，最多保留最近 64 个 Session，进程重启清空。账单来自活跃窗口最后完成的普通模型回复。同模型重启后若无上轮投影，补入该回复之后新增的可见输入，直传图片每张按 2,048 token 估算。明确换角色时重新估算可见定义。若仅外部工具在重启期间变化，旧账单无法分离出工具差额，仍采用实测总量。`summary` 来自当前物理会话最新的交接记录。边界消息的 `boundaryParts` 供旧版对话定位分隔条。每条消息带投影状态、估算 token、原始长度与最多 8192 个 UTF-16 码元的预览。快照不可用时，受管目录或已有落库摘要的任务与助手会话从活跃窗口按当前规则重建，返回 `reconstructed: true`，下游明确标注重建口径。重建时按投影后的消息统计正文、工具输出与摘要。无快照时，historyParts.system 和 historyParts.tools 估算基础提示词、当前角色的可见工具及可用的外部定义，historyEstimate 为各分类之和。原生工具暂不可用时仍统计 AW MCP。
 
+受管请求的 `budget` 新增下列可选观测项。旧回执和重建窗口不补造摘要或命中率。
+
+| 字段 | 含义 |
+| --- | --- |
+| `systemHash`、`toolsHash`、`historyPrefixHash` | 系统提示数组、已知工具定义摘要序列、排除最后一条新增内容的投影历史，各取 SHA-256 的前 12 个十六进制字符 |
+| `cacheMissReason` | 见 [08 §2.6](08-enums-and-errors.md#26-系统与其他)。同一插件实例只比较同一归属、上次准许发送的请求 |
+| `inputTokens`、`cacheRead`、`cacheWrite` | 本次已完成请求的普通输入、缓存读取与写入 token 数。未取得对应账单时为 `null` |
+| `cacheHitRate` | `cacheRead / (inputTokens + cacheRead + cacheWrite)`。缺少账单或分母为零时为 `null` |
+
+详情的 `cache?: CacheSummary` 只汇总当前物理会话与归属的已完成请求。服务进程在内存中合计保留最近 256 份账单，重启清空，删除会话时移除对应样本。没有样本时省略。返回 `requests`、三个 token 数合计、按合计计算的 `cacheHitRate`，以及 `mainReason`。主要变化按出现次数选，次数相同取最近发生的。没有变化时，出现过稳定请求则取 `stable`，否则取 `first_turn`。
+
 `budget.toolSizes` 可选，记录本次发送前的工具定义估算。详情的 `toolSizes` 优先取这份记录，缺少本次预算时才按当前目录与会话权限重建。旧快照只有合计值，读取时不套用今天的工具清单。各项以 UTF-8 字节计量，统计量不含工具参数值、运行时注入的会话标识、URL 或授权凭据。
 
 | 字段 | 含义 |
@@ -849,6 +862,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 交接生效后，`measuredInput` 与 `cacheRead` 只接受最新摘要发布后完成的模型账单。尚无新账单时两者返回 `null`。重建该窗口时，如果有交接前的账单，从中扣除此前请求的历史与基础提示估算，限制工具定义估算，避免把目录中未发给该角色的工具都计入占用。
 
 受管 OpenCode 插件通过内部 Bearer 认证的 `GET /internal/context/scope` 读取当前目录和 Session 的归属、可见定义计量、可用回查工具及最新 `compaction`（id、boundaryMessageId、summaryText、createdAt）。插件传当前 `model` 和本请求明确禁用的工具名 `disabled`，只用于估算，无法授予工具权限。`POST /internal/context/compact` 传入 `directory, sessionId, ownerId, model`，校验归属与活动回合，全部批次完成后返回含发布时间的摘要。交接失败时，服务端在当前回合登记脱敏原因，并返回 `OPENCODE_REQUEST_FAILED`，由插件退出原请求。待原会话空闲后再发起 `session.summarize(auto: false)`，避免重入。此时 `scope.native` 为真，只应用已有交接。恢复后首次投影带 `scope.resuming`，保留裁剪与计量，跳过重复的预压缩。`POST /internal/context/budget` 记录实际投影的回执及分类估算并消费这次标记。
+
+`scope.toolDigests` 与已有计量一并传给插件。插件的 `budget` 上报包含本次 `userId` 和三个摘要。发送前只能取得此前匹配的账单，若有则以 `cacheReplyId` 标明来源。服务端等既有 `message.updated` 事件中同一会话、父消息及模型的普通回复完成后，才填写本次用量。按回复 ID 去重，排除失败、摘要和被阻断的请求，不增加模型调用或查询。
 
 ## 项目设计
 

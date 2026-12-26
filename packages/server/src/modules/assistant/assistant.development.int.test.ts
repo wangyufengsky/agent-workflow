@@ -649,10 +649,10 @@ it('交付范围只用于确认后的 Build 轮，普通追问不会继承合并
   const delivery = { mode: 'mergePush' as const, target: 'release/test' };
   expect((await app.call(sendAssistantMessageOp, { ...message(c.id), delivery })).status).toBe(200);
   await done;
-  expect(app.fake.prompts.at(-1)?.system).toContain('release/test');
-  expect(app.fake.prompts.at(-1)?.system).toContain('Push only the merged target');
+  expect(app.fake.prompts.at(-1)?.text).toContain('release/test');
+  expect(app.fake.prompts.at(-1)?.text).toContain('Push only the merged target');
   await send(c.id);
-  expect(app.fake.prompts.at(-1)?.system).not.toContain('release/test');
+  expect(app.fake.prompts.at(-1)?.text).not.toContain('release/test');
   const { body: basic } = await app.call(createConversationOp, { projectId: project.id });
   expect((await app.call(sendAssistantMessageOp, { ...message(basic.id), delivery })).status).toBe(400);
 });
@@ -885,7 +885,7 @@ it.each(['立即', '稍后'])('确认开发后在创建前断线，%s重连只�
   expect(assistant.get(id).workspace).toBeUndefined();
   expect(app.fake.prompts).toHaveLength(2);
   expect(app.fake.prompts.at(-1)?.text).toContain('独立提醒');
-  expect(app.fake.prompts.at(-1)?.system).toContain('Source: app');
+  expect(app.fake.prompts.at(-1)?.text).toContain('Source: app');
 });
 
 it('主会话在确认后首次绑定，重启后保留上下文和原会话，默认只在本地修改', async () => {
@@ -906,7 +906,7 @@ it('主会话在确认后首次绑定，重启后保留上下文和原会话，�
     agent: { role: Role.Build },
   });
   expect(app.fake.prompts.at(-1)?.text).toContain(requestTitle);
-  expect(app.fake.prompts.at(-1)?.system).toContain('Leave changes uncommitted');
+  expect(app.fake.prompts.at(-1)?.text).toContain('Leave changes uncommitted');
   expect(await readFile(join(repo.path, '标题.txt'), 'utf8')).toBe('新标题');
 });
 
@@ -926,10 +926,10 @@ it('只接受紧邻方案的明确同意，拒绝或改口都不创建分支，�
   expect((await app.call(listDevelopmentWorkspacesOp, { projectId })).body.items).toEqual([]);
   const result = await send(id, '就按这个来');
   expect(result).toMatchObject({ id, projectId, workspace: { kind: Kind.Isolated, branch: 'fix/title' } });
-  expect(app.fake.prompts.at(-1)?.system).toContain('Commit only');
-  expect(app.fake.prompts.at(-1)?.system).not.toContain('Push only');
+  expect(app.fake.prompts.at(-1)?.text).toContain('Commit only');
+  expect(app.fake.prompts.at(-1)?.text).not.toContain('Push only');
   await send(id, '再改一处');
-  expect(app.fake.prompts.at(-1)?.system).not.toContain('Commit only');
+  expect(app.fake.prompts.at(-1)?.text).not.toContain('Commit only');
   expect(await readFile(join(repo.path, '草稿.txt'), 'utf8')).toBe('保留');
 });
 

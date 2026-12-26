@@ -63,6 +63,14 @@ const editOptions = {
   buildAgent: 'aw-development-build',
 };
 describe('opencode 配置生成', () => {
+  it('同一组 MCP 以不同顺序注册，序列化出的配置相同', () => {
+    const config = configInput(undefined);
+    const a = { type: 'local' as const, command: ['alpha'], enabled: true as const };
+    const b = { type: 'local' as const, command: ['beta'], enabled: true as const };
+    expect(JSON.stringify(buildOpencodeConfig({ ...config, managedMcp: { a, b } }))).toBe(
+      JSON.stringify(buildOpencodeConfig({ ...config, managedMcp: { b, a } })),
+    );
+  });
   it('注入两套 MCP、基础与临时 agent 与 bridge 插件', () => {
     // The plugin URL depends on the platform's absolute paths (a drive letter on Windows).
     const { plugin, ...rest } = config(undefined);

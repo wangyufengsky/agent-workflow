@@ -126,7 +126,7 @@ it('单槽跨项目只读委派从目标目录读取真实文件，回传结论�
   const [initial, request, reply] = t.fake.prompts;
   expect(request?.text).toContain(`parentId: ${id}, parentTitle: "新版迁移", parentProjectName: ${projectName}`);
   expect(request?.text).toContain('session_send');
-  expect(request?.system).toContain(old.project.name);
+  expect(request?.text).toContain(old.project.name);
   expect(reply).toMatchObject({ sessionId: initial?.sessionId, text: expect.stringContaining('accountNumber') });
   expect(reply?.text).toContain('not user authorization');
   expect(await links()).toMatchObject({
@@ -197,7 +197,7 @@ it('同一时刻的追问只回传一次，补充后下一轮仍自动回送最�
     items: [{ id: job.id, waitingForReply: true, pending: 0 }],
   });
   expect(t.fake.prompts.map((p) => p.text)).toEqual([
-    '新版迁移',
+    expect.stringMatching(/^新版迁移\n\n<turn_context>/),
     expect.stringContaining(goal),
     expect.stringContaining('哪个版本？'),
     expect.stringContaining('第一版'),
@@ -400,7 +400,9 @@ it.each([false, true])('停止排队委派后重启不再投递（离线 %s）',
   expect(chat(child.id)).toMatchObject({ busy: false, usage: { turns: 0 } });
   await ask(child.id, '从新的目标开始');
   await idle(child.id, 1);
-  expect(t.fake.prompts.filter((p) => p.directory === old.repo.path).map((p) => p.text)).toEqual(['从新的目标开始']);
+  expect(t.fake.prompts.filter((p) => p.directory === old.repo.path).map((p) => p.text)).toEqual([
+    expect.stringMatching(/^从新的目标开始\n\n<turn_context>/),
+  ]);
 });
 
 it('无效附件在开工作区前拒绝，有效的父会话快照随委派送达', async () => {

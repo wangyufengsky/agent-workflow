@@ -1,4 +1,5 @@
 import { type ContextToolSizes, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, type PermissionRule } from '@aw/shared';
+import { compareToolName, measureDefinition } from '../../core/tool-definition.ts';
 import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
 import { lastToolRule } from './opencode.recall.ts';
@@ -17,13 +18,14 @@ type NativeLookup = Promise<Native | undefined>;
 export type ToolMeter = (
   input: ToolMeterInput,
   prepared?: NativeLookup,
-) => Promise<ContextToolSizes & { recallTool?: string }>;
+) => Promise<ContextToolSizes & { recallTool?: string; toolDigests?: string[] }>;
 type CachedMeter = ToolMeter & { preload(directory: string, model: string): NativeLookup; clear(): void };
 type Projection = {
   transmitted?: readonly Definition[];
   tools: readonly Definition[];
   agent: string | undefined;
   externalToolBytes?: number | undefined;
+  externalToolDigests?: string[];
 };
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -41,7 +43,7 @@ function measure(prefix: string, tools: readonly Definition[]) {
   const toolBytes = toolCount
     ? bytes(tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })))
     : 0;
-  const wire = tools.map(({ name, description, inputSchema }) => ({
+  const wire = tools.toSorted(compareToolName).map(({ name, description, inputSchema }) => ({
     type: 'function',
     function: {
       name: prefix + name,
@@ -49,7 +51,13 @@ function measure(prefix: string, tools: readonly Definition[]) {
       parameters: { ...inputSchema, properties: inputSchema.properties ?? {}, additionalProperties: false },
     },
   }));
-  return { toolCount, toolBytes, wrapperBytes: toolCount ? Math.max(0, bytes(wire) - toolBytes) : 0 };
+  const measured = measureDefinition(wire);
+  return {
+    toolCount,
+    toolBytes,
+    digest: measured.digest,
+    wrapperBytes: toolCount ? Math.max(0, measured.bytes - toolBytes) : 0,
+  };
 }
 
 function enabled(rules: PermissionRule[], name: string) {
@@ -103,7 +111,7 @@ export function createContextToolMeter(
     const visible = (name: string) => !exclusions?.includes(name) && enabled(rules, name);
     const prefix = owner.kind === 'attempt' ? MCP_TOOL_PREFIX : MCP_ASSISTANT_TOOL_PREFIX;
     const tools = selected.tools.filter((item) => visible(prefix + item.name));
-    const app = cached(prefix, tools);
+    const { digest, ...app } = cached(prefix, tools);
     // 部分专员由服务端在调用时拒绝，OpenCode 已在首轮发送这些定义。
     // 计入完整数组与可用数组的差额，绝不授予工具权限或将两份数组重复计算。
     const transmitted = selected.transmitted?.filter((item) => visible(prefix + item.name));
@@ -116,8 +124,15 @@ export function createContextToolMeter(
     const shown = items?.filter((item) => item.id !== 'invalid' && visible(item.id));
     const count = shown?.length ?? 0;
     const nativeToolBytes = shown?.reduce((total, item) => total + item.bytes, count ? count + 1 : 0);
+    // 只复用本次计量所见的内容，工具名已包含在定义摘要中。额外传输的定义也属于模型前缀。
+    const toolDigests = [
+      extra?.digest ?? digest,
+      ...(shown ? shown.map((item) => item.digest).sort() : []),
+      ...(selected.externalToolDigests ?? []),
+    ];
     return {
       ...app,
+      ...(connected && { toolDigests }),
       ...(extra && {
         restrictedToolCount: extra.toolCount - app.toolCount,
         restrictedToolBytes: extra.toolBytes + extra.wrapperBytes - app.toolBytes - app.wrapperBytes,

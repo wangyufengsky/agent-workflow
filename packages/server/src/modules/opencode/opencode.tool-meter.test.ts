@@ -23,9 +23,9 @@ it('同目录不同会话与回合用各自权限，模型或目录切换时重�
   let external: number | undefined;
   let tools = [direct, recall];
   const nativeToolSizes = vi.fn(async () => [
-    { id: 'read', bytes: 50 },
-    { id: 'write', bytes: 80 },
-    { id: 'invalid', bytes: 258 },
+    { id: 'read', bytes: 50, digest: 'read' },
+    { id: 'write', bytes: 80, digest: 'write' },
+    { id: 'invalid', bytes: 258, digest: 'invalid' },
   ]);
   const meter = createContextToolMeter(
     {
@@ -44,6 +44,14 @@ it('同目录不同会话与回合用各自权限，模型或目录切换时重�
     recallTool: `${MCP_ASSISTANT_TOOL_PREFIX}recall`,
   });
   expect(first.externalToolBytes).toBeUndefined();
+  const original = tools;
+  tools = original.toReversed();
+  expect((await meter(request)).toolDigests).toEqual(first.toolDigests);
+  tools = [direct, { ...recall, description: '阅读资料' }];
+  const changed = await meter(request);
+  expect(changed.toolBytes).toEqual(first.toolBytes);
+  expect(changed.toolDigests).not.toEqual(first.toolDigests);
+  tools = original;
   const wrapped = tools.map(({ name, description, inputSchema }) => ({
     type: 'function',
     function: {

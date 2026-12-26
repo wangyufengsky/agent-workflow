@@ -121,7 +121,9 @@ Node 24 的集成测试进程暂用 `--no-wasm-code-gc`：Office 源码 worker �
 | J43 | 统一导航与任务创建（52，`unified-workflows.browser.spec.ts`）核对侧栏、常用六个流程、更多流程、浏览器测试授权范围随输入变化而失效、切到安全审查及「更多」里的原业务入口。J16 另查任务页的本周一行 | 浏览器 |
 | J44 | 项目的 AGENTS.md（40，AM-02，`project-agents-md.browser.spec.ts`）：项目详情没有 AGENTS.md → 预览规则 → 写补充说明 →「让 AI 生成」→ 任务页 → FakeOpencode 两步与评审完成 → 合并到 main → 面板显示默认分支上的新内容、按钮变为「让 AI 补充」 | 浏览器 |
 
-`opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证小窗口首问原文、超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。
+提示缓存用 `pnpm build:plugin && pnpm test:oc opencode.compaction.oc.test.ts opencode.compaction-recovery.oc.test.ts`，两份用例使用本机脚本服务。检查同一会话两次不同 FTS5 召回、模型实际收到的系统提示和工具序列、预算摘要、换角色与模型、撤权及压缩的归因。脚本返回的缓存账单只校验统计口径。插件 `tool-budget.test.ts` 和服务端 `opencode.context.test.ts` 覆盖内容等长替换、消息去重、零分母与汇总。`shell-assistant-usage.browser.spec.ts` 核对默认折叠、空比例及用量页，主对话不得增加提示。
+
+`opencode.compaction-recovery.oc.test.ts` 使用真实 OpenCode、独立数据库和本机脚本模型，验证小窗口首问原文、超限缩批、暂时与持续故障、原生压缩成功和失败、单批超时、同会话连续工具执行、首条指令恢复、章节提交、手动交接和取消后重新提问。`settings-compaction.browser.spec.ts` 验证时限启用和恢复零值。构建后运行 `pnpm exec playwright test context-recovery.electron --project electron`，用真实桌面和 OpenCode 核对脱敏诊断、压缩后用量、原会话回复与刷新后的记录。核对近期缓存样本只含普通请求，实际零命中时「上下文」和「质量与用量」都显示 0% 及压缩原因。
 
 `opencode.tool-meter.test.ts` 和插件 `tool-budget.test.ts` 验证当前角色与物理会话的可见定义、目录失效、权限切换、未计量和实际零值。用升级前的全量账单和增减后的定义双向验证重启、过期回执和外部定义未知时的压缩时点，并核对历史实测仍可见。`assistant.inventory.oc.test.ts` 用隔离的 OpenCode 与本机 OpenAI 兼容端点，对照普通、项目和四种开发角色收到的应用工具数、包装后字节和原生字节。`opencode.execution-inventory.oc.test.ts` 在本机脚本提供方逐项对照研究及追问、Git 审查、修复与复审、浏览器报告及核验的实际清单和提交。文稿两个阶段须沿用原会话，保留 Bash 限制并计入一个受限提交定义。工具数组只计一次。`context-budget.browser.spec.ts` 检查受限项的权限说明。`skill-context.int.test.ts` 保留旧快照的历史正文成本，并检查下一轮不再扣旧工具定义。`shell-assistant-usage.browser.spec.ts` 在亮暗主题中核对上下文抽屉的工具估算、对比度与溢出。
 

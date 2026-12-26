@@ -1,4 +1,4 @@
-import type { InsightsQuery, InsightsSummaryDTO, InsightsTaskDTO } from '@aw/shared';
+import type { CacheSummary, InsightsQuery, InsightsSummaryDTO, InsightsTaskDTO } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { TasksService } from '../tasks/index.ts';
@@ -12,18 +12,23 @@ export type InsightsServiceDeps = {
   /** The user's time zone: days and「今天」are counted in it (19 §2.2). */
   timeZone: string;
   tasks: TasksService;
+  assistantCache(start: number, end: number): CacheSummary | undefined;
 };
 
 /** Quality and usage (19): read-only figures computed from what the app already stores. */
-export function createInsightsService({ db, clock, timeZone, tasks }: InsightsServiceDeps) {
+export function createInsightsService({ db, clock, timeZone, tasks, assistantCache }: InsightsServiceDeps) {
   function analyse(query: InsightsQuery, scope?: InsightsScope) {
     const repo = createInsightsRepo(db, scope);
     const period = resolvePeriod(query, clock.now(), timeZone);
-    return aggregateInsights(period, repo.read(period.start, period.end));
+    return { period, ...aggregateInsights(period, repo.read(period.start, period.end)) };
   }
 
   return {
-    summary: (query: InsightsQuery, scope?: InsightsScope): InsightsSummaryDTO => analyse(query, scope).summary,
+    summary(query: InsightsQuery, scope?: InsightsScope): InsightsSummaryDTO {
+      const { period, summary } = analyse(query, scope);
+      // 独立展示近期会话样本。项目受限的调用不能读取跨项目汇总。
+      return scope ? summary : { ...summary, cache: assistantCache(period.start, period.end) };
+    },
 
     /** Ended tasks by end time, then the others by creation, most recent first. */
     tasks(query: InsightsQuery, scope?: InsightsScope): { items: InsightsTaskDTO[] } {

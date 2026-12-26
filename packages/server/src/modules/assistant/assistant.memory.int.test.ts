@@ -23,6 +23,7 @@ import {
 import { afterEach, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
+import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
 import { openDatabase } from '../../core/db/database.ts';
@@ -41,6 +42,34 @@ async function say(t: TestApp, id: string, text: string, context = HOME) {
   return prompt;
 }
 
+it('两轮 FTS5 子串命中不同的四条记忆，跨日时间、页面和召回只追加到当前用户消息', async () => {
+  const clock = createFakeClock(Date.UTC(2026, 11, 26, 15, 59, 59));
+  app = await createTestApp({ clock, timeZone: 'Asia/Shanghai' });
+  const { project } = await addProject(app);
+  for (const prefix of ['amber', 'indigo'])
+    for (let i = 0; i < 4; i++)
+      await app.call(createAssistantMemoryOp, { content: `saved${prefix}example${i}`, projectId: null });
+  const {
+    body: { id },
+  } = await app.call(createConversationOp, {});
+  const first = await say(app, id, 'amber');
+  clock.advance(2000);
+  const second = await say(app, id, 'indigo', projectPage(project.id));
+  expect(first.sessionId).toBe(second.sessionId);
+  expect(first.system).toBe(second.system);
+  expect(first.system).not.toMatch(/savedamber|savedindigo|The user is on:|Source: user|time zone/);
+  expect(first.text).toContain('2026-12-26T23:59:59+08:00');
+  expect(second.text).toContain('2026-12-27T00:00:01+08:00');
+  expect(first.text).toMatch(/^amber\n\n<turn_context>.*reference data.*no permissions/is);
+  expect(second.text).toMatch(/^indigo\n\n<turn_context>.*The user is on:.*<\/turn_context>$/s);
+  for (let i = 0; i < 4; i++) {
+    expect(first.text).toContain(`savedamberexample${i}`);
+    expect(second.text).toContain(`savedindigoexample${i}`);
+  }
+  expect(first.text).not.toContain('savedindigo');
+  expect(second.text).not.toContain('savedamber');
+});
+
 it('项目提议需要逐条确认，保存范围取自会话而非当前页面，只有应用助手可以提议', async () => {
   app = await createTestApp();
   const t = app;
@@ -48,8 +77,8 @@ it('项目提议需要逐条确认，保存范围取自会话而非当前页面�
   const { project: b } = await addProject(t);
   const source = (await t.call(createConversationOp, { projectId: a.id })).body;
   const prompt = await say(t, source.id, '记住，客户验收文档用中文', projectPage(b.id));
-  expect(prompt.system).toContain(`Session project: Project "${a.name}" (project id ${a.id}).`);
-  expect(prompt.system).toContain(`The user is on: the page of project "${b.name}"`);
+  expect(prompt.text).toContain(`Session project: Project "${a.name}" (project id ${a.id}).`);
+  expect(prompt.text).toContain(`The user is on: the page of project "${b.name}"`);
   const inProject = (name: string, input: Record<string, unknown>) =>
     runDeferredTool(t, source.id, name, input, { context: projectPage(b.id) });
   const execution = await connectMcp(t.mcpUrl, t.app.mcpToken);
@@ -136,24 +165,24 @@ it('重启后新对话按项目召回，通用对话只读个人记忆，修改�
   const general = (await app.call(createConversationOp, {})).body;
   expect(aChat.projectId).toBe(a.id);
   const aFirst = await say(app, aChat.id, '这次交付用什么模板？', projectPage(b.id));
-  expect(aFirst.system).toContain(JSON.stringify({ personal: [personal], project: [first] }));
+  expect(aFirst.text).toContain(JSON.stringify({ personal: [personal], project: [first] }));
   const bFirst = await say(app, bChat.id, '这次交付用什么模板？', projectPage(a.id));
-  expect(bFirst.system).toContain(JSON.stringify({ personal: [personal], project: [other] }));
+  expect(bFirst.text).toContain(JSON.stringify({ personal: [personal], project: [other] }));
   const generalFirst = await say(app, general.id, '这次交付用什么模板？', projectPage(a.id));
-  expect(generalFirst.system).toContain(JSON.stringify({ personal: [personal], project: [] }));
+  expect(generalFirst.text).toContain(JSON.stringify({ personal: [personal], project: [] }));
 
   expect((await app.call(updateAssistantMemoryOp, { id: memory.id, content: revised })).body.content).toBe(revised);
   const afterEdit = await say(app, aChat.id, '你记得什么？');
-  expect(afterEdit.system).toContain(JSON.stringify({ personal: [personal], project: [revised] }));
+  expect(afterEdit.text).toContain(JSON.stringify({ personal: [personal], project: [revised] }));
   expect((await app.call(deleteAssistantMemoryOp, { id: memory.id })).status).toBe(204);
   const afterDelete = await say(app, aChat.id, '再讲一下');
-  expect(afterDelete.system).toContain(JSON.stringify({ personal: [personal], project: [] }));
+  expect(afterDelete.text).toContain(JSON.stringify({ personal: [personal], project: [] }));
 
   expect((await app.call(deleteProjectOp, { id: b.id })).status).toBe(204);
   expect((await app.call(getConversationOp, { id: bChat.id })).body.projectId).toBe(b.id);
   expect((await app.call(listAssistantMemoriesOp, {})).body.items.map((item) => item.content)).toEqual([personal]);
   const deleted = await say(app, bChat.id, '这个项目呢？', projectPage(a.id));
-  expect(deleted.system).toContain('Deleted project (project id');
+  expect(deleted.text).toContain('Deleted project (project id');
   expect((await app.call(createConversationOp, { projectId: b.id })).status).toBe(404);
 });
 
@@ -184,7 +213,7 @@ it('从上一版迁移时，既有助手对话仍能读取并保留为通用对�
     title: '升级前的对话',
     projectId: null,
   });
-  expect((await say(app, 'old-conversation', '继续讨论')).system).toContain('General conversation (no bound project).');
+  expect((await say(app, 'old-conversation', '继续讨论')).text).toContain('General conversation (no bound project).');
 });
 
 it('本轮记忆只来自当前范围，空结果明确告知模型且不带入其他项目的内容', async () => {
@@ -195,11 +224,13 @@ it('本轮记忆只来自当前范围，空结果明确告知模型且不带入�
   await app.call(createAssistantMemoryOp, { content: code, projectId: b.id });
   const { body: chat } = await app.call(createConversationOp, { projectId: a.id });
   const empty = await say(app, chat.id, '只用已保存的助手记忆。', projectPage(b.id));
-  expect(empty.system).toContain('No saved assistant memories in this scope');
-  expect(empty.system).not.toContain(code);
+  expect(empty.text).toContain('No saved assistant memories in this scope');
+  expect(empty.text).not.toContain(code);
   await app.call(createAssistantMemoryOp, { content: 'current-only', projectId: a.id });
   const updated = await say(app, chat.id, '当前项目代号？');
-  expect(updated.system).toContain('current-only');
-  expect(updated.system).not.toContain(code);
-  expect(updated.system).not.toContain('No saved assistant memories');
+  expect(updated.text).toContain('current-only');
+  expect(updated.system).toBe(empty.system);
+  expect(updated.system).not.toContain('current-only');
+  expect(updated.text).not.toContain(code);
+  expect(updated.text).not.toContain('No saved assistant memories');
 });

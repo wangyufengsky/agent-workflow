@@ -8,6 +8,7 @@ import { EmptyState } from '../../components/empty-state.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { CONTEXT_COPY } from '../../copy/context.ts';
 import { INSIGHTS_COPY as C, PERIOD_LABEL } from '../../copy/insights.ts';
 import { TASK_COPY } from '../../copy/tasks.ts';
 import type { Drill } from './drill.ts';
@@ -110,6 +111,7 @@ export function DetailedInsights() {
       {(summary.isPending || tasks.isPending) && <p className="hint">{COMMON_COPY.loading}</p>}
       {summary.isError && <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />}
       {tasks.isError && <ErrorState error={tasks.error} onRetry={() => void tasks.refetch()} />}
+      {summary.data?.cache && <p className="hint">{CONTEXT_COPY.cacheLine(summary.data.cache)}</p>}
       {isEmpty && (
         <div className={styles.emptyPanel}>
           <EmptyState icon="chart" title={C.emptyTitle} body={C.emptyBody} />

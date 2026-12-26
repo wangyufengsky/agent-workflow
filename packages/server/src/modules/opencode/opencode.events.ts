@@ -1,4 +1,5 @@
 import { PermissionDecision } from '@aw/shared';
+import { cacheUsage } from '@aw/shared/context';
 import { z } from 'zod';
 
 /** Internal events derived from opencode's global stream (12 §8); the only opencode events other modules see. */
@@ -78,6 +79,7 @@ export type OpencodeEvent =
       messageId: string;
       role: 'user' | 'assistant';
       parentMessageId?: string;
+      bill?: { model: string; usage: ReturnType<typeof cacheUsage> };
     }
   | {
       type: typeof E.Text;
@@ -175,7 +177,20 @@ const payloadSchema = z.discriminatedUnion('type', [
     type: z.literal('message.updated'),
     properties: z.object({
       sessionID: z.string(),
-      info: z.object({ id: z.string(), role: z.enum(['user', 'assistant']), parentID: z.string().optional() }),
+      info: z.discriminatedUnion('role', [
+        z.object({ id: z.string(), role: z.literal('user'), parentID: z.string().optional() }),
+        z.object({
+          id: z.string(),
+          role: z.literal('assistant'),
+          parentID: z.string().optional(),
+          time: z.object({ completed: z.number().optional() }).optional(),
+          modelID: z.string().optional(),
+          providerID: z.string().optional(),
+          tokens: stepTokens.optional(),
+          summary: z.boolean().optional(),
+          error: z.unknown().optional(),
+        }),
+      ]),
     }),
   }),
   z.object({
@@ -290,14 +305,31 @@ export function parseGlobalEvent(raw: unknown): OpencodeEvent | undefined {
         permissionId: event.properties.requestID,
         reply: event.properties.reply,
       };
-    case 'message.updated':
+    case 'message.updated': {
+      const { info } = event.properties;
+      // 每次模型调用的结束消息已有分项账单，不需要等下一轮或额外回查原生会话。
+      const bill =
+        info.role === 'assistant' &&
+        info.time?.completed !== undefined &&
+        !info.error &&
+        !info.summary &&
+        info.providerID &&
+        info.modelID &&
+        info.tokens?.cache
+          ? {
+              model: `${info.providerID}/${info.modelID}`,
+              usage: cacheUsage(info.tokens.input, info.tokens.cache.read, info.tokens.cache.write),
+            }
+          : undefined;
       return {
         type: E.Message,
         sessionId: event.properties.sessionID,
-        messageId: event.properties.info.id,
-        role: event.properties.info.role,
-        ...(event.properties.info.parentID === undefined ? {} : { parentMessageId: event.properties.info.parentID }),
+        messageId: info.id,
+        role: info.role,
+        ...(info.parentID === undefined ? {} : { parentMessageId: info.parentID }),
+        ...(bill && { bill }),
       };
+    }
     case 'message.part.updated':
       return HANDLED_PART_TYPES.has(event.properties.part.type) ? toPartEvent(event.properties.part) : undefined;
     case 'message.part.delta': {

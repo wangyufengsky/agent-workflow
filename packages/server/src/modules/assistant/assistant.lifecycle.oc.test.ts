@@ -94,6 +94,7 @@ function scriptedModel(): Server {
       if (last?.role === 'user' && tools.length) lastUserRequest = request;
       const text =
         typeof last?.content === 'string' ? last.content : (last?.content ?? []).map((p) => p.text ?? '').join('');
+      const [question = ''] = text.split('\n\n<turn_context>');
       if (last?.role === 'user' && text.includes('VERIFY_DEVELOPMENT'))
         developmentMenus.push(tools.map((tool) => tool.function.name));
       if (last?.role === 'user' && text.includes('VERIFY_BOUND_MODEL'))
@@ -112,7 +113,7 @@ function scriptedModel(): Server {
         );
         return;
       }
-      if (text.includes(CONTINUATION_TEST) || (last?.role === 'user' && text.endsWith('继续')))
+      if (text.includes(CONTINUATION_TEST) || (last?.role === 'user' && question === '继续'))
         continuationRequests.push(messages);
       const pauseAfterWrite = last?.role === 'tool' && text.includes('RECEIPT_7123');
       if (pauseAfterWrite || text.includes('WAIT_FOR_ABORT')) {
@@ -126,8 +127,8 @@ function scriptedModel(): Server {
       if (review) reviewerTools.push(tools.map((tool) => tool.function.name));
       // 原生摘要请求会转述先前的工具说明，只有本轮显式指令才执行。
       const instruction =
-        !review && last?.role === 'user' && tools.length > 0 && text.includes(TOOL_PREFIX) && text.endsWith('}')
-          ? callSchema.parse(JSON.parse(text.slice(text.lastIndexOf(TOOL_PREFIX) + TOOL_PREFIX.length)))
+        !review && last?.role === 'user' && tools.length > 0 && question.includes(TOOL_PREFIX) && question.endsWith('}')
+          ? callSchema.parse(JSON.parse(question.slice(question.lastIndexOf(TOOL_PREFIX) + TOOL_PREFIX.length)))
           : undefined;
       const delta =
         instruction === undefined
@@ -176,6 +177,7 @@ beforeAll(async () => {
   await writeFile(
     config,
     JSON.stringify({
+      enabled_providers: ['aw-assistant-scripted'],
       provider: {
         'aw-assistant-scripted': {
           npm: '@ai-sdk/openai-compatible',
@@ -814,7 +816,7 @@ it('@opencode 撤销后压缩并切换模型，运行时在等待批准时重启
   });
   expect(lastUserRequest).toMatchObject({ model: 'second', reasoning_effort: 'high' });
   expect(lastUserRequest?.messages.at(-1)?.content).toContain(JSON.stringify(saved));
-  expect(lastUserRequest?.messages.at(-1)?.content).toMatch(/继续$/);
+  expect(lastUserRequest?.messages.at(-1)?.content).toMatch(/^继续\n\n<turn_context>.*<\/turn_context>$/s);
   expect(JSON.stringify(lastUserRequest?.messages)).toContain('WORKSPACE_FACT_7182');
   expect(JSON.stringify(lastUserRequest?.messages)).not.toContain('DISCARDED_ORDER_534');
   const tools = lastUserRequest?.tools.map((tool) => tool.function.name);

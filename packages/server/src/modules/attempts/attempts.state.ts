@@ -329,7 +329,7 @@ export function createAttemptState({
       const attempt = mustFind(session.attemptId);
       assertCheckout(attempt);
       transcripts.append(attempt, [{ kind: TranscriptEntryKind.UserMessage, data: { text } }]);
-      const system = session.skills.prompt
+      const { system } = session.skills.prompt
         ? await session.skills.prompt(session.system ?? '', {
             sessionId: session.sessionId,
             directory: session.directory,
@@ -340,7 +340,7 @@ export function createAttemptState({
             imageCount: images?.length ?? 0,
             signal: session.permissionStop.signal,
           })
-        : session.system;
+        : { system: session.system };
       if (settings.get('ai.contextEngine')) session.pendingPrompt = { text, images };
       if (session.skills.prompt) assertCheckout(attempt);
       await opencode.prompt({

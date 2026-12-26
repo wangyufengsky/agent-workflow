@@ -2,6 +2,7 @@ import {
   AssistantTurnStatus,
   AttemptKind,
   abortAssistantOp,
+  CacheMissReason,
   CONTEXT_MANAGER_ROLE_KEY,
   compactAssistantOp,
   createConversationOp,
@@ -9,6 +10,7 @@ import {
   DesignSectionKind,
   ErrorCode,
   generateDesignOp,
+  getAssistantContextOp,
   getAttemptContextOp,
   getDesignOp,
   getModelSlotsOp,
@@ -267,6 +269,7 @@ it('@opencode 手动交接失败时原生压缩沿用上次 AW 摘要，后续�
   expect(sent.map((r) => r.model)).toEqual(['manager', 'tight', 'tight']);
   expect(text(sent[1] as Request)).toContain('PREVIOUS_AW_HANDOFF');
   expect(text(sent[1] as Request)).not.toContain(archive);
+  expect((await t.call(getAssistantContextOp, { id })).body.budget?.cacheMissReason).toBe(CacheMissReason.Compacted);
   const manual = await t.call(compactAssistantOp, { id });
   expect(manual.status).toBe(204);
   expect(await send(id, '手动交接后继续')).toBe(AssistantTurnStatus.Completed);
@@ -290,5 +293,6 @@ it('@opencode 原生压缩中按停止，结束当前回合且下一条消息仍
   expect(requests.filter((r) => r.model === 'cancel')).toHaveLength(2);
   expect(await send(id, '我现在重新提问')).toBe(AssistantTurnStatus.Completed);
   expect(t.app.services.assistant.contextSource(id).sessionId).toBe(source.sessionId);
+  expect(requests.at(-1)?.tools.length).toBeGreaterThan(0);
   expect(text(requests.at(-1) as Request)).toContain('我现在重新提问');
 });

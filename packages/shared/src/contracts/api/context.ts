@@ -1,7 +1,19 @@
 import { z } from 'zod';
 import { MAX_BYTES_PER_TOKEN, MIN_BYTES_PER_TOKEN } from '../../context/limits.ts';
+import { cacheMissReasonSchema } from '../../enums/system.ts';
 
 const count = z.number().int().nonnegative();
+const digest = z.string().regex(/^[0-9a-f]{12}$/);
+const cacheHitRate = z.number().min(0).max(1).nullable();
+export const cacheSummarySchema = z.object({
+  requests: count.positive(),
+  inputTokens: count,
+  cacheRead: count,
+  cacheWrite: count,
+  cacheHitRate,
+  mainReason: cacheMissReasonSchema,
+});
+export type CacheSummary = z.infer<typeof cacheSummarySchema>;
 export const contextCompactionSchema = z.object({
   id: z.string(),
   boundaryMessageId: z.string(),
@@ -48,7 +60,14 @@ export const budgetSnapshotSchema = z.object({
   mediaTokens: count,
   externalTokens: count,
   outputReserve: count,
-  cacheRead: count,
+  systemHash: digest.optional(),
+  toolsHash: digest.optional(),
+  historyPrefixHash: digest.optional(),
+  cacheMissReason: cacheMissReasonSchema.optional(),
+  inputTokens: count.nullable().optional(),
+  cacheRead: count.nullable(),
+  cacheWrite: count.nullable().optional(),
+  cacheHitRate: cacheHitRate.optional(),
   bytesPerToken: z.number().min(MIN_BYTES_PER_TOKEN).max(MAX_BYTES_PER_TOKEN),
   calibrated: z.boolean(),
   overBudgetWarning: z.boolean(),
@@ -57,6 +76,7 @@ export const budgetSnapshotSchema = z.object({
 export type ContextBudgetSnapshot = z.infer<typeof budgetSnapshotSchema>;
 export const contextStatus = z.enum(['kept', 'folded', 'summarized', 'protected', 'archived']);
 export const contextDetailSchema = z.object({
+  cache: cacheSummarySchema.optional(),
   toolSizes: contextToolSizesSchema.optional(),
   budget: budgetSnapshotSchema.nullable(),
   reconstructed: z.boolean(),

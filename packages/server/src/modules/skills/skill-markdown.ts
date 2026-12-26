@@ -104,7 +104,13 @@ export function withUserSkills(system: string, skills: readonly SkillSnapshot[],
   }
   if (paged) sections.push(REQUIRED_LOAD);
   else if (required.length) remaining += size(REQUIRED_LOAD);
-  for (const skill of optional) {
+  return [...sections, ...optionalHints(optional, remaining)].join('\n\n');
+}
+
+function optionalHints(skills: readonly SkillSnapshot[], remaining: number) {
+  const size = (text: string) => Buffer.byteLength(text) + 2;
+  const sections: string[] = [];
+  for (const skill of skills) {
     const item = `Optional: ${skill.name} — ${skillSummary(skill)}`;
     if (size(item) + size(MORE_SKILLS) > remaining) {
       if (size(MORE_SKILLS) <= remaining) sections.push(MORE_SKILLS);
@@ -113,19 +119,18 @@ export function withUserSkills(system: string, skills: readonly SkillSnapshot[],
     sections.push(item);
     remaining -= size(item);
   }
-  return sections.join('\n\n');
+  return sections;
 }
 
-/** 手选内置资料使用与 app_tools 相同的分组及预算。给每个必读包保留路径，空间不够时不截断正文。 */
-export function withSelectedGuides(
+/** 手选正文优先，候选摘要只花用户包的剩余预算，不把本轮推荐带进系统前缀。 */
+export function assistantSkillPrompt(
   system: string,
   skills: readonly SkillSnapshot[],
   budget: number,
   describe: (name: string, bytes: number) => string,
 ) {
   const guides = skills.filter((s) => s.id.startsWith('builtin:'));
-  if (!guides.length) return withUserSkills(system, skills, budget);
-  const users = skills.filter((s) => !s.id.startsWith('builtin:'));
+  const users = skills.filter((s) => !s.automatic && !s.id.startsWith('builtin:'));
   const items = guides.map(({ name, version }) => {
     const heading = `Required built-in guide: ${name} (v${version})`;
     return { heading, name, load: `${heading}. Use app_tools describe with query "${name}" before acting.` };
@@ -149,5 +154,11 @@ export function withSelectedGuides(
       throw error;
     }
   });
-  return [withPackages, ...selected].join('\n\n');
+  const fixed = [withPackages, ...selected].join('\n\n');
+  const available = budget - (Buffer.byteLength(fixed) - Buffer.byteLength(system));
+  const suggestions = optionalHints(
+    skills.filter((skill) => skill.automatic),
+    Math.min(USER_SKILL_PROMPT_MAX_BYTES - spent, available),
+  );
+  return { system: fixed, suggestions };
 }

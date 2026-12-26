@@ -121,6 +121,9 @@ fieldset.tools {
 .summary dd {
   margin: 0;
 }
+.cache {
+  margin-block-end: var(--s-3);
+}
 .tree {
   list-style: none;
   margin: 0;
@@ -174,10 +177,12 @@ fieldset.tools {
   color: var(--ink);
   font-weight: 600;
 }
+.cache > summary,
 .citation > summary {
   cursor: pointer;
   color: var(--sub);
 }
+.cache[open] > summary,
 .citation[open] > summary {
   margin-bottom: var(--s-2);
   color: inherit;

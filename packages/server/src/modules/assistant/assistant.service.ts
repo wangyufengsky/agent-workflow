@@ -111,7 +111,7 @@ import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { createConversationFiles, type OutputWatch } from './assistant.output-files.ts';
 import { AssistantPermissions, type PermissionTurn } from './assistant.permissions.ts';
-import { renderTurnPrompt } from './assistant.prompt.ts';
+import { renderTurnPrompt, turnReferences } from './assistant.prompt.ts';
 import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch } from './assistant.search.ts';
@@ -963,14 +963,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     } else if (selected) {
       command = selected.text;
     }
-    const { text: baseSystem, bytes } = renderTurnPrompt(facts, pageInfo, memory);
-    log.debug({ conversationId: id, source: input.source, systemBytes: bytes }, 'assistant turn prepared');
+    const baseSystem = renderTurnPrompt(facts);
+    log.debug(
+      { conversationId: id, source: input.source, systemBytes: Buffer.byteLength(baseSystem) },
+      'assistant turn prepared',
+    );
     const request = await renderTurnContent(deps, turn, {
       sessionId,
       agent: agentName(turn.agent),
       model,
       baseSystem,
-      updates,
+      references: [...turnReferences(facts, pageInfo, memory), ...updates],
       section,
       images,
       command,
