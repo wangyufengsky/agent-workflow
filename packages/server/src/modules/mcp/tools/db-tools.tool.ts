@@ -53,6 +53,7 @@ export const dbDescribeTool = (tasks: TasksService, knowledge: KnowledgeService,
         'Call db_describe with just connection and listDatabases=true, then pass database to list its tables.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
       [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
+      [ErrorCode.DbOracleDriverUnavailable]: 'Ask the user to configure the local Oracle JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
     handler: (input, { attempt }) => {
@@ -79,6 +80,7 @@ export const dbQueryTool = (tasks: TasksService, knowledge: KnowledgeService) =>
       [ErrorCode.DbQueryFailed]: 'Fix the SQL using details.driverMessage; db_describe shows the table structure.',
       [ErrorCode.DbConnectionFailed]: 'The database cannot be reached; continue without it and say so in your result.',
       [ErrorCode.DbClickhouseDriverUnavailable]: 'Ask the user to configure the local ClickHouse JDBC driver.',
+      [ErrorCode.DbOracleDriverUnavailable]: 'Ask the user to configure the local Oracle JDBC driver.',
       [ErrorCode.CredentialLocked]: LOCKED_HINT,
     },
     handler: (input, { attempt }) =>

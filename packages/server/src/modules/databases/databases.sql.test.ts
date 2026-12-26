@@ -119,7 +119,6 @@ describe('assertReadOnlySql：Oracle', () => {
     'SELECT 1 /* seq."NEXTVAL" */ FROM dual',
     'SELECT "NEXTVAL" FROM t',
     'SELECT seq."nextval" FROM dual',
-    'SELECT "NEXT""VAL" FROM t',
   ])('放行只读语句：%s', (sql) => {
     expect(() => assertReadOnlySql(sql, DbType.Oracle)).not.toThrow();
   });
@@ -150,6 +149,7 @@ describe('assertReadOnlySql：Oracle', () => {
     ['未闭合的字符串', "SELECT 'oops"],
     ['未闭合的替代引号', "SELECT q'[oops' FROM dual"],
     ['未闭合的双引号标识符', 'SELECT "oops FROM dual'],
+    ['双引号不做双写转义', 'SELECT seq.""NEXTVAL"" FROM dual'],
     ['未闭合的块注释', 'SELECT 1 /* oops'],
   ])('拒绝%s', (_name, sql) => {
     expect(() => assertReadOnlySql(sql, DbType.Oracle)).toThrow(expect.objectContaining(rejected));

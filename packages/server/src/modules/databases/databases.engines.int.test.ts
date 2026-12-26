@@ -382,5 +382,91 @@ for (const engine of ENGINES) {
         await server.exec('DROP TABLE tags');
       }
     });
+
+    it.runIf(engine.type === DbType.Oracle)(
+      'Oracle：默认值、NVARCHAR2 长度、时区时间戳、LOB 预览、视图与物化视图去重、尾分号与跨服务限制',
+      async () => {
+        await server.exec(`
+          CREATE TABLE RICH_TYPES (
+            ID NUMBER(10) DEFAULT 1 PRIMARY KEY,
+            LABEL NVARCHAR2(32) DEFAULT N'ok' NOT NULL,
+            TS TIMESTAMP(3),
+            TS_TZ TIMESTAMP(3) WITH TIME ZONE,
+            TS_LTZ TIMESTAMP(3) WITH LOCAL TIME ZONE,
+            NOTE CLOB,
+            PAYLOAD BLOB
+          );
+          CREATE VIEW RICH_VIEW AS SELECT ID, LABEL FROM RICH_TYPES;
+          COMMENT ON TABLE RICH_VIEW IS '视图注释';
+          CREATE MATERIALIZED VIEW RICH_MV AS SELECT ID, LABEL FROM RICH_TYPES;
+          COMMENT ON MATERIALIZED VIEW RICH_MV IS '物化视图注释';
+          CREATE TABLE DROPPED_TMP (ID NUMBER(10));
+          DROP TABLE DROPPED_TMP;
+          INSERT INTO RICH_TYPES (ID, LABEL, TS, TS_TZ, TS_LTZ, NOTE, PAYLOAD) VALUES (
+            1,
+            N'中文',
+            TIMESTAMP '2026-01-02 03:04:05.678',
+            TIMESTAMP '2026-01-02 03:04:05.678 +02:00',
+            TIMESTAMP '2026-01-02 03:04:05.678 +00:00',
+            'long text',
+            UTL_RAW.COPIES(HEXTORAW('AB'), 80)
+          );
+        `);
+        try {
+          const tableList = (await call('db_describe', {})).body.tables as Array<{ name: string; comment?: string }>;
+          expect(tableList.filter((item) => item.name === 'RICH_MV')).toEqual([
+            { name: 'RICH_MV', comment: '物化视图注释' },
+          ]);
+          expect(tableList.filter((item) => item.name === 'RICH_VIEW')).toEqual([
+            { name: 'RICH_VIEW', comment: '视图注释' },
+          ]);
+          expect(tableList.some((item) => item.name.startsWith('BIN$'))).toBe(false);
+
+          const described = (await call('db_describe', { table: 'RICH_TYPES' })).body;
+          expect(described.columns).toMatchObject([
+            { name: 'ID', type: 'NUMBER(10)', nullable: false, key: 'PRI', default: '1' },
+            { name: 'LABEL', type: 'NVARCHAR2(32)', nullable: false, default: "N'ok'" },
+            { name: 'TS', type: 'TIMESTAMP(3)', nullable: true },
+            { name: 'TS_TZ', type: 'TIMESTAMP(3) WITH TIME ZONE', nullable: true },
+            { name: 'TS_LTZ', type: 'TIMESTAMP(3) WITH LOCAL TIME ZONE', nullable: true },
+            { name: 'NOTE', type: 'CLOB', nullable: true },
+            { name: 'PAYLOAD', type: 'BLOB', nullable: true },
+          ]);
+
+          expect(
+            (
+              await call('db_query', {
+                sql: 'SELECT ID, LABEL, TS, TS_TZ, TS_LTZ, NOTE, PAYLOAD FROM RICH_TYPES WHERE ID = 1;',
+              })
+            ).body,
+          ).toMatchObject({
+            rows: [
+              [
+                '1',
+                '中文',
+                '2026-01-02 03:04:05.678',
+                '2026-01-02T01:04:05.678Z',
+                '2026-01-02T03:04:05.678Z',
+                'long text',
+                `0x${'ab'.repeat(64)}…`,
+              ],
+            ],
+          });
+
+          expect((await call('db_describe', { listDatabases: true })).body).toEqual({
+            database: 'FREEPDB1',
+            databases: ['FREEPDB1'],
+          });
+          expect((await call('db_query', { database: 'OTHERPDB', sql: 'SELECT 1 FROM DUAL' })).body).toMatchObject({
+            code: ErrorCode.ValidationFailed,
+          });
+        } finally {
+          await server.exec('DROP MATERIALIZED VIEW RICH_MV;');
+          await server.exec('DROP VIEW RICH_VIEW;');
+          await server.exec('DROP TABLE RICH_TYPES PURGE;');
+          await server.exec('PURGE RECYCLEBIN;');
+        }
+      },
+    );
   });
 }

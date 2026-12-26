@@ -140,6 +140,7 @@ export * from './errors/clickhouse-problems.ts';
 export * from './errors/codes.ts';
 export * from './errors/finding-problems.ts';
 export * from './errors/initiative-problems.ts';
+export * from './errors/jdbc-problems.ts';
 export * from './errors/oracle-problems.ts';
 export * from './errors/plan-problems.ts';
 export * from './errors/team-analysis-problems.ts';

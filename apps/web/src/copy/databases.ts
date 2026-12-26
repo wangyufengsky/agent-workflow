@@ -29,7 +29,7 @@ export const DATABASES_COPY = {
     clickhouse:
       '请在「设置 → 数据库」检查 Java 和 ClickHouse JDBC 0.9.8，可指定 JAR 或本地 Maven 仓库。请使用 HTTP(S) 端口（常见为 8123 / 8443）和只读账号。',
     oracle:
-      '使用 ojdbc8 JDBC 驱动连接 Oracle Database 12.1 及以上版本，需要 Java 8 或更新版本；请在「设置 → 数据库」检查驱动。「数据库」填写服务名（如 FREEPDB1）；浏览表结构时显示当前 schema 中的表，不列出其他服务。',
+      '使用 ojdbc8 JDBC 驱动连接 Oracle Database 12.1 及以上版本，需要 Java 8 或更新版本；请在「设置 → 数据库」检查驱动。「服务名」填写 Oracle 服务名（如 FREEPDB1）；浏览表结构时显示当前 schema 中的表，不列出其他服务。',
   } satisfies Record<DbType, string>,
   name: '名称',
   nameHint: 'AI 按这个名称使用连接',
@@ -54,6 +54,7 @@ export const DATABASES_COPY = {
   chooseDatabase: '请选择数据库',
   noCatalogs: '当前账号没有可见的数据库。',
   browseHint: '仅切换本次浏览的数据库，不修改连接设置。',
+  oracleBrowseHint: '当前仅浏览此连接服务名下的当前 schema。',
   username: '用户名',
   password: '密码',
   passwordKeep: '留空表示不修改',

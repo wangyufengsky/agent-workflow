@@ -24,6 +24,7 @@ import type { DbDriver, DbTarget } from './databases.driver.ts';
 import { createDatabasesRepo, type DbConnection } from './databases.repo.ts';
 import { assertReadOnlySql } from './databases.sql.ts';
 import { type ClickhouseSettings, resolveClickhouseJdbc } from './drivers/clickhouse-jdbc.ts';
+import { ORACLE_SERVICE_NAME_PATTERN } from './drivers/oracle.ts';
 import { type OracleSettings, resolveOracleJdbc } from './drivers/oracle-jdbc.ts';
 
 export type DatabasesServiceDeps = {
@@ -55,10 +56,18 @@ function assertConnectionTls(type: DbType, tlsMode: DbTlsMode): void {
 }
 
 function assertConnectionDatabase(type: DbType, database: string): void {
-  if (type !== DbType.Oracle || database.trim() !== '') return;
-  throw new AppError(ErrorCode.ValidationFailed, 'Oracle requires a service name', {
-    issues: [{ path: ['database'], message: 'Enter the Oracle service name, for example FREEPDB1' }],
-  });
+  if (type !== DbType.Oracle) return;
+  const trimmed = database.trim();
+  if (trimmed === '') {
+    throw new AppError(ErrorCode.ValidationFailed, 'Oracle requires a service name', {
+      issues: [{ path: ['database'], message: 'Enter the Oracle service name, for example FREEPDB1' }],
+    });
+  }
+  if (!ORACLE_SERVICE_NAME_PATTERN.test(trimmed)) {
+    throw new AppError(ErrorCode.ValidationFailed, 'Invalid Oracle service name', {
+      issues: [{ path: ['database'], message: 'Use letters, digits, underscores, dots or hyphens only' }],
+    });
+  }
 }
 
 /**
@@ -97,6 +106,13 @@ export function createDatabasesService({
 
   /** The connection's driver and where to connect, with its password. */
   async function access(connection: DbConnection, database?: string): Promise<{ driver: DbDriver; target: DbTarget }> {
+    if (connection.type === DbType.Oracle && database !== undefined && database !== connection.database) {
+      throw new AppError(ErrorCode.ValidationFailed, 'Oracle connections cannot switch service per request', {
+        issues: [
+          { path: ['database'], message: 'Edit the connection service name to connect to another Oracle service' },
+        ],
+      });
+    }
     const target = {
       host: connection.host,
       port: connection.port,

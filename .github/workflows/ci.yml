@@ -177,6 +177,11 @@ jobs:
           name: smoke-results-${{ matrix.os }}
           path: test-results/
       # Each runner packages its own architecture, the one the smoke above ran on (electron-builder.yml names no arch).
+      - uses: actions/setup-java@v4
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Package (NSIS / AppImage + deb)
         if: ${{ !cancelled() }}
         env:
@@ -252,6 +257,11 @@ jobs:
         with:
           name: smoke-results-macOS
           path: test-results/
+      - uses: actions/setup-java@v4
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Package macOS arm64 DMG
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

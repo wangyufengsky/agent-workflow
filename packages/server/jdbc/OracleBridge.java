@@ -2,7 +2,9 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.sql.Blob;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -11,11 +13,14 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.text.SimpleDateFormat;
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Properties;
+import java.util.TimeZone;
 
 /**
  * One-shot ojdbc8 bridge for Oracle connections (24 §1). The Node side sends base64 lines on stdin and reads JSON
@@ -23,6 +28,11 @@ import java.util.Properties;
  * connect or initialise, 11 timeout, 12 write rejection, 13 other query failure.
  */
 public final class OracleBridge {
+    private static final int BINARY_PREVIEW_BYTES = 64;
+    /** Oracle JDBC type codes returned by ResultSetMetaData for time-zone timestamps. */
+    private static final int ORACLE_TIMESTAMPTZ = -101;
+    private static final int ORACLE_TIMESTAMPLTZ = -102;
+
     private static String read(BufferedReader input) throws Exception {
         return new String(Base64.getDecoder().decode(input.readLine()), StandardCharsets.UTF_8);
     }
@@ -48,30 +58,36 @@ public final class OracleBridge {
         return result.append('"').toString();
     }
 
-    private static String hex(byte[] bytes) {
-        int shown = Math.min(bytes.length, 64);
+    private static String hex(byte[] bytes, long totalLength) {
+        int shown = Math.min(bytes.length, BINARY_PREVIEW_BYTES);
         StringBuilder result = new StringBuilder("0x");
         for (int index = 0; index < shown; index++) {
             result.append(String.format("%02x", bytes[index] & 0xff));
         }
-        if (bytes.length > shown) result.append('…');
+        if (totalLength > BINARY_PREVIEW_BYTES) result.append('…');
         return result.toString();
     }
 
     private static String wallClock(Date value, boolean milliseconds) {
-        return new SimpleDateFormat(milliseconds ? "yyyy-MM-dd HH:mm:ss.SSS" : "yyyy-MM-dd HH:mm:ss").format(value);
+        SimpleDateFormat format = new SimpleDateFormat(milliseconds ? "yyyy-MM-dd HH:mm:ss.SSS" : "yyyy-MM-dd HH:mm:ss");
+        format.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return format.format(value);
     }
 
     private static boolean timedOut(SQLException error) {
         if (error instanceof SQLTimeoutException || error.getErrorCode() == 1013) return true;
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause.getMessage() != null && cause.getMessage().contains("Socket read timed out")) return true;
+            if (cause instanceof SocketTimeoutException) return true;
+            String message = cause.getMessage();
+            if (message != null && (message.contains("Socket read timed out") || message.contains("Read timed out"))) {
+                return true;
+            }
         }
         return false;
     }
 
+    /** Reads each column exactly once: Oracle LONG columns (e.g. DATA_DEFAULT) close their stream after one read. */
     private static String value(ResultSet rows, int column, int type) throws SQLException {
-        if (rows.getObject(column) == null) return "null";
         switch (type) {
             case Types.NUMERIC:
             case Types.DECIMAL:
@@ -81,29 +97,62 @@ public final class OracleBridge {
             case Types.TINYINT:
             case Types.REAL:
             case Types.FLOAT:
-            case Types.DOUBLE:
+            case Types.DOUBLE: {
                 // NUMBER keeps its exact text; a JavaScript number would lose precision.
-                return json(rows.getString(column));
-            case Types.DATE:
-                return json(wallClock(rows.getTimestamp(column), false));
-            case Types.TIMESTAMP:
-                return json(wallClock(rows.getTimestamp(column), true));
+                String text = rows.getString(column);
+                return text == null ? "null" : json(text);
+            }
+            case Types.DATE: {
+                Timestamp timestamp = rows.getTimestamp(column);
+                return timestamp == null ? "null" : json(wallClock(timestamp, false));
+            }
+            case Types.TIMESTAMP: {
+                Timestamp timestamp = rows.getTimestamp(column);
+                return timestamp == null ? "null" : json(wallClock(timestamp, true));
+            }
             case Types.TIMESTAMP_WITH_TIMEZONE:
-                return json(rows.getTimestamp(column).toInstant().toString());
+            case ORACLE_TIMESTAMPTZ: {
+                OffsetDateTime offsetDateTime = rows.getObject(column, OffsetDateTime.class);
+                return offsetDateTime == null ? "null" : json(offsetDateTime.toInstant().toString());
+            }
+            case ORACLE_TIMESTAMPLTZ: {
+                Timestamp timestamp = rows.getTimestamp(column);
+                return timestamp == null ? "null" : json(timestamp.toInstant().toString());
+            }
+            case Types.BLOB: {
+                Blob blob = rows.getBlob(column);
+                if (blob == null) return "null";
+                try {
+                    long total = blob.length();
+                    int read = (int) Math.min(total, BINARY_PREVIEW_BYTES + 1L);
+                    byte[] bytes = read == 0 ? new byte[0] : blob.getBytes(1L, read);
+                    return json(hex(bytes, total));
+                } finally {
+                    blob.free();
+                }
+            }
             case Types.BINARY:
             case Types.VARBINARY:
-            case Types.BLOB:
-            case Types.LONGVARBINARY:
-                return json(hex(rows.getBytes(column)));
+            case Types.LONGVARBINARY: {
+                byte[] bytes = rows.getBytes(column);
+                return bytes == null ? "null" : json(hex(bytes, bytes.length));
+            }
             case Types.BOOLEAN:
-            case Types.BIT:
-                return Boolean.toString(rows.getBoolean(column));
-            default:
-                return json(rows.getString(column));
+            case Types.BIT: {
+                boolean flag = rows.getBoolean(column);
+                return rows.wasNull() ? "null" : Boolean.toString(flag);
+            }
+            default: {
+                String text = rows.getString(column);
+                return text == null ? "null" : json(text);
+            }
         }
     }
 
     public static void main(String[] args) throws Exception {
+        // Fix the JVM zone to UTC before connecting so DATE / TIMESTAMP formatting avoids DST shifts
+        // and TIMESTAMP WITH LOCAL TIME ZONE resolves deterministically to UTC.
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String url = read(input);
         Properties properties = new Properties();
@@ -144,6 +193,7 @@ public final class OracleBridge {
                     while (rows.next()) {
                         if (maxRows > 0 && emitted == maxRows) {
                             output.println("true");
+                            output.flush();
                             // Closing the result set would read the rest of the statement; exit instead.
                             System.exit(0);
                         }
@@ -156,13 +206,15 @@ public final class OracleBridge {
                         emitted++;
                     }
                     output.println("false");
+                    output.flush();
                 }
             }
         } catch (SQLException error) {
             System.err.println(error.getMessage());
             if (!connected) System.exit(10);
             if (timedOut(error)) System.exit(11);
-            if (error.getErrorCode() == 1456 || error.getErrorCode() == 14551) System.exit(12);
+            int code = error.getErrorCode();
+            if (code == 1456 || code == 14551 || code == 14552) System.exit(12);
             System.exit(13);
         } catch (Exception error) {
             System.err.println(error.getMessage());

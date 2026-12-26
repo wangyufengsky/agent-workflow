@@ -109,7 +109,7 @@ export const settingsSchema = z.strictObject({
   'databases.oracleJdbcJar': z
     .string()
     .trim()
-    .regex(/\.jar$/i)
+    .regex(/^(?:[A-Za-z]:[\\/]|\/|\\\\)[^\r\n\0]*\.jar$/i)
     .nullable(),
   'databases.oracleMavenRepository': z
     .string()

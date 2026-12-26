@@ -57,14 +57,18 @@ function ConnectionDialog({
   prefill?: Prefill;
   onClose: () => void;
 }) {
-  const [type, setType] = useState<DbType>(prefill.type ?? connection?.type ?? DbType.Mysql);
+  const initialType = prefill.type ?? connection?.type ?? DbType.Mysql;
+  const rawTlsMode = prefill.tlsMode ?? connection?.tlsMode ?? DbTlsMode.Off;
+  const [type, setType] = useState<DbType>(initialType);
   const [name, setName] = useState(prefill.name ?? connection?.name ?? '');
   const [host, setHost] = useState(prefill.host ?? connection?.host ?? '127.0.0.1');
-  const [port, setPort] = useState(String(prefill.port ?? connection?.port ?? DB_DEFAULT_PORT[type]));
+  const [port, setPort] = useState(String(prefill.port ?? connection?.port ?? DB_DEFAULT_PORT[initialType]));
   const [database, setDatabase] = useState(prefill.database ?? connection?.database ?? '');
   const [username, setUsername] = useState(prefill.username ?? connection?.username ?? '');
   const [password, setPassword] = useState('');
-  const [tlsMode, setTlsMode] = useState<DbTlsMode>(prefill.tlsMode ?? connection?.tlsMode ?? DbTlsMode.Off);
+  const [tlsMode, setTlsMode] = useState<DbTlsMode>(
+    requiresVerifiedTls(initialType) && rawTlsMode === DbTlsMode.NoVerify ? DbTlsMode.Verify : rawTlsMode,
+  );
   const create = useCreateDbConnection();
   const update = useUpdateDbConnection();
   const mutation = connection === undefined ? create : update;
@@ -267,7 +271,13 @@ function SchemaDrawer({ connection, onClose }: { connection: DbConnectionDTO; on
               </option>
             ))}
           </select>
-          <span className="hint">{catalogs.isSuccess && !choices.size ? C.noCatalogs : C.browseHint}</span>
+          <span className="hint">
+            {connection.type === DbType.Oracle
+              ? C.oracleBrowseHint
+              : catalogs.isSuccess && !choices.size
+                ? C.noCatalogs
+                : C.browseHint}
+          </span>
         </div>
         {catalogs.isError && initialFailureHint(connection)}
         {catalogs.isError && <ErrorState error={catalogs.error} onRetry={() => void catalogs.refetch()} />}

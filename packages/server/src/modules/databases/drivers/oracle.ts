@@ -7,6 +7,9 @@ import { type OracleSettings, resolveOracleJdbc } from './oracle-jdbc.ts';
 /** Introspection is small; the limit for the user's statements comes from the call. */
 const INTROSPECTION_TIMEOUT_MS = 30_000;
 
+/** Strict whitelist prevents Easy Connect Plus URL parameter injection (e.g. `?ssl_server_dn_match=false`). */
+export const ORACLE_SERVICE_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
+
 const columnNames = z.array(z.string());
 const resultRow = z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]));
 
@@ -37,6 +40,9 @@ async function executeBridge(
   const hostname = target.host.includes(':') && !target.host.startsWith('[') ? `[${target.host}]` : target.host;
   if (!/^(?:[a-z\d_.-]+|\[[a-f\d:]+\])$/i.test(hostname)) {
     throw connectionError('Invalid Oracle host');
+  }
+  if (!ORACLE_SERVICE_NAME_PATTERN.test(target.database)) {
+    throw connectionError('Invalid Oracle service name');
   }
   const protocol = target.tlsMode === DbTlsMode.Off ? '' : 'tcps';
   const url = `jdbc:oracle:thin:@${protocol ? `${protocol}://` : '//'}${hostname}:${target.port}/${target.database}`;
@@ -89,27 +95,63 @@ async function executeBridge(
 }
 
 const tableRowSchema = z.tuple([z.string(), z.string().nullable(), z.string().nullable()]);
-const columnRowSchema = z.tuple([
-  z.string(),
-  z.string(),
-  z.string(),
-  z.string().nullable(),
-  z.string().nullable(),
-  z.string().nullable(),
-  z.string().nullable(),
-  z.string().nullable(),
-  z.string(),
-  z.string().nullable(),
-  z.string().nullable(),
-  z.coerce.number(),
-]);
+const columnRowSchema = z
+  .tuple([
+    z.string(),
+    z.string(),
+    z.string(),
+    z.string().nullable(),
+    z.string().nullable(),
+    z.string().nullable(),
+    z.string().nullable(),
+    z.string().nullable(),
+    z.string(),
+    z.string().nullable(),
+    z.string().nullable(),
+    z.coerce.number(),
+  ])
+  .transform(
+    ([
+      tableName,
+      name,
+      dataType,
+      dataLength,
+      charLength,
+      charUsed,
+      dataPrecision,
+      dataScale,
+      nullable,
+      defaultValue,
+      comment,
+      isPrimary,
+    ]) => ({
+      tableName,
+      name,
+      dataType,
+      dataLength,
+      charLength,
+      charUsed,
+      dataPrecision,
+      dataScale,
+      nullable,
+      defaultValue,
+      comment,
+      isPrimary,
+    }),
+  );
+type OracleColumnRow = z.infer<typeof columnRowSchema>;
 const indexRowSchema = z.tuple([z.string(), z.string().nullable(), z.string()]);
 
-const CHARACTER_TYPES: ReadonlySet<string> = new Set(['CHAR', 'NCHAR', 'VARCHAR2', 'NVARCHAR2']);
+const NATIONAL_CHARACTER_TYPES: ReadonlySet<string> = new Set(['NCHAR', 'NVARCHAR2']);
+const CHARACTER_TYPES: ReadonlySet<string> = new Set(['CHAR', 'VARCHAR2']);
 
 /** The full declared column type recovered from the Oracle data dictionary, e.g. `VARCHAR2(64)`, `NUMBER(10,2)`. */
-function columnType(row: z.infer<typeof columnRowSchema>): string {
-  const [, , dataType, dataLength, charLength, charUsed, dataPrecision, dataScale] = row;
+function columnType(row: OracleColumnRow): string {
+  const { dataType, dataLength, charLength, charUsed, dataPrecision, dataScale } = row;
+  // NCHAR / NVARCHAR2 store byte length in DATA_LENGTH (doubled under AL16UTF16) and NULL in CHAR_USED.
+  if (NATIONAL_CHARACTER_TYPES.has(dataType) && charLength !== null) {
+    return `${dataType}(${charLength})`;
+  }
   if (CHARACTER_TYPES.has(dataType)) {
     const length = charUsed === 'C' ? charLength : dataLength;
     if (length !== null) return `${dataType}(${length})`;
@@ -136,7 +178,8 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
         `SELECT SYS_CONTEXT('USERENV', 'SERVICE_NAME') AS "database" FROM DUAL`,
         { probe: true, maxRows: 1, timeoutMs: INTROSPECTION_TIMEOUT_MS },
       );
-      const [database] = z.tuple([z.string()]).parse(rows[0]);
+      const value = rows[0]?.[0];
+      const database = typeof value === 'string' && value !== '' ? value : target.database;
       return { serverVersion, database };
     },
 
@@ -145,24 +188,31 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
         maxRows: 1,
         timeoutMs: INTROSPECTION_TIMEOUT_MS,
       });
-      return z
-        .array(z.tuple([z.string()]))
-        .parse(rows)
-        .map(([name]) => name);
+      const value = rows[0]?.[0];
+      return [typeof value === 'string' && value !== '' ? value : target.database];
     },
 
     async tables(target) {
+      // Materialized views appear in ALL_OBJECTS as both TABLE and MATERIALIZED VIEW; select TABLE/VIEW only and
+      // join ALL_TAB_COMMENTS by TABLE_TYPE plus ALL_MVIEW_COMMENTS to avoid duplicate rows while keeping comments.
       const { rows } = await execute(
         target,
-        `SELECT o.OBJECT_NAME AS "name", tc.COMMENTS AS "comment", t.NUM_ROWS AS "rowEstimate"
+        `SELECT o.OBJECT_NAME AS "name",
+                COALESCE(tc.COMMENTS, mc.COMMENTS) AS "comment",
+                t.NUM_ROWS AS "rowEstimate"
            FROM ALL_OBJECTS o
            LEFT JOIN ALL_TAB_COMMENTS tc
-             ON tc.OWNER = o.OWNER AND tc.TABLE_NAME = o.OBJECT_NAME
+             ON tc.OWNER = o.OWNER AND tc.TABLE_NAME = o.OBJECT_NAME AND tc.TABLE_TYPE = o.OBJECT_TYPE
+           LEFT JOIN ALL_MVIEW_COMMENTS mc
+             ON mc.OWNER = o.OWNER AND mc.MVIEW_NAME = o.OBJECT_NAME AND o.OBJECT_TYPE = 'TABLE'
            LEFT JOIN ALL_TABLES t
              ON t.OWNER = o.OWNER AND t.TABLE_NAME = o.OBJECT_NAME
           WHERE o.OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
-            AND o.OBJECT_TYPE IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW')
-            AND o.GENERATED = 'N' AND o.SECONDARY = 'N'
+            AND o.OBJECT_TYPE IN ('TABLE', 'VIEW')
+            AND o.GENERATED = 'N'
+            AND o.SECONDARY = 'N'
+            AND o.OBJECT_NAME NOT LIKE 'BIN$%'
+            AND (t.DROPPED IS NULL OR t.DROPPED = 'NO')
           ORDER BY o.OBJECT_NAME`,
         { timeoutMs: INTROSPECTION_TIMEOUT_MS },
       );
@@ -188,15 +238,16 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
            LEFT JOIN ALL_COL_COMMENTS cc
              ON cc.OWNER = c.OWNER AND cc.TABLE_NAME = c.TABLE_NAME AND cc.COLUMN_NAME = c.COLUMN_NAME
            LEFT JOIN (
-             SELECT k.OWNER, k.TABLE_NAME, k.COLUMN_NAME
+             SELECT DISTINCT k.OWNER, k.TABLE_NAME, k.COLUMN_NAME
                FROM ALL_CONSTRAINTS con
                JOIN ALL_CONS_COLUMNS k
                  ON k.OWNER = con.OWNER AND k.CONSTRAINT_NAME = con.CONSTRAINT_NAME
                 AND k.TABLE_NAME = con.TABLE_NAME
-              WHERE con.CONSTRAINT_TYPE = 'P'
+              WHERE con.CONSTRAINT_TYPE = 'P' AND con.STATUS = 'ENABLED'
            ) pk
              ON pk.OWNER = c.OWNER AND pk.TABLE_NAME = c.TABLE_NAME AND pk.COLUMN_NAME = c.COLUMN_NAME
           WHERE c.OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+            AND c.TABLE_NAME NOT LIKE 'BIN$%'
             ${table === undefined ? '' : 'AND c.TABLE_NAME = ?'}
           ORDER BY c.TABLE_NAME, c.COLUMN_ID`,
         { ...(table === undefined ? {} : { table }), timeoutMs: INTROSPECTION_TIMEOUT_MS },
@@ -205,15 +256,15 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
         .array(columnRowSchema)
         .parse(rows)
         .map((row) => {
-          const [tableName, name, , , , , , , nullable, defaultValue, comment, isPrimary] = row;
+          const defaultValue = row.defaultValue?.trim() ?? '';
           return {
-            table: tableName,
-            name,
+            table: row.tableName,
+            name: row.name,
             type: columnType(row),
-            nullable: nullable === 'Y',
-            ...(isPrimary === 1 ? { key: 'PRI' } : {}),
-            ...(defaultValue !== null && defaultValue !== '' ? { default: defaultValue } : {}),
-            ...(comment ? { comment } : {}),
+            nullable: row.nullable === 'Y',
+            ...(row.isPrimary === 1 ? { key: 'PRI' } : {}),
+            ...(defaultValue === '' ? {} : { default: defaultValue }),
+            ...(row.comment ? { comment: row.comment } : {}),
           };
         });
     },
@@ -224,7 +275,10 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
         `SELECT i.INDEX_NAME AS "name", ic.COLUMN_NAME AS "columnName", i.UNIQUENESS AS "uniqueness"
            FROM ALL_INDEXES i
            JOIN ALL_IND_COLUMNS ic
-             ON ic.INDEX_OWNER = i.OWNER AND ic.INDEX_NAME = i.INDEX_NAME
+             ON ic.INDEX_OWNER = i.OWNER
+            AND ic.INDEX_NAME = i.INDEX_NAME
+            AND ic.TABLE_OWNER = i.TABLE_OWNER
+            AND ic.TABLE_NAME = i.TABLE_NAME
           WHERE i.TABLE_OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND i.TABLE_NAME = ?
           ORDER BY i.INDEX_NAME, ic.COLUMN_POSITION`,
         { table, timeoutMs: INTROSPECTION_TIMEOUT_MS },
@@ -238,11 +292,9 @@ export function createOracleDriver(getSettings: () => OracleSettings, env: NodeJ
       return [...byName.values()];
     },
 
-    readOnlyQuery: (target, sql, { maxRows, timeoutMs }) =>
-      execute(target, sql, { maxRows: maxRows + 1, timeoutMs }).then(({ columns, rows }) => ({
-        columns,
-        rows: rows.slice(0, maxRows),
-        truncated: rows.length > maxRows,
-      })),
+    async readOnlyQuery(target, sql, { maxRows, timeoutMs }) {
+      const { columns, rows, truncated } = await execute(target, sql, { maxRows, timeoutMs });
+      return { columns, rows, truncated };
+    },
   };
 }

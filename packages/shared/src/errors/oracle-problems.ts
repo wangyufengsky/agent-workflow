@@ -1,13 +1,5 @@
-import { z } from 'zod';
+import { JdbcDriverProblem, jdbcDriverProblemSchema } from './jdbc-problems.ts';
 
-export const OracleProblem = {
-  Missing: 'MISSING',
-  Mismatch: 'MISMATCH',
-  Path: 'PATH',
-  Read: 'READ',
-  Settings: 'SETTINGS',
-  Bridge: 'BRIDGE',
-  Java: 'JAVA',
-} as const;
-export type OracleProblem = (typeof OracleProblem)[keyof typeof OracleProblem];
-export const oracleProblemSchema = z.enum(OracleProblem);
+export const OracleProblem = JdbcDriverProblem;
+export type OracleProblem = JdbcDriverProblem;
+export const oracleProblemSchema = jdbcDriverProblemSchema;

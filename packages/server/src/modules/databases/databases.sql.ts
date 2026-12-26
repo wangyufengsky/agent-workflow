@@ -136,12 +136,12 @@ const RULES: Record<SqlDialect, DialectRules> = {
 const reject = (reason: string, details: Record<string, unknown> = {}) =>
   new AppError(ErrorCode.DbQueryRejected, reason, details);
 
-/** Index after quoted text opened at `i`; a doubled closing character stands for itself. */
-function quotedEnd(sql: string, i: number, close: string, backslash: boolean): number {
+/** Index after quoted text opened at `i`; optionally a doubled closing character stands for itself. */
+function quotedEnd(sql: string, i: number, close: string, backslash: boolean, doubledClose = true): number {
   let j = i + 1;
   while (j < sql.length) {
     if (backslash && sql[j] === '\\') j += 2;
-    else if (sql[j] === close && sql[j + 1] === close) j += 2;
+    else if (doubledClose && sql[j] === close && sql[j + 1] === close) j += 2;
     else if (sql[j] === close) return j + 1;
     else j += 1;
   }
@@ -218,10 +218,18 @@ function codeOf(sql: string, dialect: SqlDialect): SqlCode {
     const oracleEnd = dialect === SqlDialect.Oracle ? oracleQuoteEnd(sql, i) : undefined;
     if (close !== undefined) {
       const escapeString = dialect === SqlDialect.Postgres && /(^|[^\w$])[Ee]$/.test(sql.slice(0, i));
+      const oracleDoubleQuote = dialect === SqlDialect.Oracle && c === '"';
       const start = i;
-      i = quotedEnd(sql, start, close, rules.backslashQuotes.includes(c) || (c === "'" && escapeString));
-      if (dialect === SqlDialect.Oracle && c === '"') {
-        const identifier = sql.slice(start + 1, i - 1).replace(/""/g, '"');
+      i = quotedEnd(
+        sql,
+        start,
+        close,
+        rules.backslashQuotes.includes(c) || (c === "'" && escapeString),
+        !oracleDoubleQuote,
+      );
+      if (oracleDoubleQuote) {
+        // Oracle double-quoted identifiers cannot escape `"` with `""`.
+        const identifier = sql.slice(start + 1, i - 1);
         code += identifier === 'NEXTVAL' && code.trimEnd().endsWith('.') ? ' NEXTVAL ' : ' ? ';
       } else {
         code += ' ? ';
