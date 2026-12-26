@@ -190,7 +190,7 @@ test('08 · 复制和查看日报不建项，两个项目同名只顺延所选�
         data: { match: { title: 'Workbench report draft' }, steps: [{ type: 'text', text }] },
       }),
     ).toBeOK();
-    await button(page, '更多操作').last().click();
+    await button(page, '报告操作').click();
     await page.getByRole('menuitem', { name: '按当前模板重排' }).click();
     const generated = page.waitForResponse(`${base}/reports/generate`);
     await button(page, '重新整理').click();
@@ -245,7 +245,7 @@ test('08 · 等待当前正文保存后安排，定稿时不建项，已定稿�
     expect(response.request().postDataJSON()).toMatchObject({ updatedAt: saved.updatedAt, positions: [0] });
     expect(response.status()).toBe(200);
     await expect(option(page, /核实风险.*已安排/)).toBeDisabled();
-    await button(page, '更多操作').last().click();
+    await button(page, '报告操作').click();
     await page.getByRole('menuitem', { name: '标记定稿', exact: true }).click();
     await expect(button(page, '编辑')).toHaveCount(0);
     expect(await todos(request, next)).toHaveLength(1);

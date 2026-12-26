@@ -58,24 +58,30 @@ export type DraftAttachment =
 
 const useDraftItems = createDraftList<DraftAttachment>();
 
+function submittedIds(variables: unknown): readonly unknown[] {
+  return variables &&
+    typeof variables === 'object' &&
+    'attachmentIds' in variables &&
+    Array.isArray(variables.attachmentIds)
+    ? variables.attachmentIds
+    : [];
+}
+
 /**
  * The attachments of one input (30 §2): uploaded as soon as they are picked, sent with the text, then cleared. Like
  * the text they live in memory only; one never sent is removed by the backend's cleanup (30 §4).
  */
 export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
   const cache = useQueryClient();
-  // 提交中的原件属于已经发出的请求，不能再改可见范围，也不能随卡片一起删除。
+  // 发送消息、创建任务或组合计划时，待受理的原件都不能再改可见范围或随卡片一起删除。
   const submitted = useMutationState({
-    filters: { mutationKey: queryKeys.assistantSend, status: 'pending' },
-    select: ({ state: { variables } }): readonly unknown[] =>
-      variables &&
-      typeof variables === 'object' &&
-      'attachmentIds' in variables &&
-      Array.isArray(variables.attachmentIds)
-        ? variables.attachmentIds
-        : [],
+    filters: { status: 'pending' },
+    select: ({ state }) => submittedIds(state.variables),
   });
   const isSubmitted = (id: string) => submitted.some((ids) => ids.includes(id));
+  // 连续点击时，提交已登记，卡片可能还没重绘。操作原件前再读一次当前请求。
+  const inUse = (id: string) =>
+    isSubmitted(id) || cache.isMutating({ predicate: ({ state }) => submittedIds(state.variables).includes(id) }) > 0;
   const [items, setItems, accepted] = useDraftItems(conversationId);
   const [notice, setNotice] = useState<string>();
   const pending = useRef(new Set<string>());
@@ -161,15 +167,17 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
   }
 
   const ready = items.flatMap((item) => (item.state === 'ready' ? [item.attachment.id] : []));
+  const submitting = ready.some(isSubmitted);
   return {
     items,
+    submitting,
     notice,
     addFiles,
     addProjectFile,
     isSubmitted,
     setVisibility(item: Extract<DraftAttachment, { state: 'ready' }>, visibility: ExcelVisibility) {
       const { key, name, attachment } = item;
-      if (pending.current.has(key)) return;
+      if (pending.current.has(key) || inUse(attachment.id)) return;
       pending.current.add(key);
       settle(key, { key, name, state: 'uploading' });
       setExcelVisibility(attachment.id, visibility).then(
@@ -196,7 +204,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
       pending.current.delete(key);
       const item = items.find((i) => i.key === key);
       setItems((list) => list.filter((i) => i.key !== key));
-      if (item?.state !== 'ready' || isSubmitted(item.attachment.id)) return;
+      if (item?.state !== 'ready' || inUse(item.attachment.id)) return;
       removeAttachment(item.attachment.id).catch(() => setNotice(C.removeFailed));
     },
     clear: () => {
@@ -209,8 +217,8 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     },
     /** Ids to send, in order. */
     ids: ready,
-    /** Something is still uploading or failed: the input waits until it is removed (30 §2). */
-    blocked: ready.length !== items.length,
+    /** 允许继续编辑，也可主动移除待受理的卡片。下一次提交不重复带走前一份资料。 */
+    blocked: submitting || ready.length !== items.length,
   };
 }
 export type AttachmentDraft = ReturnType<typeof useAttachmentDraft>;

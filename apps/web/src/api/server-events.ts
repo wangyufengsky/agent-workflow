@@ -114,7 +114,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       // Questions and permission requests are counted as interruptions, a knowledge researcher's too.
       return refreshInsights(qc);
     case ServerEventType.SessionTimersUpdated:
-      return qc.invalidateQueries({ queryKey: queryKeys.sessionTimers });
+      return refreshServerQueries(qc, queryKeys.sessionTimers);
     case ServerEventType.AssistantUpdated:
       // 其他窗口也可以释放目录。让仍在编辑的表单保留选择并及时提示改选。
       if (event.data.workspace?.status === DevelopmentWorkspaceStatus.Released)

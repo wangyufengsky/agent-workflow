@@ -202,3 +202,42 @@ test('通过加号发送示例时，仍用隔离会话的角色和工作区', as
   expect(new URL(page.url()).searchParams.get('conversation')).toBe(id);
   await expect(page.getByRole('heading', { name: '今天想做什么？' })).toHaveCount(0);
 });
+
+test('1A · 首次转交 Build 任务时，历史先更新也保留表单中新写的需求', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const { id } = await createDevelopment(request, project.id, 'direct');
+  ownConversation(id);
+  await page.goto(`/?conversation=${id}`);
+  await page.getByRole('button', { name: '开发任务', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '转为任务' });
+  const requirement = dialog.getByLabel('需求', { exact: true });
+  const save = dialog.getByRole('button', { name: '保存草稿' });
+  await requirement.fill('首笔账单 D31');
+  const submitted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const url = `${API_BASE}/assistant/task-transfers`;
+  await page.route(
+    url,
+    async (route) => {
+      submitted.resolve();
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const response = page.waitForResponse((r) => r.url() === url && r.request().method() === 'POST');
+  try {
+    await save.click();
+    await submitted.promise;
+    await requirement.fill('下一笔金额 D32');
+  } finally {
+    release.resolve();
+  }
+  const transfer = await response;
+  expect(transfer.status()).toBe(201);
+  expect(transfer.request().postDataJSON().task.requirement).toBe('首笔账单 D31');
+  await expect(save).toBeEnabled();
+  await expect(requirement).toHaveValue('下一笔金额 D32');
+  await expect(requirement).toBeFocused();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+});

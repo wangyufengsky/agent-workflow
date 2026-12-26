@@ -224,7 +224,7 @@ test('2A · 笔记保存失败或待回执时不提炼，成功后只引用原 I
   );
   const body = page.getByPlaceholder('写下排查记录');
   const extract = async () => {
-    await button(page, '更多操作').last().click();
+    await button(page, '笔记操作').click();
     await page.getByRole('menuitem', { name: '提炼为助手记忆' }).click();
   };
   try {
@@ -286,7 +286,7 @@ test('4A · 模板要求进入可编辑输入，关闭不新建会话、不发�
   await createProject(request, null);
   await enter(page);
   const opened = sends(page);
-  await button(page, '更多操作').first().click();
+  await button(page, '工作台操作').click();
   await page.getByRole('menuitem', { name: '模板与定时' }).click();
   await page.getByPlaceholder('用自然语言定制模板').fill('加一节回滚风险提醒');
   await button(page, 'AI 生成').click();
@@ -442,7 +442,7 @@ test('4A · 已有普通草稿和附件，编辑后的模板要求沿用报告�
   await home(page).fill('只写现有发布风险');
   await file(page, '核查 T91.txt');
   await openWorkbench(page);
-  await button(page, '更多操作').first().click();
+  await button(page, '工作台操作').click();
   await page.getByRole('menuitem', { name: '模板与定时' }).click();
   await page.getByPlaceholder('用自然语言定制模板').fill('加一节回滚风险提醒');
   await button(page, 'AI 生成').click();
@@ -679,3 +679,46 @@ for (const kind of ['问答轮次', '待办']) {
     }
   });
 }
+
+test('6A · 视口下沿的待办菜单向上展开，滚离原记录后不再接受键盘删除', async ({ page, request }, info) => {
+  await createProject(request, null);
+  const ids: string[] = [];
+  try {
+    for (let i = 0; i < 15; i++) ids.push((await todo(request, { date, title: `退款确认 D${i + 10}` })).id);
+    await page.setViewportSize(MIN_WINDOW);
+    await enter(page);
+    const triggers = button(page, '待办操作');
+    await expect(triggers).toHaveCount(ids.length);
+    const trigger = triggers.last();
+    await trigger.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await trigger.press('Enter');
+    const menu = page.getByRole('menu', { name: '待办操作' });
+    const first = menu.getByRole('menuitem', { name: '交给主 Agent' });
+    const last = menu.getByRole('menuitem', { name: '删除', exact: true });
+    await expect(first).toBeFocused();
+    await expect(first).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('End');
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('todo-menu-bottom.png'), animations: 'disabled' });
+    await expect(trigger).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('End');
+    await expect(last).toBeFocused();
+    await page.mouse.move(200, 350);
+    await page.mouse.wheel(0, -1600);
+    await expect(trigger).not.toBeInViewport();
+    await expect(menu).toBeHidden();
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeHidden();
+    await expect(triggers).toHaveCount(ids.length);
+    const result = await request.get(`${workbench}/todos`, { headers: AUTH });
+    const remaining = workbenchTodoSchema.array().parse((await result.json()).items);
+    expect(remaining.map((item) => item.id)).toEqual(expect.arrayContaining(ids));
+  } finally {
+    for (const id of ids) await request.delete(`${workbench}/todos/${id}`, { headers: AUTH });
+  }
+});

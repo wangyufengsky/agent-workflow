@@ -365,6 +365,18 @@
   user-select: text;
 }
 
+.changedFields {
+  display: grid;
+  gap: var(--s-2);
+  max-height: min(28vh, 12rem);
+  overflow: auto;
+}
+
+.changedFields:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .codeInput {
   white-space: pre;
 }

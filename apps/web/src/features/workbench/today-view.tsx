@@ -32,7 +32,8 @@ import {
   useWorkbenchReport,
   workbenchDayQuery,
 } from './workbench.queries.ts';
-import { formatChineseDateTitle, localTodayDate, shiftLocalDate, stripMarkdownToPlain } from './workbench-date.ts';
+import { useWorkbenchCopy } from './workbench-copy.tsx';
+import { formatChineseDateTitle, localTodayDate, shiftLocalDate } from './workbench-date.ts';
 import { useTodoHandoff } from './workbench-handoff.tsx';
 import { recordAnchor } from './workbench-link.tsx';
 
@@ -73,6 +74,7 @@ export function TodayView({
   const latest = day?.latestDailyReport;
   const id = dailyId === undefined ? (latest?.id ?? null) : dailyId;
   const { report, error: reportError } = useWorkbenchReport(id, latest);
+  const { copy, feedback } = useWorkbenchCopy(report?.id, report?.content);
   const finalized = report?.status === WorkbenchReportStatus.Finalized;
   const { data: projects = [] } = useQuery(projectsQuery);
   const handoff = useTodoHandoff();
@@ -189,21 +191,15 @@ export function TodayView({
               <Markdown source={report.content} />
               <TomorrowPlan key={report.id} report={report} disabled={generating} />
               <div className={styles.aiDraftFoot}>
-                <button
-                  type="button"
-                  className="btn secondary sm"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(stripMarkdownToPlain(report.content));
-                    onToast(C.toastCopiedChat);
-                  }}
-                >
+                {feedback}
+                <button type="button" className="btn secondary sm" onClick={() => copy('plain')}>
                   {C.copyForChat}
                 </button>
                 <button type="button" className="btn primary sm" onClick={() => onOpenReport(report)}>
                   {C.openReport}
                 </button>
                 <ActionMenu
-                  label={C.moreActions}
+                  label={C.reportActions}
                   items={[
                     ...(finalized ? [] : dailyTemplates).map((tpl) => ({
                       kind: 'item' as const,

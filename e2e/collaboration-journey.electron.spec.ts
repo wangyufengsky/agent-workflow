@@ -27,7 +27,8 @@ const otherDraft = '清算数据明早核对。';
 
 test('C05 同一讨论的五项协作、交接与交付，重启及删除来源后保留成果', async ({ request }, info) => {
   // 三次真实桌面冷启动、OpenCode、任务独立工作区、测试、审查和合并。
-  test.setTimeout(process.env.AW_COLLABORATION_LIVE === '1' ? 900000 : 300000);
+  const live = process.env.AW_COLLABORATION_LIVE === '1';
+  test.setTimeout(live ? 900000 : 300000);
   const root = mkdtempSync(join(tmpdir(), 'aw-collab-'));
   const data = join(root, 'profile');
   const copy = join(root, 'removed');
@@ -41,7 +42,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
   const evidence: Record<string, unknown> = { tools: model.calls };
   let session: Session | undefined;
   try {
-    const current = await desktop(root, data, site, request);
+    const current = await desktop(root, data, site, request, live);
     session = current;
     const { a, b, projectId, workflowId } = await current.prepare(fixture.repo, fixture.other);
     Object.assign(context, { projectId, workflowId });
@@ -258,7 +259,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     session = undefined;
 
     cpSync(data, copy, { recursive: true });
-    const resumed = await desktop(root, data, site, request);
+    const resumed = await desktop(root, data, site, request, live);
     session = resumed;
     await resumed.page.goto(`${resumed.origin}/?conversation=${a}`);
     await expect(resumed.page.getByTestId('home-messages')).toContainText(prompt);
@@ -295,7 +296,7 @@ test('C05 同一讨论的五项协作、交接与交付，重启及删除来源�
     await resumed.app.close();
     session = undefined;
 
-    const detached = await desktop(root, copy, site, request);
+    const detached = await desktop(root, copy, site, request, live);
     session = detached;
     await expect(detached.page.getByRole('link', { name: 'OpenCode 运行中', exact: true })).toBeVisible({
       timeout: 60000,

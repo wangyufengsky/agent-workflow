@@ -161,7 +161,7 @@ function DraftCard({
       ? item.image === true || item.previewUrl !== undefined
       : item.state === 'ready' && isImageAttachment(item.attachment);
   if (isImage && item.state !== 'failed') {
-    return <DraftImageCard item={item} onOpen={onOpen} onRemove={onRemove} />;
+    return <DraftImageCard submitted={submitted} item={item} onOpen={onOpen} onRemove={onRemove} />;
   }
   return (
     <li className={styles.draft} data-state={item.state}>
@@ -188,7 +188,9 @@ function DraftCard({
         ) : (
           <FileName name={item.name} />
         )}
-        <span className={styles.meta}>{metaOf(item)}</span>
+        <span className={styles.meta} role={submitted ? 'status' : undefined}>
+          {submitted ? C.submitting : metaOf(item)}
+        </span>
         <IconButton icon="x" label={C.remove(item.name)} className={styles.remove} onClick={onRemove} />
       </div>
       {item.state === 'ready' && visibility !== undefined && (
@@ -220,10 +222,12 @@ function DraftCard({
 }
 
 function DraftImageCard({
+  submitted,
   item,
   onOpen,
   onRemove,
 }: {
+  submitted: boolean;
   item: Exclude<DraftAttachment, { state: 'failed' }>;
   onOpen: (target: { id: string; name: string }) => void;
   onRemove: () => void;
@@ -260,7 +264,9 @@ function DraftImageCard({
           >
             <FileName name={item.name} />
           </button>
-          <span className={styles.meta}>{metaOf(item)}</span>
+          <span className={styles.meta} role={submitted ? 'status' : undefined}>
+            {submitted ? C.submitting : metaOf(item)}
+          </span>
           <IconButton icon="x" label={C.remove(item.name)} className={styles.remove} onClick={onRemove} />
         </div>
       </li>
@@ -274,12 +280,12 @@ function DraftImageCard({
           type="button"
           className={styles.draftThumbBtn}
           aria-label={C.open(item.name)}
-          title={item.name}
+          title={submitted ? C.submitting : item.name}
+          aria-busy={submitted || undefined}
           onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
         >
-          {src !== undefined ? (
-            <img className={styles.draftThumbImg} src={src} alt="" onError={handleImgError} />
-          ) : (
+          {src !== undefined && <img className={styles.draftThumbImg} src={src} alt="" onError={handleImgError} />}
+          {(submitted || src === undefined) && (
             <span className={styles.draftThumbOverlay} aria-hidden="true">
               <span className="spin" />
             </span>

@@ -210,10 +210,18 @@ export function useSaveNote() {
 }
 
 export function useDeleteNote() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
   return useMutation({
-    mutationFn: (id: string) => callOperation(deleteWorkbenchNoteOp, { id }),
-    onSuccess: invalidate,
+    mutationFn: ({ id }: { id: string; onDeleted(): void }) => callOperation(deleteWorkbenchNoteOp, { id }),
+    // 离开笔记页也要清掉已删除的草稿和缓存，避免回去时重新选中它。
+    onSuccess: (_result, { id, onDeleted }) => {
+      qc.setQueriesData<WorkbenchNoteDTO[]>({ queryKey: queryKeys.workbenchNotes({}) }, (items) =>
+        items?.filter((note) => note.id !== id),
+      );
+      onDeleted();
+      return invalidate();
+    },
   });
 }
 

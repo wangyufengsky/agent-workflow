@@ -40,7 +40,7 @@ export function projects() {
   };
 }
 
-export async function desktop(root: string, profile: string, site: string, request: APIRequestContext) {
+export async function desktop(root: string, profile: string, site: string, request: APIRequestContext, live = false) {
   const config = join(root, 'opencode.json');
   writeFileSync(
     config,
@@ -63,9 +63,7 @@ export async function desktop(root: string, profile: string, site: string, reque
       ...process.env,
       OPENCODE_CONFIG: config,
       // 实模沿用 J10 的本机 OpenCode 登录。受控旅程连同模型目录和数据库都隔离。
-      ...(process.env.AW_COLLABORATION_LIVE === '1'
-        ? {}
-        : { OPENCODE_DB: join(root, 'oc.db'), XDG_DATA_HOME: join(root, 'xdg') }),
+      ...(live ? {} : { OPENCODE_DB: join(root, 'oc.db'), XDG_DATA_HOME: join(root, 'xdg') }),
     },
   });
   try {

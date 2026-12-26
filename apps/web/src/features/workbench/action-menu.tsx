@@ -17,7 +17,6 @@ type Props = {
 /** Lightweight popover menu with zero external dependencies, matching the V2 minimal workbench design. */
 export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, items }: Props) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const attach = useCallback(
@@ -31,12 +30,12 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, i
   useEffect(() => {
     if (!open) return;
     const btn = btnRef.current;
-    if (btn) {
-      const r = btn.getBoundingClientRect();
-      const left = Math.min(window.innerWidth - 208, Math.max(8, r.right - 196));
-      const top = Math.min(window.innerHeight - 160, r.bottom + 6);
-      setPos({ top, left });
-    }
+    if (!btn) return;
+    // 菜单在正文之外。原记录滚出视野后，不能继续用回车操作那条记录。
+    const source = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) setOpen(false);
+    });
+    source.observe(btn);
     const enabled = () => [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])];
     enabled()[0]?.focus();
     const onDown = (e: MouseEvent) => {
@@ -46,7 +45,7 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, i
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Tab') {
         setOpen(false);
-        btn?.focus();
+        btn.focus();
         return;
       }
       const focused = document.activeElement;
@@ -67,6 +66,7 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, i
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
+      source.disconnect();
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
@@ -77,8 +77,9 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, i
       <button
         ref={attach}
         type="button"
-        className={triggerClassName}
+        className={open ? `${triggerClassName} ${styles.menuAnchor}` : triggerClassName}
         aria-label={label}
+        title={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => {
@@ -90,13 +91,7 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, i
       </button>
       {open &&
         createPortal(
-          <div
-            ref={menuRef}
-            className={styles.menuBox}
-            role="menu"
-            aria-label={label}
-            style={{ position: 'fixed', top: pos.top, left: pos.left }}
-          >
+          <div ref={menuRef} className={styles.menuBox} role="menu" aria-label={label}>
             {items.map((item, idx) =>
               item.kind === 'separator' ? (
                 // biome-ignore lint/suspicious/noArrayIndexKey: static menu separator order
@@ -110,6 +105,7 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, i
                   className={`${styles.menuItem} ${item.danger ? styles.menuDanger : ''}`}
                   onClick={() => {
                     setOpen(false);
+                    btnRef.current?.focus({ preventScroll: true });
                     item.onSelect();
                   }}
                 >

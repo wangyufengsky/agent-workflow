@@ -405,7 +405,7 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `runtime.updated` | `RuntimeDTO` | 运行环境指示 |
 | `model_slots.updated` | `ModelSlotsDTO` | 模型额度的占用、上限或排队变化（D186），开发工作区概览显示「使用模型的会话 3 / 4 · 排队 2」 |
 | `settings.updated` | `{ keys: SettingKey[] }` | 重新拉设置（主题、模式即时生效） |
-| `assistant.timers.updated` | `{ conversationId }` | 刷新会话等待条、定时抽屉及全局「会话定时」分区 |
+| `assistant.timers.updated` | `{ conversationId }` | 刷新会话等待条、定时抽屉及全局「会话定时」分区。首次读取尚未返回时，取消该次旧读取后重新查询 |
 | `assistant.updated` | `AssistantConversationDTO` | 对话列表与面板（忙碌、待回复的权限请求） |
 | `assistant.transcript` | `{ conversationId, entries: TranscriptEntry[] }` | 追加到面板的消息流；含 `confirmation`（确认卡片）、`attachment`（文件）、`entity_ref`（`{ kind, id, title }`，产出对象的导航卡片，D66）、`chart`（`{ chart: ChartSpec }`，助手画的图，35 §4）条目（10 §3）。`tool_result` 的可选 `validationTool` 为后端核实的工具全名，仅供失败标题使用。历史页沿用相同结构 |
 | `assistant.confirmation` | `AssistantConfirmationDTO` | 确认卡片的状态与结果 |

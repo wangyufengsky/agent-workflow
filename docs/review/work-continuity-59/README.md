@@ -6,9 +6,12 @@
 
 [主页亮色](composer-codex.png)与[侧栏暗色](composer-dracula.png)均为 1024 × 700。第一条已显示「已核对第一份」，输入框保留「再核对下一份」、第二份附件和重新勾选的技能。见 `assistant-environment-drafts.browser.spec.ts`，继续按 Enter 核对两次请求各自提交的附件 ID 和技能。
 
+联合走查时补验主页从直接开始切到问助手。[任务草稿](task-receipt-light.png)和[AI 拆解](task-receipt-dark.png)的回执都暂未返回，已提交的资料仍标明等待状态。回执抵达后，文字、未发附件和焦点仍留在问答框。转交中改过的需求和附件也不会被旧回执清空。
+
 ## 02、03、04、2A · 编辑与保存
 
 - PPT [亮色](review-codex.png)与[暗色](review-default.png)显示同页外部修改后的新值与本地输入。见 `workspace-results.browser.spec.ts`。核对保存请求不含未动的要点和讲稿，切页后用原页 ID 重读。
+- 完整页在 1024 × 700 的窗口中同时显示[本地要点、最新值和保存按钮](slide-update.png)。[讲稿有 48 行时](slide-script.png)，用 Tab 和 End 查看末行，更新说明和操作按钮仍在屏幕内。
 - [空标题笔记](note-light.png)保留正文、标签和归属。[报告](report-dark.png)保留写入失败的正文，定稿必须等该记录保存成功。两图均为 1024 × 700。
 - [工作志](journal-conflict-narrow.png)在 920 × 700 的窗口内并列显示本地输入和外部追加的两条同文记录。见 `workbench-editing.browser.spec.ts`，另覆盖键盘保存、切页、外部定稿与退回草稿。
 
@@ -34,3 +37,13 @@
 - [工作台检索](workbench-results.png)逐条列出同词的工作志和报告。[顺延待办](todo-moved.png)按原 ID 在新日期获得焦点。[原幻灯片已删](deleted-slide.png)时保留返回路径。
 
 见 `assistant-workspace-activity.browser.spec.ts`、`collaboration-materials.browser.spec.ts`、`workspace-results.browser.spec.ts` 和 `unified-navigation.browser.spec.ts`。命令面板在 1024 × 700 窗口等待迟到的 12 条会话命中，确认高亮笔记仍可见，回车打开该笔记。
+
+## 12、6A · 操作反馈与桌面旅程
+
+- 在今日卡用键盘复制，对照[等待写入](today-pending-light.png)和[已写入](today-copied-light.png)，再读浏览器剪贴板。工作台遇到复制失败时，原有操作错误仍可见，分别核对[亮色](report-errors-light.png)和[暗色](report-errors-dark.png)。[后台变化](background-dark.png)不会清掉正在编辑的内容。
+- 「工作台操作」「报告操作」「笔记操作」分别指向不同菜单。使用键盘从今日卡打开报告后，操作焦点回到报告菜单按钮。核对[空标题笔记](note-preview.png)的首行只显示一次，下一行作摘要。
+- 键盘可以直接到达[笔记长菜单末项](menu-end-light.png)。切到[700 × 520 暗色窗口](menu-end-dark.png)，项目名、自动保存和菜单仍可用。[模板名很长](report-long-template.png)时，复制失败提示和正文同时可读。[待办菜单向上展开](todo-menu-bottom.png)，滚走原待办后按回车不会误删。
+- 导出窗口会区分[正文相同的不同文件](same-files-dark.png)。[预览刷新中](preview-updating.png)或[刷新失败](preview-failed-light.png)时不能复制、下载或写入目录。[原件已删除](deleted-light.png)时要重新选择文件才能复制或下载。剪贴板不可用时，保留[可手动复制的完整原文](export-missing-light.png)。
+- 三段独立 Electron 用例分别核对[原项目草稿与附件](draft-attachment-b.png)、[切页后回到原页](03-return-default-narrow.png)和[收工时的人工修订](evening-manual.png)。每段从独立的临时用户目录启动。模型回答由测试控制，真实模型取证另见上方报告章节。
+
+浏览器回归见 `workbench-feedback.browser.spec.ts`、`workbench-editing.browser.spec.ts` 和 `workbench-handoff.browser.spec.ts`。桌面回归见 `continuity-development.electron.spec.ts`、`continuity-editing.electron.spec.ts` 和 `continuity-evening.electron.spec.ts`。

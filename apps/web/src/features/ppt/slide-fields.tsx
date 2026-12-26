@@ -70,7 +70,6 @@ export function SlideFields(props: SlideEditorProps & { disabled: boolean; compa
         }}
         aria-label={C.content}
       >
-        {saved && changed && <SlideChanges edited={saved.fields} latest={current} />}
         {titleField}
         {(draft.layout === SlideLayout.Cover ||
           draft.layout === SlideLayout.Section ||
@@ -222,6 +221,7 @@ export function SlideFields(props: SlideEditorProps & { disabled: boolean; compa
             {C.invalid}
           </p>
         )}
+        {saved && changed && <SlideChanges edited={saved.fields} latest={current} />}
         {(compact || changed || saved?.error !== undefined) && (
           <div className="row wrap">
             {changed && (

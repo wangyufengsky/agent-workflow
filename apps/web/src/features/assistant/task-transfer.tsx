@@ -49,6 +49,8 @@ function Materials({
 }) {
   const [project, setProject] = useState(projectId ?? projects[0]?.id ?? '');
   const draftId = c?.id ?? 'new:' + (projectId ?? '');
+  // 表单打开后固定草稿归属。首次转交的历史事件可能比提交回执更早到达。
+  const [draftKey] = useState(() => (entries.length === 0 && seq === undefined ? `task:${draftId}` : undefined));
   const draftFiles = useAttachmentDraft(0, draftId);
   const [draftSkills] = useSkillDraft(draftId);
   const messages = entries.filter((e) => e.kind === Kind.UserMessage || e.kind === Kind.Text);
@@ -152,7 +154,7 @@ function Materials({
         docked={false}
         transfer={{
           conversation: c,
-          draftKey: entries.length === 0 && seq === undefined ? `task:${draftId}` : undefined,
+          draftKey,
           seq: seq ?? (draft ? undefined : anchor?.seq),
           ensureConversation,
           started,

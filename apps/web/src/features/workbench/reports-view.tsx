@@ -29,7 +29,7 @@ import {
   workbenchDayQuery,
   workbenchReportsQuery,
 } from './workbench.queries.ts';
-import { stripMarkdownToPlain } from './workbench-date.ts';
+import { useWorkbenchCopy } from './workbench-copy.tsx';
 import { recordAnchor } from './workbench-link.tsx';
 
 export type ReportSelection = { kind: WorkbenchReportKind | undefined; id: string | null };
@@ -40,7 +40,6 @@ type EditorProps = {
   onDelete(id: string): void;
   templates: WorkbenchTemplateDTO[];
   onOpenTemplates(): void;
-  onToast(msg: string): void;
 };
 type Props = EditorProps & {
   selection: ReportSelection;
@@ -138,7 +137,6 @@ function ReportEditor({
   generating,
   onRedraft,
   onDelete,
-  onToast,
 }: EditorProps & { current: WorkbenchReportDTO }) {
   const [editing, setEditing] = useState(false);
   const updateReport = useUpdateReport();
@@ -153,8 +151,10 @@ function ReportEditor({
   });
   const isDraft = current.status === WorkbenchReportStatus.Draft;
   const body = isDraft ? (editor.value ?? current.content) : current.content;
+  const { copy, feedback } = useWorkbenchCopy(current.id, body);
   const localOnly = !isDraft && editor.value !== undefined && editor.value !== current.content;
   const sameKindTemplates = templates.filter((t) => t.kind === current.kind);
+  const selectedTemplate = sameKindTemplates.find((t) => t.id === current.templateId);
   const actionError = finalizeReport.error ?? reopenReport.error ?? deleteReport.error;
   const canRedraft = isDraft && current.kind !== WorkbenchReportKind.Custom && !generating && !finalizeReport.pending;
   const { data: day } = useQuery({
@@ -190,12 +190,11 @@ function ReportEditor({
           style={{ width: 'auto', height: 30, fontSize: 12.5, padding: '0 28px 0 10px' }}
           value={current.templateId}
           aria-label={C.reportTemplate}
+          title={selectedTemplate?.name ?? current.templateName}
           disabled={!canRedraft}
           onChange={(e) => (e.target.value === '__ai__' ? onOpenTemplates() : requestRedraft(e.target.value))}
         >
-          {!sameKindTemplates.some((tpl) => tpl.id === current.templateId) && (
-            <option value={current.templateId}>{current.templateName}</option>
-          )}
+          {!selectedTemplate && <option value={current.templateId}>{current.templateName}</option>}
           {sameKindTemplates.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
@@ -205,6 +204,7 @@ function ReportEditor({
           <option value="__ai__">{C.aiCustomTemplateOption}</option>
         </select>
 
+        {feedback}
         <div className="row">
           {finalizeReport.pending && <span className="hint">{C.finalizing}</span>}
           {isDraft && editor.saving && <span className="hint">{C.saving}</span>}
@@ -213,18 +213,11 @@ function ReportEditor({
               {editing ? C.preview : C.edit}
             </Button>
           )}
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              void navigator.clipboard?.writeText(stripMarkdownToPlain(body));
-              onToast(C.toastCopiedChat);
-            }}
-          >
+          <Button variant="primary" size="sm" onClick={() => copy('plain')}>
             {C.copyForChat}
           </Button>
           <ActionMenu
-            label={C.moreActions}
+            label={C.reportActions}
             items={[
               ...(isDraft
                 ? [
@@ -236,14 +229,7 @@ function ReportEditor({
                     },
                   ]
                 : []),
-              {
-                kind: 'item',
-                label: C.copyMd,
-                onSelect: () => {
-                  void navigator.clipboard?.writeText(body);
-                  onToast(C.toastCopied);
-                },
-              },
+              { kind: 'item', label: C.copyMd, onSelect: () => copy('markdown') },
               { kind: 'separator' },
               {
                 kind: 'item',
