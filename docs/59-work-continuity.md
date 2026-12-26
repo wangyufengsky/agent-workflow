@@ -181,6 +181,8 @@
 | 12 · P2 | 模拟写入延迟、成功、拒绝及接口缺失。等待中不提示成功，成功后内容与目标和格式一致。失败时原剪贴板不变、原文可选、没有未处理的 Promise 拒绝。 |
 | 6A | 亮暗主题、窄窗及键盘操作下，保存错误可见，后台完成不改变输入焦点，不遮挡正文和附件。项目和模板长名不挤掉操作按钮，长菜单首尾可用，滚走的待办不会被回车误删。键盘保存 PPT 时能核对同一字段的最新值。会话初次读取期间新增的等待能查看和取消，不影响后续草稿。 |
 
+[随手记](../apps/web/src/features/workbench/quick-capture-dialog.tsx)和[模板与定时](../apps/web/src/features/workbench/templates-schedule-dialog.tsx)打开时直接出现在视口内。取消回到原入口，交给助手后焦点留在助手输入框。菜单与快捷键共用一份随手记，移除重复挂载和失效的弹窗样式名。模板列表刷新不再重填正在编辑的字段。保存时继续输入，旧回执保留后续修改。[定时设置](../apps/web/src/features/workbench/report-schedule.tsx)按输入顺序写入，失败后核对原值与提示。
+
 [开发弹窗](../e2e/unified-workbench.browser.spec.ts)在入场和按钮颜色过渡结束后检查文字对比度，确认目录占用和实施按钮确实参与检查。
 
 主会话与侧栏沿用[消息跟随规则](25-conversation-stream.md#41-固定大小的盒子)。在[回看和跟随](../e2e/shell-assistant-scroll.browser.spec.ts)间切换，保持消息可见范围与滚动终点不变。操作刚滚到下边缘时，「回到最新」出现后仍能在[原处答复](../e2e/assistant-permission-history.browser.spec.ts)。

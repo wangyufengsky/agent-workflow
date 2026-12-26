@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   exportWorkbenchMarkdownOp,
   previewWorkbenchExportOp,
+  settingsSchema,
   ThemeId,
   WorkbenchReportKind,
   workbenchReportSchema,
@@ -593,5 +594,252 @@ test('6A · 长模板名和复制失败同时出现时，报告正文与操作�
     await page.screenshot({ path: info.outputPath('report-long-template.png'), animations: 'disabled' });
   } finally {
     await expect(await request.delete(`${base}/templates/${template.id}`, { headers: AUTH })).toBeOK();
+  }
+});
+
+async function openTemplates(page: Page) {
+  await button(page, '工作台操作').click();
+  await page.getByRole('menuitem', { name: '模板与定时' }).click();
+  return page.getByRole('dialog', { name: '模板与定时' });
+}
+
+test('6A · 定时写入失败仍按实际开关显示，错误留在原处', async ({ page, request }, info) => {
+  await createProject(request, null);
+  const url = `${API_BASE}/settings`;
+  const read = async () => settingsSchema.parse(await (await request.get(url, { headers: AUTH })).json());
+  const original = (await read())['workbench.scheduleWeekly'];
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
+  await page.setViewportSize(MIN_WINDOW);
+  await page.goto('/workbench');
+  const dialog = await openTemplates(page);
+  await button(page, '定时整理').click();
+  const weekly = dialog.getByRole('switch', { name: '自动草拟周报' });
+  const received = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    url,
+    async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      received.resolve();
+      await release.promise;
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  try {
+    await weekly.click();
+    await received.promise;
+    await expect(weekly).toBeDisabled();
+    await expect(dialog.getByLabel('自动草拟周报模板', { exact: true })).toBeDisabled();
+    await expect(dialog.getByLabel('自动草拟周报时间', { exact: true })).toBeDisabled();
+    await expect(weekly).toBeChecked({ checked: original.enabled });
+  } finally {
+    release.resolve();
+  }
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expect(weekly).toBeEnabled();
+  await expect(weekly).toBeChecked({ checked: original.enabled });
+  await expect(page.getByText('已保存', { exact: true })).toBeHidden();
+  expect((await read())['workbench.scheduleWeekly']).toEqual(original);
+  await page.screenshot({ path: info.outputPath('schedule-rejected.png'), animations: 'disabled' });
+
+  // 改完小时继续改分钟，前一次响应不能带走输入焦点，也不能回写旧时间。
+  const time = dialog.getByLabel('自动草拟周报时间', { exact: true });
+  const sent = Promise.withResolvers<void>();
+  const allow = Promise.withResolvers<void>();
+  const changes: string[] = [];
+  await page.route(url, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    changes.push(route.request().postDataJSON()['workbench.scheduleWeekly'].time);
+    if (changes.length === 1) {
+      sent.resolve();
+      await allow.promise;
+    }
+    await route.continue();
+  });
+  try {
+    try {
+      await time.fill('16:00');
+      await sent.promise;
+      await expect(time).toBeFocused();
+      await time.fill('16:35');
+      await expect(time).toBeFocused();
+      await expect(time).toHaveValue('16:35');
+      await expect(weekly).toBeDisabled();
+      expect(changes).toEqual(['16:00']);
+    } finally {
+      allow.resolve();
+    }
+    await expect(weekly).toBeEnabled();
+    await expect(time).toHaveValue('16:35');
+    await expect(time).toBeFocused();
+    await expect(dialog.getByRole('alert')).toBeHidden();
+    expect(changes).toEqual(['16:00', '16:35']);
+    expect((await read())['workbench.scheduleWeekly']).toEqual({ ...original, time: '16:35' });
+  } finally {
+    await patchSettings(request, { 'workbench.scheduleWeekly': original });
+  }
+});
+
+test('6A · 长模板名不挤掉操作，修改和删除失败保留当前模板与输入', async ({ page, request }, info) => {
+  await createProject(request, null);
+  const name = 'R85'.repeat(26);
+  const res = await request.post(`${base}/templates/upsert`, {
+    headers: AUTH,
+    data: { name, kind: WorkbenchReportKind.Daily, sections: ['核对进度'] },
+  });
+  await expect(res).toBeOK();
+  const template = workbenchTemplateSchema.parse(await res.json());
+  const url = `${base}/templates/${template.id}`;
+  try {
+    await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+    await page.setViewportSize(MIN_WINDOW);
+    await page.goto('/workbench');
+    const dialog = await openTemplates(page);
+    await dialog.getByRole('button', { name: new RegExp(name) }).click();
+    const field = dialog.getByRole('textbox', { name: '名称' });
+    const remove = dialog.getByRole('button', { name: '删除', exact: true });
+    await expect(field).toHaveValue(name);
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await field.fill('暂缓对外同步 R85');
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await remove.click();
+    const alert = dialog.getByRole('alert');
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(field).toHaveValue('暂缓对外同步 R85');
+    await page.route(`${base}/templates/upsert`, (route) => route.abort(), { times: 1 });
+    const save = dialog.getByRole('button', { name: '保存', exact: true });
+    const rejected = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/templates/upsert'));
+    await save.click();
+    await rejected;
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(field).toHaveValue('暂缓对外同步 R85');
+    await expect(page.getByText('已保存', { exact: true })).toBeHidden();
+    await page.screenshot({ path: info.outputPath('template-rejected.png'), animations: 'disabled' });
+    // 在服务端真正写入前暂停，避免列表已经通过事件流刷新。
+    const sent = Promise.withResolvers<void>();
+    const allow = Promise.withResolvers<void>();
+    await page.route(
+      `${base}/templates/upsert`,
+      async (route) => {
+        sent.resolve();
+        await allow.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    try {
+      await save.click();
+      await sent.promise;
+      await field.fill('只对沙箱开放 R86');
+      await expect(dialog.getByRole('button', { name: /标准研发日报/ })).toBeDisabled();
+      await expect(save).toBeDisabled();
+    } finally {
+      allow.resolve();
+    }
+    await expect(alert).toBeHidden();
+    await expect(save).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: /暂缓对外同步 R85/ })).toBeVisible();
+    await expect(field).toHaveValue('只对沙箱开放 R86');
+    await expect(field).toBeFocused();
+    const list = await request.get(`${base}/templates`, { headers: AUTH });
+    expect((await list.json()).items).toContainEqual(
+      expect.objectContaining({ id: template.id, name: '暂缓对外同步 R85' }),
+    );
+  } finally {
+    await patchSettings(request, { 'ui.theme': ThemeId.Codex });
+    await expect(await request.delete(url, { headers: AUTH })).toBeOK();
+  }
+});
+
+test('6A · 定时写入跨页未完成时，返回工作台不会用旧模板改写时间', async ({ page, request }) => {
+  await createProject(request, null);
+  const url = `${API_BASE}/settings`;
+  const read = async () =>
+    settingsSchema.parse(await (await request.get(url, { headers: AUTH })).json())['workbench.scheduleWeekly'];
+  const original = await read();
+  await page.setViewportSize({ width: 1360, height: 850 });
+  await page.goto('/workbench');
+  const dialog = await openTemplates(page);
+  await button(page, '定时整理').click();
+  const choice = dialog.getByLabel('自动草拟周报模板', { exact: true });
+  const time = dialog.getByLabel('自动草拟周报时间', { exact: true });
+  const templateId = 'builtin-weekly-exec';
+  await expect(choice).toHaveValue(original.templateId);
+  expect(original.templateId).not.toEqual(templateId);
+  const sent = Promise.withResolvers<void>();
+  const allow = Promise.withResolvers<void>();
+  await page.route(url, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    sent.resolve();
+    await allow.promise;
+    await route.continue();
+  });
+  const reply = page.waitForResponse((r) => r.url() === url && r.request().method() === 'PATCH');
+  try {
+    try {
+      await choice.selectOption(templateId);
+      await sent.promise;
+      await button(page, '完成').click();
+      await page.getByRole('link', { name: '主页', exact: true }).click();
+      await expect(button(page, '工作台操作')).toHaveCount(0);
+      await page.getByRole('link', { name: /^今日工作台/ }).click();
+      await openTemplates(page);
+      await button(page, '定时整理').click();
+      await expect(time).toBeDisabled();
+      await expect(choice).toHaveValue(original.templateId);
+    } finally {
+      allow.resolve();
+      expect((await reply).ok()).toBe(true);
+    }
+    await expect(time).toBeEnabled();
+    await expect(choice).toHaveValue(templateId);
+    expect(await read()).toEqual({ ...original, templateId });
+  } finally {
+    await patchSettings(request, { 'workbench.scheduleWeekly': original });
+  }
+});
+
+test('6A · 模板列表读取失败可重试，后续刷新失败仍展示刚写入的模板', async ({ page, request }) => {
+  await createProject(request, null);
+  await page.setViewportSize(MIN_WINDOW);
+  const url = `${base}/templates`;
+  await page.route(url, (route) => route.abort());
+  await page.goto('/workbench');
+  const dialog = await openTemplates(page);
+  const retry = dialog.getByRole('button', { name: '重试' });
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await page.unroute(url);
+  await retry.click();
+  await expect(dialog.getByRole('button', { name: /标准研发日报/ })).toBeVisible();
+  await expect(dialog.getByRole('alert')).toBeHidden();
+
+  await page.route(url, (route) => route.abort());
+  const create = page.waitForResponse(`${url}/upsert`);
+  await button(page, '空白新建').click();
+  const template = workbenchTemplateSchema.parse(await (await create).json());
+  try {
+    const field = dialog.getByRole('textbox', { name: '名称' });
+    await expect(retry).toBeVisible();
+    await expect(field).toHaveValue(template.name);
+    await field.fill('沙箱验证中 R87');
+    const save = dialog.getByRole('button', { name: '保存', exact: true });
+    const updated = page.waitForResponse(`${url}/upsert`);
+    await save.click();
+    expect((await updated).ok()).toBe(true);
+    await expect(save).toBeEnabled();
+    await expect(field).toHaveValue('沙箱验证中 R87');
+    await expect(dialog.getByRole('button', { name: /沙箱验证中 R87/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.unroute(url);
+    await retry.click();
+    await expect(dialog.getByRole('alert')).toBeHidden();
+    await expect(field).toHaveValue('沙箱验证中 R87');
+    const list = await request.get(url, { headers: AUTH });
+    expect((await list.json()).items).toContainEqual(
+      expect.objectContaining({ id: template.id, name: '沙箱验证中 R87' }),
+    );
+  } finally {
+    await expect(await request.delete(`${url}/${template.id}`, { headers: AUTH })).toBeOK();
   }
 });

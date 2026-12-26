@@ -820,6 +820,15 @@
   gap: 16px;
 }
 
+.tplGrid > * {
+  min-width: 0;
+}
+
+.tplItem > :global(.row) {
+  width: 100%;
+  white-space: nowrap;
+}
+
 .tplItem {
   width: 100%;
   text-align: left;

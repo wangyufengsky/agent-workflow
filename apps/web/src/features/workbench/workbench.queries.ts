@@ -388,6 +388,7 @@ export function useDeleteReport(onDelete: (id: string) => void) {
 }
 
 export function useUpsertTemplate() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
   return useMutation({
     mutationFn: (
@@ -395,15 +396,29 @@ export function useUpsertTemplate() {
         typeof callOperation<typeof upsertWorkbenchTemplateOp.input, typeof upsertWorkbenchTemplateOp.output>
       >[1],
     ) => callOperation(upsertWorkbenchTemplateOp, input),
-    onSuccess: invalidate,
+    onSuccess: (saved) => {
+      // 先使用真实写入回执。即使下一次读取失败，也能继续编辑刚保存或新建的模板。
+      qc.setQueryData(workbenchTemplatesQuery.queryKey, (items = []) => {
+        const list = items.map((item) => {
+          if (item.id === saved.id) return (item.updatedAt ?? 0) > (saved.updatedAt ?? 0) ? item : saved;
+          return saved.isDefault && item.kind === saved.kind && item.isDefault ? { ...item, isDefault: false } : item;
+        });
+        return list.some((item) => item.id === saved.id) ? list : [...list, saved];
+      });
+      return invalidate();
+    },
   });
 }
 
 export function useDeleteTemplate() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
   return useMutation({
     mutationFn: (id: string) => callOperation(deleteWorkbenchTemplateOp, { id }),
-    onSuccess: invalidate,
+    onSuccess: (_, id) => {
+      qc.setQueryData(workbenchTemplatesQuery.queryKey, (items) => items?.filter((item) => item.id !== id));
+      return invalidate();
+    },
   });
 }
 

@@ -1,7 +1,7 @@
 import { type WorkbenchReportDTO, WorkbenchReportKind, WorkbenchTemplateKind } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useRouterState } from '@tanstack/react-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -10,7 +10,7 @@ import { useUiStore } from '../../state/ui.store.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { ExportMarkdownDialog } from './export-markdown-dialog.tsx';
 import { NotesView } from './notes-view.tsx';
-import { QuickCaptureDialog } from './quick-capture-dialog.tsx';
+import { OpenQuickCapture } from './quick-capture-dialog.tsx';
 import { ScheduleFailures, useReportGeneration } from './report-generation.tsx';
 import { type ReportSelection, ReportsView } from './reports-view.tsx';
 import { TemplatesScheduleDialog } from './templates-schedule-dialog.tsx';
@@ -53,13 +53,14 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
   });
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(target?.kind === 'note' ? target.id : null);
   const [dailyId, setDailyId] = useState<string | null>();
-  const [captureOpen, setCaptureOpen] = useState(false);
+  const openCapture = useContext(OpenQuickCapture);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
-  const { data: templates = [] } = useQuery(workbenchTemplatesQuery);
+  const templateList = useQuery(workbenchTemplatesQuery);
+  const templates = templateList.data ?? [];
   const saveNote = useSaveNote();
   const openCreatedNote = useRef(false);
 
@@ -105,6 +106,15 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
     generation.leave();
     setDailyId(undefined);
     setDate(next);
+  }
+
+  function capture() {
+    openCapture?.({
+      onSaved(kind, showResult) {
+        showToast(C.toastSaved);
+        if (showResult) changeTab(kind === 'note' ? 'notes' : 'today');
+      },
+    });
   }
 
   function handlePrimaryAction() {
@@ -171,7 +181,7 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
         <ActionMenu
           label={C.workbenchActions}
           items={[
-            { kind: 'item', label: C.quickCapture, hint: '⌘⌥N', onSelect: () => setCaptureOpen(true) },
+            { kind: 'item', label: C.quickCapture, hint: C.captureShortcut, onSelect: capture },
             {
               kind: 'item',
               label: C.genWeekly,
@@ -259,19 +269,10 @@ function Workbench({ target, query }: { target: WorkbenchLocation | undefined; q
         )}
       </div>
 
-      <QuickCaptureDialog
-        open={captureOpen}
-        onOpenChange={setCaptureOpen}
-        onSaved={(k, showResult) => {
-          showToast(C.toastSaved);
-          if (!showResult) return;
-          changeTab(k === 'note' ? 'notes' : 'today');
-        }}
-      />
       <TemplatesScheduleDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        templates={templates}
+        templateList={templateList}
         onAskAiForTemplate={prepareTemplate}
         onToast={showToast}
       />
