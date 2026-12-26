@@ -5,8 +5,10 @@ import {
   deleteWorkbenchReportOp,
   deleteWorkbenchTemplateOp,
   deleteWorkbenchTodoOp,
+  type ErrorInfo,
   exportWorkbenchMarkdownOp,
   finalizeWorkbenchReportOp,
+  type GenerateWorkbenchReport,
   generateWorkbenchReportOp,
   getWorkbenchDayOp,
   getWorkbenchReportOp,
@@ -20,7 +22,6 @@ import {
   type SaveWorkbenchNote,
   saveWorkbenchJournalOp,
   saveWorkbenchNoteOp,
-  saveWorkbenchReportDraftOp,
   searchWorkbenchOp,
   type UpdateWorkbenchReport,
   updateWorkbenchReportOp,
@@ -29,12 +30,20 @@ import {
   type WorkbenchNoteDTO,
   type WorkbenchReportDTO,
   type WorkbenchReportKind,
-  type WorkbenchTemplateKind,
+  WorkbenchTemplateKind,
 } from '@aw/shared';
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
+import {
+  type QueryClient,
+  queryOptions,
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { type RefObject, useSyncExternalStore } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
+import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 
 export const workbenchTodosQuery = (date: string) =>
   queryOptions({
@@ -60,6 +69,16 @@ export const workbenchReportQuery = (id: string | null) =>
     queryFn: () => callOperation(getWorkbenchReportOp, { id: id as string }),
     enabled: id !== null && id.length > 0,
   });
+
+// 当天记录和报告列表可直接提供正文。选中项不在当前结果内时才按 ID 查询。
+export function useWorkbenchReport(id: string | null, row?: WorkbenchReportDTO | null) {
+  const match = row?.id === id ? row : undefined;
+  const { data, error } = useQuery({ ...workbenchReportQuery(id), enabled: id !== null && !match });
+  return {
+    report: match && (!data || match.updatedAt >= data.updatedAt) ? match : data,
+    error: match ? null : error,
+  };
+}
 
 export const workbenchNotesQuery = (projectId?: string) =>
   queryOptions({
@@ -183,31 +202,71 @@ export function useDeleteNote() {
   });
 }
 
-export function useGenerateReport() {
-  const invalidate = useInvalidateWorkbench();
+export type PrepareReport = (
+  input: GenerateWorkbenchReport,
+  ready: (saved?: WorkbenchReportDTO) => void,
+) => void | Promise<void>;
+
+// 等待当前输入保存和选稿是同一次操作。切页或收起卡片时，reset 会一起撤销后续的整理回调。
+export function useReportTarget(prepare: RefObject<PrepareReport | null>) {
   return useMutation({
-    mutationFn: (input: {
-      kind: WorkbenchTemplateKind;
-      periodStart: string;
-      periodEnd: string;
-      templateId?: string;
-      reportId?: string;
-      updatedAt?: number;
-      useAi?: boolean;
-    }) => callOperation(generateWorkbenchReportOp, input),
-    onSuccess: invalidate,
+    mutationFn: async ({
+      input,
+      report,
+    }: {
+      input: GenerateWorkbenchReport;
+      report?: WorkbenchReportDTO | undefined;
+    }) => {
+      let target = report;
+      if (prepare.current) {
+        let ready = false;
+        await prepare.current(input, (saved) => {
+          ready = true;
+          if (saved && saved.id === report?.id) target = saved;
+        });
+        if (!ready) return;
+      }
+      if (target) return target;
+      const day = await callOperation(getWorkbenchDayOp, { date: input.periodStart });
+      return input.kind === WorkbenchTemplateKind.Weekly ? day.latestWeeklyReport : day.latestDailyReport;
+    },
   });
 }
 
-export function useSaveReportDraft() {
-  const invalidate = useInvalidateWorkbench();
+export function useGenerateReport() {
+  // 整理被拒没有写入，立即显示原因或选稿框，不等待活动重新汇集。
+  const { onSuccess } = useSavedReport();
   return useMutation({
-    mutationFn: (
-      input: Parameters<
-        typeof callOperation<typeof saveWorkbenchReportDraftOp.input, typeof saveWorkbenchReportDraftOp.output>
-      >[1],
-    ) => callOperation(saveWorkbenchReportDraftOp, input),
-    onSuccess: invalidate,
+    mutationFn: (input: GenerateWorkbenchReport) => callOperation(generateWorkbenchReportOp, input),
+    onSuccess,
+  });
+}
+
+type ReportPeriod = Pick<WorkbenchReportDTO, 'kind' | 'periodStart' | 'periodEnd'>;
+
+const failureRetention = { gcTime: Infinity };
+export const reportFailuresQuery = queryOptions<Array<ReportPeriod & { error: ErrorInfo }>>({
+  queryKey: queryKeys.workbenchReportFailures,
+  queryFn: skipToken,
+  ...failureRetention,
+});
+
+// 定时失败不会写入一份报告。成功事件只清除相同周期的提示。
+export function setReportFailure(
+  client: QueryClient,
+  { kind, periodStart, periodEnd }: ReportPeriod,
+  error?: ErrorInfo,
+) {
+  // 用户可能还没打开过工作台，此时 SSE 的首次写入也需要在本次启动期间保留。
+  if (!client.getQueryState(reportFailuresQuery.queryKey)) {
+    if (!error) return;
+    client.setQueryDefaults(reportFailuresQuery.queryKey, failureRetention);
+  }
+  client.setQueryData(reportFailuresQuery.queryKey, (current = []) => {
+    const remaining = current.filter(
+      (item) => item.kind !== kind || item.periodStart !== periodStart || item.periodEnd !== periodEnd,
+    );
+    return error ? [...remaining, { kind, periodStart, periodEnd, error }] : remaining;
   });
 }
 
@@ -220,7 +279,7 @@ function useSavedReport() {
       qc.setQueryData(workbenchReportQuery(report.id).queryKey, (old) =>
         !old || old.updatedAt < report.updatedAt ? report : old,
       );
-      void invalidate();
+      void refreshServerQueries(qc, queryKeys.workbenchAll);
     },
     onError: invalidate,
   };
@@ -257,11 +316,14 @@ export function useReopenReport() {
   });
 }
 
-export function useDeleteReport() {
+export function useDeleteReport(onDelete: (id: string) => void) {
   const invalidate = useInvalidateWorkbench();
   return useMutation({
     mutationFn: (id: string) => callOperation(deleteWorkbenchReportOp, { id }),
-    onSuccess: invalidate,
+    onSuccess: (_result, id) => {
+      onDelete(id);
+      return invalidate();
+    },
   });
 }
 

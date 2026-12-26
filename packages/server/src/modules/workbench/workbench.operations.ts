@@ -31,12 +31,10 @@ import type { WorkbenchService } from './workbench.service.ts';
 export function workbenchOperations(service: WorkbenchService): OperationImpl[] {
   return [
     implement(getWorkbenchDayOp, ({ date }) => service.getDay(date)),
-    implement(getWorkbenchActivityOp, ({ from, to, projectIds, includeExcluded }) =>
+    implement(getWorkbenchActivityOp, ({ projectIds, ...input }) =>
       service.getActivity({
-        from,
-        to,
-        ...(projectIds ? { projectIds: projectIds.split(',').filter(Boolean) } : {}),
-        ...(includeExcluded === undefined ? {} : { includeExcluded }),
+        ...input,
+        ...(projectIds && { projectIds: projectIds.split(',').filter(Boolean) }),
       }),
     ),
     implement(listWorkbenchTodosOp, (filter) => ({ items: service.listTodos(filter) })),

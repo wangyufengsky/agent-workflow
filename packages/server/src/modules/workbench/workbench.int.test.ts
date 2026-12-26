@@ -33,7 +33,7 @@ import {
   WorkbenchTodoPriority,
   WorkbenchTodoStatus,
 } from '@aw/shared';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { createFakeClock } from '../../../test/helpers/clock.ts';
@@ -172,16 +172,27 @@ it('覆盖工作志追加保护、待办状态机顺延、FTS5 与短词检索�
     .body;
   expect(actAfterExclude.items.some((a) => a.key === ownCommitKey)).toBe(false);
 
-  // 6. Report generation + finalize state machine protection
+  // 取证与实际写入都使用同一模板，定稿后不能重写。
+  let promptText = '';
+  t.fake.promptDocument = async ({ text }) => {
+    promptText = text;
+    return JSON.stringify({
+      title: '退款核对',
+      content: '## 核心完成\n完成了退款核对',
+      evidenceKeys: ['journal:' + today],
+      tomorrowSuggestions: [],
+    });
+  };
   const draft = (
     await t.call(generateWorkbenchReportOp, {
       kind: 'daily',
       periodStart: today,
       periodEnd: today,
       templateId: customTpl.id,
-      useAi: false,
     })
   ).body;
+  expect(promptText).toContain('核心完成');
+  expect(promptText).toContain('完成了退款核对');
   expect(draft.status).toBe(WorkbenchReportStatus.Draft);
   expect(draft.content).toContain('## 核心完成');
 
@@ -249,6 +260,7 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
     return JSON.stringify({
       title: '支付网关压测日报',
       content: '## 结论\n支付网关超时已定位。\n\n## 进展\n完成压测复核。\n\n## 下一步\n灰度发布。',
+      evidenceKeys: ['journal:' + today],
       tomorrowSuggestions: ['跟进灰度监控'],
     });
   };
@@ -260,7 +272,6 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
         periodStart: today,
         periodEnd: today,
         templateId: customTpl.id,
-        useAi: true,
       })
     ).body;
 
@@ -284,7 +295,6 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
       periodEnd: tomorrow,
       templateId: customTpl.id,
       reportId: aiDraft.id,
-      useAi: false,
     });
     expect(mismatch.status).toBe(400);
     expect(mismatch.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
@@ -349,7 +359,7 @@ it('删除模板时回退定时配置引用，且报告生成同步排除已隐�
   expect(settings['workbench.defaultDailyTemplateId']).toBe(BUILTIN_DAILY_STANDARD_TEMPLATE_ID);
   expect(settings['workbench.scheduleDaily'].templateId).toBe(BUILTIN_DAILY_STANDARD_TEMPLATE_ID);
 
-  // 2. Excluded completed todo is removed from both deterministic report and AI runner input.
+  // 排除已完成待办时，活动和待办两种来源都不能再提供它的内容。
   const excludedTodo = (
     await t.call(upsertWorkbenchTodoOp, {
       date: today,
@@ -370,45 +380,33 @@ it('删除模板时回退定时配置引用，且报告生成同步排除已隐�
     activity: { key: `todo:${excludedTodo.id}`, excluded: true },
   });
 
-  const detReport = (
-    await t.call(generateWorkbenchReportOp, {
-      kind: 'daily',
-      periodStart: today,
-      periodEnd: today,
-      useAi: false,
-    })
-  ).body;
-  expect(detReport.content).not.toContain(excludedTodo.title);
-  expect(detReport.content).toContain(keptTodo.title);
-
   let capturedPayload = '';
-  const origPrompt = t.fake.promptDocument;
-  t.fake.promptDocument = async (req) => {
-    capturedPayload = req.text;
-    return JSON.stringify({ content: '## 今日完成\n- 保留的已完成正式待办' });
-  };
-  try {
-    await t.call(generateWorkbenchReportOp, {
-      kind: 'daily',
-      periodStart: today,
-      periodEnd: today,
-      useAi: true,
+  t.fake.promptDocument = async ({ text }) => {
+    capturedPayload = text;
+    return JSON.stringify({
+      title: '日报',
+      content: '## 今日完成\n- 保留的已完成正式待办',
+      evidenceKeys: ['todo:' + keptTodo.id],
+      tomorrowSuggestions: [],
     });
-    expect(capturedPayload).not.toContain(excludedTodo.title);
-    expect(capturedPayload).toContain(keptTodo.title);
-  } finally {
-    t.fake.promptDocument = origPrompt;
-  }
+  };
+  const report = (await t.call(generateWorkbenchReportOp, { kind: 'daily', periodStart: today, periodEnd: today }))
+    .body;
+  expect(report.content).not.toContain(excludedTodo.title);
+  expect(report.content).toContain(keptTodo.title);
+  expect(capturedPayload).not.toContain(excludedTodo.title);
+  expect(capturedPayload).toContain(keptTodo.title);
+  expect(report.evidence).toMatchObject([{ ref: keptTodo.id }]);
 });
 
-it('指定 projectIds 生成报告时，待办输入同步按项目过滤（确定性与 AI 均不混入其他项目）', async () => {
+it('指定 projectIds 时，模型输入、保存的依据和报告只包含所选项目', async () => {
   app = await createTestApp();
   const t = app;
   const { project: projectA } = await addProject(t);
   const { project: projectB } = await addProject(t);
   const today = new Date().toISOString().slice(0, 10);
 
-  await t.call(upsertWorkbenchTodoOp, {
+  const done = await t.call(upsertWorkbenchTodoOp, {
     date: today,
     title: '项目A完成事项',
     projectId: projectA.id,
@@ -433,40 +431,33 @@ it('指定 projectIds 生成报告时，待办输入同步按项目过滤（确�
     status: WorkbenchTodoStatus.Todo,
   });
 
+  let capturedPayload = '';
+  t.fake.promptDocument = async ({ text }) => {
+    capturedPayload = text;
+    return JSON.stringify({
+      title: '项目 A',
+      content: '## 今日完成\n- 项目A完成事项',
+      evidenceKeys: ['todo:' + done.body.id],
+      tomorrowSuggestions: [],
+    });
+  };
   const reportA = (
     await t.call(generateWorkbenchReportOp, {
       kind: 'daily',
       periodStart: today,
       periodEnd: today,
       projectIds: [projectA.id],
-      useAi: false,
     })
   ).body;
   expect(reportA.content).toContain('项目A完成事项');
   expect(reportA.content).not.toContain('项目B完成事项');
   expect(reportA.content).not.toContain('项目B进行中事项');
-
-  let capturedPayload = '';
-  const origPrompt = t.fake.promptDocument;
-  t.fake.promptDocument = async (req) => {
-    capturedPayload = req.text;
-    return JSON.stringify({ content: '## 今日完成\n- 项目A完成事项' });
-  };
-  try {
-    await t.call(generateWorkbenchReportOp, {
-      kind: 'daily',
-      periodStart: today,
-      periodEnd: today,
-      projectIds: [projectA.id],
-      useAi: true,
-    });
-    expect(capturedPayload).toContain('项目A完成事项');
-    expect(capturedPayload).toContain('项目A进行中事项');
-    expect(capturedPayload).not.toContain('项目B完成事项');
-    expect(capturedPayload).not.toContain('项目B进行中事项');
-  } finally {
-    t.fake.promptDocument = origPrompt;
-  }
+  expect(reportA.evidenceAt).toBeNull();
+  expect(reportA.evidence).toMatchObject([{ projectId: projectA.id, ref: done.body.id }]);
+  expect(capturedPayload).toContain('项目A完成事项');
+  expect(capturedPayload).toContain('项目A进行中事项');
+  expect(capturedPayload).not.toContain('项目B完成事项');
+  expect(capturedPayload).not.toContain('项目B进行中事项');
 });
 
 it('活动聚合在 LIMIT/切片前按 projectIds 过滤，并按审查完成时间归属跨日 Git 审查', async () => {
@@ -566,7 +557,7 @@ it('无法确定本人 Git 邮箱时跳过提交归属，不把同事提交算�
   expect(act.items.filter((i) => i.kind === 'commit')).toEqual([]);
 });
 
-it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会挤掉本人提交', async () => {
+it('日报给出任务真实状态并保留模型分栏，且 >100 条同事提交不会挤掉本人提交', async () => {
   app = await createTestApp({ timeZone: 'UTC' });
   const t = app;
   const { project, repo } = await addProject(t);
@@ -656,6 +647,16 @@ it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会�
     db.close();
   }
 
+  let collected = '';
+  t.fake.promptDocument = async ({ text }) => {
+    collected = text;
+    return JSON.stringify({
+      title: '研发日报',
+      content: '## 今日完成\n已完成任务X\n## 进行中与进展\n运行中任务Y\n## 风险与阻塞\n失败任务Z',
+      evidenceKeys: ['task:task-done', 'task:task-run', 'task:task-fail'],
+      tomorrowSuggestions: [],
+    });
+  };
   const report = (
     await t.call(generateWorkbenchReportOp, {
       kind: 'daily',
@@ -663,10 +664,19 @@ it('确定性日报按任务真实状态分栏，且 >100 条同事提交不会�
       periodEnd: today,
       templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
       projectIds: [project.id],
-      useAi: false,
     })
   ).body;
 
+  expect(JSON.parse(collected)).toMatchObject({
+    activity: {
+      items: expect.arrayContaining([
+        expect.objectContaining({ key: 'task:task-done', status: 'completed' }),
+        expect.objectContaining({ key: 'task:task-run', status: 'running' }),
+        expect.objectContaining({ key: 'task:task-fail', status: 'failed' }),
+      ]),
+    },
+  });
+  expect(report.evidence.map((item) => item.ref)).toEqual(['T-9001', 'T-9002', 'T-9003']);
   const doneSection = report.content.split('## 今日完成')[1]?.split('## ')[0] ?? '';
   const progressSection = report.content.split('## 进行中与进展')[1]?.split('## ')[0] ?? '';
   const riskSection = report.content.split('## 风险与阻塞')[1]?.split('## ')[0] ?? '';
@@ -697,13 +707,20 @@ it('导出 Markdown 的 YAML frontmatter 正确转义反斜杠、引号与冒号
       sections: ['进展'],
     })
   ).body;
+  await t.call(appendWorkbenchJournalOp, { date: today, content: '验证报告导出' });
+  t.fake.promptDocument = async () =>
+    JSON.stringify({
+      title: '日报',
+      content: '## 进展\n验证报告导出',
+      evidenceKeys: ['journal:' + today],
+      tomorrowSuggestions: [],
+    });
   const report = (
     await t.call(generateWorkbenchReportOp, {
       kind: 'daily',
       periodStart: today,
       periodEnd: today,
       templateId: tpl.id,
-      useAi: false,
     })
   ).body;
 
@@ -795,7 +812,10 @@ it('报告人工编辑和保护标记一起写入，定稿、旧版本和未确�
     periodEnd: date,
     templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
   } as const;
-  const { body: draft } = await t.call(saveWorkbenchReportDraftOp, { ...input, title: '日报', content: '待核对' });
+  await t.call(appendWorkbenchJournalOp, { date, content: '待核对' });
+  t.fake.promptDocument = async () =>
+    JSON.stringify({ title: '日报', content: '待核对', evidenceKeys: ['journal:' + date], tomorrowSuggestions: [] });
+  const { body: draft } = await t.call(generateWorkbenchReportOp, input);
   const { id } = draft;
   const { body: edited } = await t.call(updateWorkbenchReportOp, {
     id,
@@ -844,7 +864,13 @@ it('18:30 的定时整理不能替换 18:28 后人工修订的当日日报', asy
     },
   });
   await t.call(appendWorkbenchJournalOp, { date, content: '退款联调中' });
-  t.fake.promptDocument = async () => JSON.stringify({ title: '日报', content: '退款联调中', tomorrowSuggestions: [] });
+  t.fake.promptDocument = async () =>
+    JSON.stringify({
+      title: '日报',
+      content: '退款联调中',
+      evidenceKeys: ['journal:' + date],
+      tomorrowSuggestions: [],
+    });
   const { body: draft } = await t.call(generateWorkbenchReportOp, {
     kind: 'daily',
     periodStart: date,
@@ -861,6 +887,10 @@ it('18:30 的定时整理不能替换 18:28 后人工修订的当日日报', asy
   clock.advance(60_000);
   await t.app.services.workbench.settled();
   expect((await t.call(listWorkbenchReportsOp, {})).body.items).toEqual([edited]);
+  expect((await t.call(getWorkbenchDayOp, { date })).body).toMatchObject({
+    latestDailyReport: edited,
+    reportsWithNewEvidence: [edited.id],
+  });
 });
 
 it('升级 0088 的报告原文、建议、时间和 FTS 不变，旧报告默认受人工保护', async () => {
@@ -888,13 +918,71 @@ it('升级 0088 的报告原文、建议、时间和 FTS 不变，旧报告默�
       BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
       suggestions,
     );
+    db.prepare(`INSERT INTO workbench_reports
+      (id, kind, period_start, period_end, title, template_id, template_name, status, content, tomorrow_suggestions_json, trigger, created_at, updated_at)
+      VALUES ('archive', 'daily', '2031-05-12', '2031-05-12', '已确认', ?, '标准', 'finalized', '归档正文 F86', ?, 'manual', 3, 4)`).run(
+      BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+      suggestions,
+    );
   }
-  app = await createTestApp({ dataDir });
+  const date = '2031-05-13';
+  const clock = createFakeClock(Date.parse(date + 'T18:29:30Z'));
+  app = await createTestApp({ dataDir, clock, timeZone: 'UTC' });
   const { body: saved } = await app.call(getWorkbenchReportOp, { id: 'legacy' });
   expect(saved).toMatchObject({ manuallyEdited: true, content: '保留手工结论 Q72', createdAt: 1, updatedAt: 2 });
   expect((await app.call(searchWorkbenchOp, { q: 'Q72' })).body.reports).toMatchObject([{ id: 'legacy' }]);
+  expect(saved).toMatchObject({
+    status: WorkbenchReportStatus.Draft,
+    evidenceAt: null,
+    tomorrowSuggestions: ['继续核查退款'],
+  });
+  const { body: archived } = await app.call(getWorkbenchReportOp, { id: 'archive' });
+  expect(archived).toMatchObject({
+    manuallyEdited: true,
+    status: WorkbenchReportStatus.Finalized,
+    content: '归档正文 F86',
+    createdAt: 3,
+    updatedAt: 4,
+    evidenceAt: null,
+    tomorrowSuggestions: ['继续核查退款'],
+  });
+  expect((await app.call(searchWorkbenchOp, { q: 'F86' })).body.reports).toMatchObject([{ id: 'archive' }]);
+  const preview = (await app.call(previewWorkbenchExportOp, {})).body.files.filter((f) =>
+    f.path.startsWith('reports/'),
+  );
+  expect(preview).toHaveLength(2);
+  const targetDir = mkdtempSync(join(tmpdir(), 'aw-workbench-export-upgrade-'));
+  tempDirs.push(targetDir);
+  const { body: exported } = await app.call(exportWorkbenchMarkdownOp, { targetDir });
+  expect(exported.conflicts).toEqual([]);
+  for (const report of [saved, archived]) {
+    const item = preview.find((f) => f.content.includes(report.content));
+    if (!item) throw new Error('Missing exported report');
+    expect(item.content).toContain(`status: ${report.status}`);
+    expect(exported.written).toContain(item.path);
+    expect(readFileSync(join(targetDir, item.path), 'utf8')).toBe(item.content);
+  }
+  const settings = await app.call(updateSettingsOp, {
+    'workbench.scheduleDaily': {
+      enabled: true,
+      time: '18:30',
+      weekdays: [new Date(clock.now()).getUTCDay()],
+      templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+    },
+  });
+  expect(settings.status).toBe(200);
+  const prompt = vi.fn(async () => '{}');
+  app.fake.promptDocument = prompt;
+  await app.call(appendWorkbenchJournalOp, { date, content: '升级后新进展' });
+  clock.advance(30_000);
+  await app.app.services.workbench.settled();
+  expect(prompt).not.toHaveBeenCalled();
+  expect((await app.call(listWorkbenchReportsOp, {})).body.items).toEqual([saved, archived]);
+  expect((await app.call(getWorkbenchDayOp, { date })).body.reportsWithNewEvidence).toEqual([saved.id]);
   using db = new DatabaseSync(file, { readOnly: true });
-  expect(
-    db.prepare('SELECT tomorrow_suggestions_json FROM workbench_reports WHERE id = ?').get('legacy'),
-  ).toMatchObject({ tomorrow_suggestions_json: suggestions });
+  expect(db.prepare('SELECT id, tomorrow_suggestions_json FROM workbench_reports ORDER BY id').all()).toEqual([
+    { id: 'archive', tomorrow_suggestions_json: suggestions },
+    { id: 'legacy', tomorrow_suggestions_json: suggestions },
+  ]);
+  expect(db.prepare('SELECT COUNT(*) AS n FROM workbench_todos').get()).toEqual({ n: 0 });
 });

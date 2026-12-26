@@ -6,7 +6,9 @@ import {
   MCP_CALL_ARG,
   MCP_SESSION_ARG,
   type OperationContract,
+  saveWorkbenchReportDraftOp,
   scheduleFrequencySchema,
+  workbenchReportSchema,
 } from '@aw/shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -43,6 +45,15 @@ function valueText(field: string, value: unknown): string | undefined {
   if (typeof value === 'string') {
     const labels = Object.hasOwn(INPUT_VALUE_LABEL, field) ? INPUT_VALUE_LABEL[field] : undefined;
     return labels && Object.hasOwn(labels, value) ? labels[value] : value;
+  }
+  if (field === 'evidence') {
+    const items = workbenchReportSchema.shape.evidence.safeParse(value);
+    if (items.success)
+      return items.data.map((item) => [item.title, item.summary].filter(Boolean).join(' · ')).join('\n');
+  }
+  if (field === 'tomorrowSuggestions') {
+    const items = workbenchReportSchema.shape.tomorrowSuggestions.safeParse(value);
+    if (items.success) return items.data.join('\n');
   }
   // A schedule's frequency in words (22 §2); the model's input is checked like any boundary.
   const frequency = field === 'frequency' ? scheduleFrequencySchema.safeParse(value) : undefined;
@@ -233,6 +244,12 @@ export function InputSummary({
   children?: ReactNode;
 }) {
   const fields = Object.entries(input).filter(([field, value]) => {
+    if (operation.id === saveWorkbenchReportDraftOp.id) {
+      if (field === 'id' && input.originalTitle !== undefined) return false;
+      if (field === 'templateId' && input.templateName !== undefined) return false;
+      if (field === 'evidenceAt' || (field === 'periodEnd' && value === input.periodStart)) return false;
+      if (field === 'tomorrowSuggestions' && Array.isArray(value) && !value.length) return false;
+    }
     if (operation.id === createDeckOp.id && field === 'materials' && Array.isArray(value) && !value.length)
       return false;
     return value !== undefined && field !== MCP_SESSION_ARG && field !== MCP_CALL_ARG;

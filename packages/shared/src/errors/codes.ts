@@ -228,6 +228,11 @@ export const ErrorCode = {
   WorkbenchTemplateBuiltinReadonly: 'WORKBENCH_TEMPLATE_BUILTIN_READONLY',
   WorkbenchReportFinalized: 'WORKBENCH_REPORT_FINALIZED',
   WorkbenchEditConflict: 'WORKBENCH_EDIT_CONFLICT',
+  WorkbenchReportAmbiguous: 'WORKBENCH_REPORT_AMBIGUOUS',
+  WorkbenchReportEmpty: 'WORKBENCH_REPORT_EMPTY',
+  WorkbenchReportInvalid: 'WORKBENCH_REPORT_INVALID',
+  WorkbenchReportUnavailable: 'WORKBENCH_REPORT_UNAVAILABLE',
+  WorkbenchReportTimeout: 'WORKBENCH_REPORT_TIMEOUT',
   WorkbenchInvalidPeriod: 'WORKBENCH_INVALID_PERIOD',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -423,6 +428,11 @@ export const ERROR_HTTP_STATUS = {
   [ErrorCode.WorkbenchTemplateBuiltinReadonly]: 400,
   [ErrorCode.WorkbenchReportFinalized]: 409,
   [ErrorCode.WorkbenchEditConflict]: 409,
+  [ErrorCode.WorkbenchReportAmbiguous]: 409,
+  [ErrorCode.WorkbenchReportEmpty]: 400,
+  [ErrorCode.WorkbenchReportInvalid]: 502,
+  [ErrorCode.WorkbenchReportUnavailable]: 503,
+  [ErrorCode.WorkbenchReportTimeout]: 504,
   [ErrorCode.WorkbenchInvalidPeriod]: 400,
 } as const satisfies Record<ErrorCode, number | null>;
 

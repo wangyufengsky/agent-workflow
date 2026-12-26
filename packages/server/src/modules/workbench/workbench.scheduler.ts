@@ -1,14 +1,7 @@
-import {
-  type ScheduleFrequency,
-  ScheduleFrequencyKind,
-  WorkbenchReportStatus,
-  WorkbenchReportTrigger,
-  type WorkbenchScheduleSetting,
-} from '@aw/shared';
+import { type ScheduleFrequency, ScheduleFrequencyKind, type WorkbenchScheduleSetting } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Logger } from '../../core/logger.ts';
 import { createScheduleTimer, foldDueTimes, nextRunAfter, type ScheduleTimer } from '../schedules/index.ts';
-import type { SettingsService } from '../settings/index.ts';
 import { formatDateInTz, periodBoundsMs, weekRangeOf } from './workbench.date.ts';
 import type { WorkbenchService } from './workbench.service.ts';
 
@@ -16,8 +9,8 @@ type SchedulerDeps = {
   clock: Clock;
   log: Logger;
   timeZone: string;
-  settings: SettingsService;
-  service: WorkbenchService;
+  settings: { get(key: 'workbench.scheduleDaily' | 'workbench.scheduleWeekly'): WorkbenchScheduleSetting };
+  service: Pick<WorkbenchService, 'generateScheduledReport'>;
 };
 
 type SlotCursor = { key: string; lastDue: number };
@@ -81,7 +74,12 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
         const { dueAt } = foldDueTimes(daily.freq, daily.due, now, deps.timeZone);
         dailyCursor = { key: daily.key, lastDue: dueAt };
         if (formatDateInTz(dueAt, deps.timeZone) === today) {
-          await maybeGenerate(deps, 'daily', today, today, daily.templateId);
+          await deps.service.generateScheduledReport({
+            kind: 'daily',
+            periodStart: today,
+            periodEnd: today,
+            templateId: daily.templateId,
+          });
         }
       }
 
@@ -91,51 +89,14 @@ export function createWorkbenchScheduler(deps: SchedulerDeps): ScheduleTimer {
         weeklyCursor = { key: weekly.key, lastDue: dueAt };
         const week = weekRangeOf(today);
         if (formatDateInTz(dueAt, deps.timeZone) >= week.from) {
-          await maybeGenerate(deps, 'weekly', week.from, week.to, weekly.templateId);
+          await deps.service.generateScheduledReport({
+            kind: 'weekly',
+            periodStart: week.from,
+            periodEnd: week.to,
+            templateId: weekly.templateId,
+          });
         }
       }
     },
   });
-}
-
-async function maybeGenerate(
-  deps: SchedulerDeps,
-  kind: 'daily' | 'weekly',
-  periodStart: string,
-  periodEnd: string,
-  templateId: string,
-): Promise<void> {
-  const existing = deps.service.findReportByPeriod(kind, periodStart, periodEnd);
-  if (existing?.status === WorkbenchReportStatus.Finalized || existing?.manuallyEdited) return;
-
-  const activity = await deps.service.getActivity({ from: periodStart, to: periodEnd, includeExcluded: false });
-  const todos = deps.service.listTodos({ from: periodStart, to: periodEnd });
-  const journals = deps.service.listJournalsInRange(periodStart, periodEnd).filter((j) => j.content.trim().length > 0);
-  if (activity.total === 0 && todos.length === 0 && journals.length === 0) return;
-
-  // Idempotent skip if a draft was already produced recently with no newer activity, todos, or journals.
-  if (
-    existing &&
-    activity.items.every((a) => a.at <= existing.updatedAt) &&
-    todos.every((t) => t.updatedAt <= existing.updatedAt) &&
-    journals.every((j) => j.updatedAt <= existing.updatedAt)
-  ) {
-    return;
-  }
-
-  try {
-    await deps.service.generateReport(
-      {
-        kind,
-        periodStart,
-        periodEnd,
-        templateId,
-        ...(existing ? { reportId: existing.id } : {}),
-        useAi: true,
-      },
-      WorkbenchReportTrigger.Schedule,
-    );
-  } catch (err) {
-    deps.log.warn({ err, kind, periodStart, periodEnd }, 'workbench scheduled draft failed');
-  }
 }

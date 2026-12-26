@@ -479,6 +479,11 @@ class AppError extends Error {
 | `INTERNAL_ERROR` | 500 | 未预期异常 |
 | **个人工作台** | | [其余领域错误](58-personal-workbench.md#43-领域错误码) |
 | `WORKBENCH_EDIT_CONFLICT` | 409 | 工作志、笔记或报告在编辑期间变化，或替换人工稿时缺少对应版本。保留本地输入供核对，禁止自动覆盖 |
+| `WORKBENCH_REPORT_AMBIGUOUS` | 409 | 同周期有多份报告，按 `details.reportIds` 选择目标 |
+| `WORKBENCH_REPORT_EMPTY` | 400 | 所选范围没有可用的记录 |
+| `WORKBENCH_REPORT_INVALID` | 502 | 模型返回的结构、正文或证据引用无效 |
+| `WORKBENCH_REPORT_UNAVAILABLE` | 503 | 文档模型未连接或已断开 |
+| `WORKBENCH_REPORT_TIMEOUT` | 504 | 单轮整理在 90 秒内未完成 |
 | **项目** | | |
 | `PROJECT_NOT_FOUND` | 404 | |
 | `PROJECT_PATH_NOT_GIT_REPO` | 400 | 选择的目录不是 Git 仓库根目录（仓库的子目录、不存在） |

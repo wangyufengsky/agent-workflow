@@ -3,6 +3,7 @@ import { settingsSchema } from '../../constants/settings.ts';
 import { assistantFormSchema } from '../../enums/assistant.ts';
 import { deckExportFormatSchema } from '../../enums/deck.ts';
 import { ServerEventType } from '../../enums/system.ts';
+import { errorInfoSchema } from '../../errors/codes.ts';
 import { assistantConfirmationSchema, assistantConversationSchema, assistantPageRefSchema } from '../api/assistant.ts';
 import { attemptSummarySchema, transcriptEntrySchema } from '../api/attempts.ts';
 import { browserFrameSchema, userTabStateSchema } from '../api/browser.ts';
@@ -123,8 +124,19 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.WorkbenchReportDrafted),
     data: z.object({
       reportId: z.string(),
+      periodStart: z.string(),
+      periodEnd: z.string(),
       kind: z.enum(['daily', 'weekly', 'custom']),
       trigger: z.enum(['manual', 'agent', 'schedule']),
+    }),
+  }),
+  z.object({
+    type: z.literal(ServerEventType.WorkbenchReportFailed),
+    data: z.object({
+      kind: z.enum(['daily', 'weekly']),
+      periodStart: z.string(),
+      periodEnd: z.string(),
+      error: errorInfoSchema,
     }),
   }),
 ]);

@@ -274,6 +274,7 @@ export const CONFIRMATION_COPY = {
     [AssistantConfirmationStatus.Confirmed]: '已确认',
     [AssistantConfirmationStatus.Cancelled]: '已取消',
   } satisfies Record<AssistantConfirmationStatus, string>,
+  updateManualReport: '确认后会用上面的内容更新你手动修改过的原稿。',
   impact: {
     [OperationRisk.Read]: '',
     [OperationRisk.Write]: '会修改应用中的数据。可以选「总是允许」，以后同类操作不再询问（可在设置中撤销）。',

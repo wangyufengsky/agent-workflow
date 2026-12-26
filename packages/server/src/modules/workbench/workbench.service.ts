@@ -3,6 +3,7 @@ import {
   AppError,
   BUILTIN_WORKBENCH_TEMPLATES,
   ErrorCode,
+  type GenerateWorkbenchReport,
   type SaveWorkbenchJournal,
   type SaveWorkbenchNote,
   type SaveWorkbenchReportDraft,
@@ -11,7 +12,6 @@ import {
   type UpdateWorkbenchReport,
   type WorkbenchActivityResponse,
   type WorkbenchDayResponse,
-  type WorkbenchEvidenceItemDTO,
   type WorkbenchExportFileDTO,
   type WorkbenchExportMarkdownResponse,
   type WorkbenchJournalDTO,
@@ -39,34 +39,23 @@ import type { Logger } from '../../core/logger.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createWorkbenchActivity } from './workbench.activity.ts';
+import type { createWorkbenchAiRunner } from './workbench.ai-runner.ts';
 import { assertValidPeriod, formatDateInTz, shiftDate, weekRangeOf } from './workbench.date.ts';
 import { buildExportFiles, writeExportFiles } from './workbench.export.ts';
 import { createWorkbenchRepo } from './workbench.repo.ts';
-import { buildReportDraft } from './workbench.report-builder.ts';
-
-export type WorkbenchAiReportInput = {
-  kind: WorkbenchTemplateKind;
-  periodStart: string;
-  periodEnd: string;
-  template: WorkbenchTemplateDTO;
-  baseline: {
-    title: string;
-    content: string;
-    evidence: WorkbenchEvidenceItemDTO[];
-    tomorrowSuggestions: string[];
-  };
-  activity: WorkbenchActivityResponse;
-  todos: WorkbenchTodoDTO[];
-  journals: WorkbenchJournalDTO[];
-  trigger: WorkbenchReportTrigger;
-};
-
-export type WorkbenchAiReportRunner = (input: WorkbenchAiReportInput) => Promise<{
-  title?: string;
-  content: string;
-  tomorrowSuggestions?: string[];
-  sourceConversationId?: string | null;
-} | null>;
+import {
+  canSchedule,
+  checkPeriod,
+  checkTarget,
+  confirmedReport,
+  hasFacts,
+  hasNewEvidence,
+  prepareAssistantDraft,
+  prepareReport,
+  type ReportEvidence,
+  type ReportWrite,
+  reportFacts,
+} from './workbench.report-evidence.ts';
 
 export type WorkbenchServiceDeps = {
   db: Db;
@@ -76,7 +65,7 @@ export type WorkbenchServiceDeps = {
   timeZone: string;
   projects: ProjectsService;
   settings: SettingsService;
-  aiRunner?: WorkbenchAiReportRunner;
+  aiRunner: ReturnType<typeof createWorkbenchAiRunner>;
 };
 
 function todoEventForStatus(from: WorkbenchTodoStatus, to: WorkbenchTodoStatus): WorkbenchTodoEvent | null {
@@ -98,7 +87,6 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     timeZone: deps.timeZone,
     log: deps.log,
   });
-  let aiRunner: WorkbenchAiReportRunner | null = deps.aiRunner ?? null;
 
   const publishUpdated = (
     scope: 'journal' | 'todo' | 'note' | 'report' | 'template',
@@ -181,6 +169,14 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
   // 同一毫秒的两次写入也必须能用原有时间戳区分先后。
   const nextUpdate = (row: { updatedAt: number }) => Math.max(deps.clock.now(), row.updatedAt + 1);
 
+  // 工作台记录与取证共用毫秒时间。区分同一毫秒内的先后，重启后继续沿用已保存的时间。
+  let evidenceTime: number | undefined;
+  function factTime(event: 'write' | 'collect') {
+    const last = evidenceTime ?? repo.latestEvidenceTime();
+    evidenceTime = Math.max(deps.clock.now(), event === 'write' ? last + 1 : last);
+    return evidenceTime;
+  }
+
   function assertVersion(row: { updatedAt: number }, updatedAt: number | undefined) {
     if (updatedAt !== row.updatedAt) throw new AppError(ErrorCode.WorkbenchEditConflict, 'This record has changed');
   }
@@ -189,17 +185,131 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     return deps.unit.transact(() => {
       const row = getJournal(date);
       change(row);
-      const saved = repo.upsertJournal(date, row.content, row.excludedActivityKeys, nextUpdate(row));
+      const saved = repo.upsertJournal(date, row.content, row.excludedActivityKeys, factTime('write'));
       publishUpdated('journal', { date });
       return saved;
     });
   }
 
-  const service = {
-    setAiRunner(runner: WorkbenchAiReportRunner | null) {
-      aiRunner = runner;
-    },
+  function reportTemplate(kind: WorkbenchReportKind, templateId?: string) {
+    const template = templateId
+      ? getTemplate(templateId)
+      : resolveDefaultTemplate(kind === 'weekly' ? 'weekly' : 'daily');
+    if (kind !== 'custom' && kind !== template.kind)
+      throw new AppError(ErrorCode.ValidationFailed, 'Report template does not match its type');
+    return template;
+  }
 
+  function onlyReport(matches: WorkbenchReportDTO[]) {
+    return matches.length === 1 ? (matches[0] ?? null) : null;
+  }
+
+  async function collect(
+    input: GenerateWorkbenchReport,
+    trigger: WorkbenchReportTrigger,
+  ): Promise<ReportEvidence | null> {
+    const { kind, periodStart, periodEnd, reportId, updatedAt } = input;
+    checkPeriod(input);
+    const scheduled = trigger === WorkbenchReportTrigger.Schedule;
+    const matches = reportId ? [getReport(reportId)] : repo.reportsByPeriod(kind, periodStart, periodEnd);
+    if (matches.length > 1) {
+      if (scheduled) return null;
+      throw new AppError(ErrorCode.WorkbenchReportAmbiguous, 'Select the report to update', {
+        reportIds: matches.map((item) => item.id),
+      });
+    }
+    const current = matches[0] ?? null;
+    if (current) {
+      if (scheduled && !canSchedule(current)) return null;
+      checkTarget(input, current);
+      if (current.status === WorkbenchReportStatus.Finalized)
+        throw new AppError(ErrorCode.WorkbenchReportFinalized, 'Reopen the report before editing');
+      if (trigger === WorkbenchReportTrigger.Manual && (current.manuallyEdited || updatedAt !== undefined)) {
+        if (!reportId)
+          throw new AppError(ErrorCode.WorkbenchEditConflict, 'Confirm the existing report before replacing it', {
+            id: current.id,
+          });
+        assertVersion(current, updatedAt);
+      }
+    }
+    const template = reportTemplate(kind, input.templateId);
+    const report = reportFacts(repo, input, template, current, factTime('collect'));
+    const activity = await aggregateActivity({
+      from: periodStart,
+      to: periodEnd,
+      projectIds: report.projectIds,
+      includeExcluded: false,
+    });
+    const evidence = { ...activity, report };
+    if (!hasFacts(evidence)) {
+      if (scheduled) return null;
+      throw new AppError(ErrorCode.WorkbenchReportEmpty, 'No work records in this period');
+    }
+    if (scheduled && current && !hasNewEvidence(current, activity, report.todos, report.journals)) return null;
+    return evidence;
+  }
+
+  function writeDraft(
+    write: ReportWrite,
+    trigger: WorkbenchReportTrigger,
+    sourceConversationId: string | null,
+  ): WorkbenchReportDTO {
+    return deps.unit.transact(() => {
+      const { id, updatedAt, ...data } = write;
+      let saved: WorkbenchReportDTO;
+      if (id) {
+        const current = assertEditableReport(id);
+        checkTarget(write, current);
+        assertVersion(current, updatedAt);
+        if (
+          trigger === WorkbenchReportTrigger.Schedule &&
+          (!canSchedule(current) ||
+            onlyReport(repo.reportsByPeriod(data.kind, data.periodStart, data.periodEnd))?.id !== id)
+        )
+          throw new AppError(ErrorCode.WorkbenchEditConflict, 'The report is now protected');
+        saved = repo.updateReport(id, {
+          ...data,
+          trigger,
+          sourceConversationId,
+          manuallyEdited: current.manuallyEdited || data.manuallyEdited,
+          updatedAt: nextUpdate(current),
+        });
+      } else {
+        // 主动新写的手稿可以同名同日，生成中的首份稿必须仍无当期目标。
+        if (!data.manuallyEdited && repo.reportsByPeriod(data.kind, data.periodStart, data.periodEnd).length)
+          throw new AppError(ErrorCode.WorkbenchEditConflict, 'A report has been created during generation');
+        const now = deps.clock.now();
+        saved = repo.insertReport({
+          ...data,
+          id: randomUUID(),
+          status: WorkbenchReportStatus.Draft,
+          trigger,
+          sourceConversationId,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      publishUpdated('report', { id: saved.id });
+      deps.unit.publish({
+        type: ServerEventType.WorkbenchReportDrafted,
+        data: {
+          reportId: saved.id,
+          kind: saved.kind,
+          trigger,
+          periodStart: saved.periodStart,
+          periodEnd: saved.periodEnd,
+        },
+      });
+      return saved;
+    });
+  }
+
+  async function generate(evidence: ReportEvidence, trigger: WorkbenchReportTrigger) {
+    const output = await deps.aiRunner(evidence);
+    return writeDraft(prepareReport(evidence, output), trigger, null);
+  }
+
+  const service = {
     todayDate(): string {
       return formatDateInTz(deps.clock.now(), deps.timeZone);
     },
@@ -251,8 +361,8 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       linkedConversationId?: string | null | undefined;
       sourceLabel?: string | null | undefined;
     }): WorkbenchTodoDTO {
-      const now = deps.clock.now();
       return deps.unit.transact(() => {
+        const now = factTime('write');
         if (!input.id) {
           if (!input.title) throw new AppError(ErrorCode.ValidationFailed, 'Todo title is required when creating');
           const status = input.status ?? WorkbenchTodoStatus.Todo;
@@ -306,8 +416,8 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     },
 
     carryOverTodos(input: { ids: string[]; targetDate: string }): WorkbenchTodoDTO[] {
-      const now = deps.clock.now();
       return deps.unit.transact(() => {
+        const now = factTime('write');
         const result: WorkbenchTodoDTO[] = [];
         for (const id of input.ids) {
           const current = repo.getTodo(id);
@@ -339,7 +449,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     },
 
     saveNote(input: SaveWorkbenchNote): WorkbenchNoteDTO {
-      const now = deps.clock.now();
+      const now = factTime('write');
       return deps.unit.transact(() => {
         if (!input.id) {
           const row = repo.insertNote({
@@ -374,7 +484,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
                 ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
                 ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
               }),
-          updatedAt: nextUpdate(current),
+          updatedAt: now,
         });
         publishUpdated('note', { id: updated.id });
         return updated;
@@ -516,67 +626,41 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       return repo.listReports(filter);
     },
 
-    findReportByPeriod(kind: WorkbenchReportKind, periodStart: string, periodEnd: string): WorkbenchReportDTO | null {
-      return repo.findReportByPeriod(kind, periodStart, periodEnd);
-    },
-
-    listJournalsInRange(from: string, to: string): WorkbenchJournalDTO[] {
-      assertValidPeriod(from, to);
-      return repo.listJournalsInRange(from, to);
-    },
-
     getReport,
+    prepareAssistantDraft,
+
+    saveAssistantReport(input: unknown, conversationId: string) {
+      return writeDraft(confirmedReport(input), WorkbenchReportTrigger.Agent, conversationId);
+    },
 
     saveReportDraft(input: SaveWorkbenchReportDraft): WorkbenchReportDTO {
-      assertValidPeriod(input.periodStart, input.periodEnd);
-      const tpl = getTemplate(input.templateId);
-      const now = deps.clock.now();
-      return deps.unit.transact(() => {
-        let saved: WorkbenchReportDTO;
-        if (input.id) {
-          const current = assertEditableReport(input.id);
-          assertVersion(current, input.updatedAt);
-          saved = repo.updateReport(input.id, {
-            kind: input.kind,
-            periodStart: input.periodStart,
-            periodEnd: input.periodEnd,
-            title: input.title,
-            templateId: tpl.id,
-            templateName: tpl.name,
-            content: input.content,
-            evidence: input.evidence ?? current.evidence,
-            tomorrowSuggestions: input.tomorrowSuggestions ?? current.tomorrowSuggestions,
-            ...(input.sourceConversationId === undefined ? {} : { sourceConversationId: input.sourceConversationId }),
-            trigger: input.trigger ?? WorkbenchReportTrigger.Agent,
-            updatedAt: nextUpdate(current),
-          });
-        } else {
-          saved = repo.insertReport({
-            id: randomUUID(),
-            kind: input.kind,
-            periodStart: input.periodStart,
-            periodEnd: input.periodEnd,
-            title: input.title,
-            templateId: tpl.id,
-            templateName: tpl.name,
-            status: WorkbenchReportStatus.Draft,
-            manuallyEdited: false,
-            content: input.content,
-            evidence: input.evidence ?? [],
-            tomorrowSuggestions: input.tomorrowSuggestions ?? [],
-            sourceConversationId: input.sourceConversationId ?? null,
-            trigger: input.trigger ?? WorkbenchReportTrigger.Agent,
-            createdAt: now,
-            updatedAt: now,
-          });
-        }
-        publishUpdated('report', { id: saved.id });
-        deps.unit.publish({
-          type: ServerEventType.WorkbenchReportDrafted,
-          data: { reportId: saved.id, kind: saved.kind, trigger: saved.trigger },
-        });
-        return saved;
-      });
+      checkPeriod(input);
+      const current = input.id ? assertEditableReport(input.id) : null;
+      if (current) {
+        checkTarget(input, current);
+        assertVersion(current, input.updatedAt);
+      }
+      if (input.evidenceKeys || input.projectIds)
+        throw new AppError(ErrorCode.ValidationFailed, 'Use workbench activity to prepare a report with references');
+      const template = reportTemplate(input.kind, input.templateId ?? current?.templateId);
+      return writeDraft(
+        {
+          ...(current && { id: current.id, updatedAt: current.updatedAt }),
+          kind: input.kind,
+          periodStart: input.periodStart,
+          periodEnd: input.periodEnd,
+          title: input.title,
+          templateId: template.id,
+          templateName: template.name,
+          content: input.content,
+          manuallyEdited: true,
+          evidence: current?.evidence ?? [],
+          evidenceAt: current?.evidenceAt ?? null,
+          tomorrowSuggestions: input.tomorrowSuggestions ?? current?.tomorrowSuggestions ?? [],
+        },
+        WorkbenchReportTrigger.Manual,
+        null,
+      );
     },
 
     updateReport({ id, updatedAt, ...patch }: UpdateWorkbenchReport): WorkbenchReportDTO {
@@ -623,14 +707,31 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       });
     },
 
-    getActivity(input: {
+    async getActivity(input: {
       from: string;
       to: string;
       projectIds?: string[];
-      includeExcluded?: boolean;
+      includeExcluded?: boolean | undefined;
+      reportKind?: WorkbenchTemplateKind | undefined;
+      reportId?: string | undefined;
+      templateId?: string | undefined;
     }): Promise<WorkbenchActivityResponse> {
-      assertValidPeriod(input.from, input.to);
-      return aggregateActivity(input);
+      const { reportKind, reportId, templateId, from, to, projectIds, includeExcluded } = input;
+      if (reportKind) {
+        const result = await collect(
+          { kind: reportKind, periodStart: from, periodEnd: to, reportId, templateId, projectIds },
+          WorkbenchReportTrigger.Agent,
+        );
+        if (!result) throw new Error('Manual evidence collection cannot be skipped');
+        return result;
+      }
+      assertValidPeriod(from, to);
+      return aggregateActivity({
+        from,
+        to,
+        ...(projectIds && { projectIds }),
+        ...(includeExcluded !== undefined && { includeExcluded }),
+      });
     },
 
     async getDay(date: string): Promise<WorkbenchDayResponse> {
@@ -642,105 +743,59 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       const yesterdayUnfinished = repo
         .listTodos({ date: yesterday })
         .filter((t) => t.status !== WorkbenchTodoStatus.Done);
+      const daily = repo.reportsByPeriod(WorkbenchReportKind.Daily, date, date);
+      const weekly = repo.reportsByPeriod(WorkbenchReportKind.Weekly, week.from, week.to);
       const activity = await aggregateActivity({ from: date, to: date, includeExcluded: true });
-      const latestDailyReport = repo.findReportByPeriod(WorkbenchReportKind.Daily, date, date);
-      const latestWeeklyReport = repo.findReportByPeriod(WorkbenchReportKind.Weekly, week.from, week.to);
-      return { date, journal, todos, yesterdayUnfinished, activity, latestDailyReport, latestWeeklyReport };
+      // 自动写入要求唯一目标，用户已选定的每份手稿仍可分别提示。
+      const changed = daily.filter((item) => hasNewEvidence(item, activity, todos, [journal]));
+      if (
+        weekly.some(
+          (item) => item.status === WorkbenchReportStatus.Draft && (item.evidenceAt !== null || item.manuallyEdited),
+        )
+      ) {
+        const records = await aggregateActivity({ ...week, includeExcluded: false });
+        const weekTodos = repo.listTodos(week);
+        const journals = repo.listJournalsInRange(week.from, week.to);
+        changed.push(...weekly.filter((item) => hasNewEvidence(item, records, weekTodos, journals)));
+      }
+      return {
+        date,
+        journal,
+        todos,
+        yesterdayUnfinished,
+        activity,
+        latestDailyReport: onlyReport(daily),
+        latestWeeklyReport: onlyReport(weekly),
+        reportsWithNewEvidence: changed.map(({ id }) => id),
+      };
     },
 
-    async generateReport(
-      input: {
-        kind: WorkbenchTemplateKind;
-        periodStart: string;
-        periodEnd: string;
-        templateId?: string | undefined;
-        reportId?: string | undefined;
-        updatedAt?: number | undefined;
-        projectIds?: string[] | undefined;
-        useAi?: boolean | undefined;
-      },
-      trigger: WorkbenchReportTrigger = WorkbenchReportTrigger.Manual,
-    ): Promise<WorkbenchReportDTO> {
-      assertValidPeriod(input.periodStart, input.periodEnd);
-      const existing = input.reportId ? assertEditableReport(input.reportId) : undefined;
-      if (existing) {
-        if (existing.manuallyEdited || input.updatedAt !== undefined) assertVersion(existing, input.updatedAt);
-        if (existing.periodStart !== input.periodStart || existing.periodEnd !== input.periodEnd) {
-          throw new AppError(ErrorCode.ValidationFailed, 'Cannot regenerate a report with a different period', {
-            id: input.reportId,
-            expectedPeriodStart: existing.periodStart,
-            expectedPeriodEnd: existing.periodEnd,
-          });
-        }
+    async generateReport(input: GenerateWorkbenchReport) {
+      const data = await collect(input, WorkbenchReportTrigger.Manual);
+      if (!data) throw new Error('Manual generation cannot be skipped');
+      return generate(data, WorkbenchReportTrigger.Manual);
+    },
+
+    async generateScheduledReport(input: GenerateWorkbenchReport) {
+      try {
+        const data = await collect(input, WorkbenchReportTrigger.Schedule);
+        if (data) await generate(data, WorkbenchReportTrigger.Schedule);
+      } catch (error) {
+        const { kind, periodStart, periodEnd } = input;
+        deps.log.warn({ err: error, kind, periodStart, periodEnd }, 'workbench scheduled draft failed');
+        deps.unit.publish({
+          type: ServerEventType.WorkbenchReportFailed,
+          data: {
+            kind,
+            periodStart,
+            periodEnd,
+            error:
+              error instanceof AppError
+                ? error.toInfo()
+                : { code: ErrorCode.InternalError, message: 'Scheduled report generation failed' },
+          },
+        });
       }
-
-      const template = input.templateId ? getTemplate(input.templateId) : resolveDefaultTemplate(input.kind);
-      const activity = await aggregateActivity({
-        from: input.periodStart,
-        to: input.periodEnd,
-        ...(input.projectIds ? { projectIds: input.projectIds } : {}),
-        includeExcluded: false,
-      });
-      const journals = repo.listJournalsInRange(input.periodStart, input.periodEnd);
-      const excludedKeys = new Set(journals.flatMap((j) => j.excludedActivityKeys));
-      const projectFilter = input.projectIds && input.projectIds.length > 0 ? new Set(input.projectIds) : null;
-      const todos = repo.listTodos({ from: input.periodStart, to: input.periodEnd }).filter((t) => {
-        if (t.status === WorkbenchTodoStatus.Done && excludedKeys.has(`todo:${t.id}`)) return false;
-        if (projectFilter && (!t.projectId || !projectFilter.has(t.projectId))) return false;
-        return true;
-      });
-      const baseline = buildReportDraft({
-        kind: input.kind,
-        periodStart: input.periodStart,
-        periodEnd: input.periodEnd,
-        template,
-        activity: activity.items,
-        todos,
-        journals,
-      });
-
-      let title = baseline.title;
-      let content = baseline.content;
-      let tomorrowSuggestions = baseline.tomorrowSuggestions;
-      let sourceConversationId: string | null = null;
-
-      if (input.useAi !== false && aiRunner !== null) {
-        try {
-          const ai = await aiRunner({
-            kind: input.kind,
-            periodStart: input.periodStart,
-            periodEnd: input.periodEnd,
-            template,
-            baseline,
-            activity,
-            todos,
-            journals,
-            trigger,
-          });
-          if (ai?.content.trim()) {
-            content = ai.content.trim();
-            if (ai.title?.trim()) title = ai.title.trim();
-            if (ai.tomorrowSuggestions) tomorrowSuggestions = ai.tomorrowSuggestions;
-            sourceConversationId = ai.sourceConversationId ?? null;
-          }
-        } catch (err) {
-          deps.log.warn({ err }, 'workbench AI report refinement fell back to deterministic draft');
-        }
-      }
-
-      return service.saveReportDraft({
-        ...(existing ? { id: existing.id, updatedAt: existing.updatedAt } : {}),
-        kind: input.kind === 'daily' ? WorkbenchReportKind.Daily : WorkbenchReportKind.Weekly,
-        periodStart: input.periodStart,
-        periodEnd: input.periodEnd,
-        title,
-        templateId: template.id,
-        content,
-        evidence: baseline.evidence,
-        tomorrowSuggestions,
-        sourceConversationId,
-        trigger,
-      });
     },
 
     search(q: string, limit?: number): WorkbenchSearchResponse {

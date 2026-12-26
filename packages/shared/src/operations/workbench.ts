@@ -64,7 +64,7 @@ export const getWorkbenchActivityOp = defineOperationContract({
   id: 'workbench.activity',
   title: 'op.workbench.activity',
   description:
-    'Aggregate deterministic cross-project work activity (tasks, own git commits, reviews, chats, decks, todos, notes) for a date range',
+    'Read work activity over a date range. For a report set reportKind to get the eligible evidence, journals, todos, template and existing report together. Use reportId to disambiguate.',
   input: workbenchActivityQuerySchema,
   output: workbenchActivityResponseSchema,
   http: { method: 'GET', path: '/workbench/activity' },
@@ -166,7 +166,8 @@ export const saveWorkbenchReportDraftOp = defineOperationContract({
   id: 'workbench.saveReportDraft',
   title: 'op.workbench.saveReportDraft',
   description:
-    'Create or update a draft daily/weekly report with evidence references (never overwrites finalized reports)',
+    'Save a report from workbench_activity with reportKind in this turn. Use report.current.id for updates and report.template.id as templateId. Copy report.projectIds if comparing scopes. Cite evidenceKeys from items, journal:YYYY-MM-DD or todo:<id>. Preserve corrections and restrictions.',
+  assistantOmit: ['updatedAt'],
   input: saveWorkbenchReportDraftInputSchema,
   output: workbenchReportSchema,
   http: { method: 'POST', path: '/workbench/reports/draft' },

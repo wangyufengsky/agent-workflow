@@ -344,6 +344,10 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 个人工作台编辑见 `workbench-editing.browser.spec.ts` 和 `workbench.int.test.ts`。延迟真实保存回执，核对切日和切页后仍有最新输入、未成功保存时不交接或定稿、外部追加后可查看和核对最新内容。用超长和超量标签复验普通正文仍可保存。暂停定稿请求，检查同一报告只读及其他报告仍可编辑。外部先定稿时核对预览、剪贴板和未提交输入。临时 SQLite 检查同毫秒写入、空标题检索和导出、人工稿保护，以及从 0088 升级后原始建议和时间不变。
 
+报告整理见 `workbench.reports.int.test.ts`、`assistant.workbench-reports.int.test.ts`、`workbench-reports.browser.spec.ts` 和 `assistant-report.browser.spec.ts`。推进受控时钟核对取证后新增、同毫秒写入、手稿、定稿、删除、新增第二份以及模型超时。确认失败不改原稿、取证时间或待办。用同一期的多份报告、切页、切日与键盘操作核对模板、来源、确认次数及最终 ID。0088 的原库同时检查定稿、原始 JSON、检索、实际 Markdown 和首次定时动作。
+
+真实模型对照运行 `pnpm build:plugin` 后用 `TZ=UTC pnpm test:live live/workbench-reports.live.test.ts`。同一场景先在浏览器点整理，再经主会话修改，核对真实 Git 来源、排除项、原待办、限定语、工作台回执和 SQLite 重读。主会话修订阶段不得发起额外的文档归纳。
+
 会话栏待办计数用 `personal-workbench-badge.browser.spec.ts` 固定浏览器本地日期，从接口写入不同日期和状态的待办，断言另一入口更新后实时增减及清零。进入会话不请求完整工作日或活动，打开工作台后核对昨日未完与完成记录。
 
 个人工作台用已选择项目的主会话实际追加并读取临时工作志。用同一父级发出的隔离 Build 委派依次搜索、描述、按已知名称读写。核对无越界结果、无审批卡、工作志不变。57D 同时与工作台公开操作和委派规则逐项对照。子会话结束后验证详情、列表与手选权限一致，受限方法在发出新消息前被拒，已授权方法仍可手选。助手笔记校验缺失追加标记时的错误、明确追加前后的正文、确认次数和页面编辑。

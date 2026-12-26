@@ -22,7 +22,7 @@ import {
 import { expect } from 'vitest';
 import type { BrowserHost } from '../packages/server/src/modules/browser/index.ts';
 import type { OpencodeEvent } from '../packages/server/src/modules/opencode/index.ts';
-import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
+import { createTestApp, type TestApp, type TestAppOptions } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { checkedAttempts } from './assistant-tool-evidence.ts';
 import {
@@ -86,8 +86,16 @@ export async function during<T>(
   }
 }
 
-export async function startAssistantEvaluation(name: string, browserHost?: BrowserHost) {
-  const t = await createTestApp({ realOpencode: true, ...(browserHost === undefined ? {} : { browserHost }) });
+export async function startAssistantEvaluation(
+  name: string,
+  browserHost?: BrowserHost,
+  options: { app?: Pick<TestAppOptions, 'configEnv' | 'env' | 'timeZone'>; factsOnly?: boolean } = {},
+) {
+  const t = await createTestApp({
+    ...options.app,
+    realOpencode: true,
+    ...(browserHost === undefined ? {} : { browserHost }),
+  });
   const startedAt = Date.now();
   const evidenceDb = new DatabaseSync(join(t.dataDir, 'app.db'), { readOnly: true });
   const nativeEvents: OpencodeEvent[] = [];
@@ -144,8 +152,10 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
       windowEntries,
       nativeSnapshot: snapshot,
     };
-    turns.push(report);
-    await writeFile(new URL('turns.json', reportDir), JSON.stringify(turns, null, 2));
+    if (!options.factsOnly) {
+      turns.push(report);
+      await writeFile(new URL('turns.json', reportDir), JSON.stringify(turns, null, 2));
+    }
     return report;
   }
 
@@ -204,6 +214,7 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
   return {
     t,
     events,
+    nativeEvents,
     facts,
     tasks,
     reportDir,
@@ -283,6 +294,12 @@ export async function startAssistantEvaluation(name: string, browserHost?: Brows
     },
     async close() {
       try {
+        if (options.factsOnly) {
+          const summary = { model: TEST_MODEL, startedAt, elapsedMs: Date.now() - startedAt, facts };
+          await writeFile(new URL('summary.json', reportDir), JSON.stringify(summary, null, 2));
+          console.info(`Assistant evaluation summary: ${reportDir.pathname}`);
+          return;
+        }
         const states = await Promise.all(
           [...conversations].map(async (id) => (await t.call(getConversationOp, { id })).body),
         );

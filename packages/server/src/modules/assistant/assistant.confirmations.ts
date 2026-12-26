@@ -62,7 +62,7 @@ export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & 
   settings: SettingsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
   decks: Pick<DecksService, 'materialProject'>;
-  workbench: Pick<import('../workbench/index.ts').WorkbenchService, 'getReport'>;
+  workbench: Pick<import('../workbench/index.ts').WorkbenchService, 'prepareAssistantDraft'>;
   gitReviews: Pick<GitReviewsService, 'get'>;
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
   prompts: Prompts;
@@ -198,15 +198,10 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         : undefined;
       const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
       let input = await operationTarget(deps.db, conversations.development, deps.decks, origin, impl.contract, scoped);
-      // 复核原稿是否受保护，版本仍取助手实际读到的那一份，审批等待期间不可推进。
-      if (operationId === saveWorkbenchReportDraftOp.id && typeof input.id === 'string') {
-        const report = deps.workbench.getReport(input.id);
-        if (input.updatedAt !== report.updatedAt)
-          throw new AppError(
-            ErrorCode.WorkbenchEditConflict,
-            'Read the current report and pass its updatedAt before revising',
-          );
-        if (report.manuallyEdited) input = { ...input, manuallyEdited: true };
+      // 只在提出保存时选取本轮证据。批准（含重启后批准）直接使用卡上已核实的引用与原稿版本。
+      if (operationId === saveWorkbenchReportDraftOp.id) {
+        const draft = saveWorkbenchReportDraftOp.input.parse(input);
+        input = deps.workbench.prepareAssistantDraft(draft, await conversations.reportActivity(conversationId, draft));
       }
       const { risk, requiresGrant } = policy(conversationId, impl.contract, input);
       const sourceSeq = conversations.requestSource(conversationId);

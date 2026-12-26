@@ -208,13 +208,18 @@ aw-workbench-export/
 | `WORKBENCH_TEMPLATE_BUILTIN_READONLY` | 400 | 试图修改或删除内置模板（引导复制为自定义模板） |
 | `WORKBENCH_REPORT_FINALIZED` | 409 | 试图直接覆盖已定稿报告 |
 | `WORKBENCH_EDIT_CONFLICT` | 409 | 写入版本落后于当前记录，或试图未核对版本就覆盖人工稿 |
-| `WORKBENCH_INVALID_PERIOD` | 400 | 日期格式非法或 `periodStart > periodEnd` |
+| `WORKBENCH_REPORT_AMBIGUOUS` | 409 | 同周期有多份报告，按 `details.reportIds` 选择目标 |
+| `WORKBENCH_REPORT_EMPTY` | 400 | 所选范围没有可用的记录 |
+| `WORKBENCH_REPORT_INVALID` | 502 | 模型返回的结构、正文或证据引用无效 |
+| `WORKBENCH_REPORT_UNAVAILABLE` | 503 | 文档模型未连接或已断开 |
+| `WORKBENCH_REPORT_TIMEOUT` | 504 | 单轮整理在 90 秒内未完成 |
+| `WORKBENCH_INVALID_PERIOD` | 400 | 日期格式或区间不合法，日报不满或超过一天，周报不符合周一至周日 |
 
 ---
 
 ## 5. 程序确定性活动聚合口径（`workbench_activity`）
 
-`workbench_activity(from, to, projectIds?, includeExcluded?)` 是纯程序只读聚合（零 AI），返回结构化时间轴条目及汇总统计。
+`workbench_activity` 是只读聚合，按 `from`、`to`、`projectIds?`、`includeExcluded?` 返回结构化时间线和统计。提供 `reportKind` 时按 §7.1 取证，可指定 `reportId`、`templateId`。报告资料始终过滤排除项。
 
 ### 5.1 五类数据来源与边界
 
@@ -292,8 +297,8 @@ aw-workbench-export/
 按钮和定时用 [`SessionPurpose.Document`](../packages/server/src/modules/opencode/opencode.dispatch.ts) 的单次调用，沿用[文档角色的无工具配置](../packages/server/src/modules/opencode/opencode.config.ts)。它只接收准备好的资料，不创建用户聊天，不预载助手工具。普通、项目和 Build 主会话继续走 §6。
 
 1. **选定目标。** 日报取选中的本地日期，周报取该日所在的周一至周日。指定了报告 ID 就按该 ID、类型和周期继续。存在多份同周期报告且无法确定目标时，手动入口让用户选择，定时跳过。不会默认替换最近更新的一份。未指定模板时沿用对应类型的默认模板，定时按设置中选定的模板执行。
-2. **取证。** 取证开始时记录时间。工作台按日期、项目和排除项汇集记录，保留活动键、待办 ID、工作志日期。取当前模板的章节和偏好，重排时带上现有正文及用户要求。程序提供可核实的事实，不预写一篇含业务结论的规则稿。
-3. **归纳。** 同一事项合并描述，风险与进展有据可查。单轮文档结果按[工作台契约](../packages/shared/src/contracts/api/workbench.ts)验证正文和建议项，引用只能来自本次取证。无连接、超时、空正文、错误对象、格式不合法或引用无效时明确报告失败。禁止将模型原始返回串或规则生成的内容当作成功结果。
+2. **取证。** 取证开始时记录时间。工作台按日期、项目和排除项汇集记录，保留活动键、待办 ID、工作志日期。工作志没有项目归属，限定项目时应用排除项，正文不跨入指定项目的资料。取当前模板的章节和偏好，重排时带上现有正文及用户要求。程序提供可核实的事实，不预写一篇含业务结论的规则稿。
+3. **归纳。** 同一事项合并描述，风险与进展有据可查。单轮文档结果在 90 秒内按[工作台契约](../packages/shared/src/contracts/api/workbench.ts)验证标题、正文、非空证据键和建议项，引用只能来自本次取证。无连接、超时、空正文、错误对象、格式不合法或引用无效时明确报告失败。禁止将模型原始返回串或规则生成的内容当作成功结果。
 4. **保存。** 服务端从调用上下文确定来源，按实际证据保存一次。模型执行不占用数据库事务。来源、人工标记和确认结果由服务端根据真实操作确定，模型不能指定。写入时重新读取目标，已修改、定稿或删除时终止过时写入，首次创建也核实期间是否已有当期目标。失败不改变原稿、取证时间和待办，不发送生成成功事件。
 
 ### 7.2 自动更新只处理未经人工修改的草稿
@@ -309,7 +314,7 @@ aw-workbench-export/
 | 无可用事实 | 跳过 | 说明没有可整理记录，不生成空稿 |
 
 - 用户修改标题或正文时一起保存人工标记。明确重新整理后继续保护这份稿。仅凭 `trigger` 无法判断用户是否编辑过。
-- 定时用上次成功的 `evidenceAt` 与记录时间比较，避免把取证后、写入前出现的进展算作已经处理。项目限定的整理将该值留空，缺少可靠取证起点的报告不参与定时覆盖。无新记录时不重复请求。后来才同步到本地、提交时间早于取证的 Git 记录可能漏过时间判断，主动整理会重新读取所选范围。
+- 定时用上次成功的 `evidenceAt` 与记录时间比较，避免把取证后、写入前出现的进展算作已经处理。项目限定的整理将该值留空，缺少可靠取证起点的报告不参与定时覆盖。历史人工稿没有取证起点，只用最后修改时间判断是否提示新进展。无新记录时不重复请求。Git 以提交时间（与日期过滤一致）计入活动。Git 时间只精确到秒，取证后同秒新提交或后来同步到本地的较早提交可能漏过时间判断，主动整理会重新读取所选范围。
 - 生成结束，后台只更新原入口。定时失败在工作台显示原因，不自动转到其他生成方式。
 
 <a id="tomorrow"></a>
@@ -335,14 +340,14 @@ aw-workbench-export/
 | 待办 | `GET /todos`、`POST /todos/upsert`、`POST /todos/carry-over`、`DELETE /todos/:id` | 顺延保留原 ID 及项目、会话和任务关联 |
 | 笔记 | `GET /notes`、`POST /notes/save`、`DELETE /notes/:id` | 页面按 `updatedAt` 保存已有笔记，空标题可保存。助手对已有笔记只追加 |
 | 报告 | `GET /reports`、`GET /reports/:id`、`PATCH /reports/:id`、`DELETE /reports/:id` | 手工编辑按 `updatedAt` 自动保存，预览不写入 |
-| 整理和写草稿 | `POST /reports/generate`、`POST /reports/draft` | 前者发起页面整理，后者保存助手给出的草稿。成功只返回已保存的报告 |
+| 整理和写草稿 | `POST /reports/generate`、`POST /reports/draft` | 前者发起页面整理。写草稿操作区分直接手写和主会话按本轮证据提交，成功只返回已保存的报告 |
 | 定稿和退回 | `POST /reports/:id/finalize`、`POST /reports/:id/reopen` | 状态转换遵守 §4.2 |
 | 模板 | `GET /templates`、`POST /templates/upsert`、`DELETE /templates/:id` | 内置只读，修改偏好可创建自定义模板 |
 | 导出 | `GET /export/preview`、`POST /export/markdown` | 预览与实际导出范围一致，同名冲突须确认 |
 
 59 PR 4 增加一个仅供页面的「安排到明天」操作，按 [§7.3](#tomorrow) 一次提交并返回安排结果。已有待办复用顺延的业务逻辑，页面不循环调用待办接口。
 
-事务成功后沿用 `workbench.updated` 刷新数据，`workbench.report.drafted` 通知实际报告 ID、类型和来源。事件不得清空正编辑的稿或替用户切页。相关契约随实现 PR 同步更新。
+事务成功后沿用 `workbench.updated` 刷新数据，`workbench.report.drafted` 通知实际报告 ID、类型、周期和来源。`workbench.report.failed` 记录本次启动期间的定时错误，直到同类型同周期整理成功。事件不得清空正编辑的稿或替用户切页。
 
 ---
 

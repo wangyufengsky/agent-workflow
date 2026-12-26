@@ -282,6 +282,11 @@
   color: var(--muted);
 }
 
+.newEvidence {
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+
 .aiDraftFoot {
   display: flex;
   align-items: center;
@@ -546,8 +551,21 @@
 }
 
 .evidenceLine {
+  overflow-wrap: anywhere;
   font-size: 12px;
   color: var(--muted);
+}
+
+.evidenceText {
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow: auto;
+}
+
+.scheduleFailures {
+  flex: none;
+  max-height: 32vh;
+  overflow: auto;
 }
 
 .evidenceLine summary {

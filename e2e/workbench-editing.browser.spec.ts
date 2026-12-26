@@ -450,6 +450,10 @@ test('04 · 定稿请求在途时仅当前报告只读，切走切回来仍受�
     } finally {
       release.resolve();
     }
+    // 在途时按钮显示「预览」，textarea 仍含相同文字。等选中报告真正转为定稿再读库。
+    const row = page.getByRole('button', { name: /待定稿 T83/, pressed: true });
+    await expect(row.getByText('定稿', { exact: true })).toBeVisible();
+    await expect(body).toHaveCount(0);
     await expect(button(page, '编辑')).toHaveCount(0);
     await expect(page.getByText('确认金额 A', { exact: true })).toBeVisible();
     const read = async (id: string) =>

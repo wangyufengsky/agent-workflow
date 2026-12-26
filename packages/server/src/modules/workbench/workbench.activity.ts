@@ -57,7 +57,8 @@ async function readProjectCommits(
         '--fixed-strings',
         '--regexp-ignore-case',
         `--author=<${ownEmail}>`,
-        '--format=%H%x1f%ae%x1f%at%x1f%s',
+        // 与 --since/--until 使用相同的提交时间。amend、拣选等会保留更早的作者时间。
+        '--format=%H%x1f%ae%x1f%ct%x1f%s',
         '--shortstat',
         '-n',
         '101',
