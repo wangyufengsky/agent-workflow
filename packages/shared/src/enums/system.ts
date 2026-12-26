@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { CacheMissReason } from '../context/cache.ts';
+
+export { CacheMissReason };
+export const cacheMissReasonSchema = z.enum(CacheMissReason);
 
 export const PermissionMode = { Ask: 'ask', Assisted: 'assisted', Full: 'full' } as const;
 export type PermissionMode = (typeof PermissionMode)[keyof typeof PermissionMode];

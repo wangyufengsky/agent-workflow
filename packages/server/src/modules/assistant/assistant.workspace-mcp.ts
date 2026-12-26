@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { Db } from '../../core/db/database.ts';
+import { measureDefinition } from '../../core/tool-definition.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
 import {
   type McpServerState,
@@ -16,14 +17,14 @@ import {
 import { delegationDescendants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
 import { createWorkspaceGrants, grantsFor, targetSignature } from './assistant.workspace-grants.ts';
 
-type Definition = { raw: string; bytes: number };
+type Definition = { raw: string; bytes: number; digest: string };
 type Listing = { signature: string; definitions: Definition[] | Promise<Definition[]> };
-// 57 U6。工具定义只保留原始名和字节数，不在权限快照中保留外部描述、参数或凭据。
+// 权限快照只保留原始名、字节数和内容摘要，不保留外部描述、参数或凭据。
 function definition(server: string, tool: Tool): Definition {
   const { name, description, inputSchema } = tool;
   const parameters = { ...inputSchema, properties: inputSchema.properties ?? {}, additionalProperties: false };
   const wire = { type: 'function', function: { name: workspaceToolName(server, name), description, parameters } };
-  return { raw: name, bytes: Buffer.byteLength(JSON.stringify(wire)) };
+  return { raw: name, ...measureDefinition(wire) };
 }
 
 export const workspaceToolUnavailable = () =>
@@ -76,7 +77,12 @@ async function inspect(
 
 // 同上下文回执，超出缓存窗口的会话按未计量处理。
 const MAX_SNAPSHOTS = 64;
-type Snapshot = { directory: string; servers: string[]; bytes?: number; connectionsChanged?: boolean };
+type Snapshot = {
+  directory: string;
+  servers: string[];
+  measure?: { externalToolBytes: number; externalToolDigests: string[] };
+  connectionsChanged?: boolean;
+};
 type Visibility = Map<string, { signature: string; raw: string }>;
 export type WorkspacePermissions = {
   rules: PermissionRule[];
@@ -114,11 +120,11 @@ export function createWorkspaceMcpCatalog(
     const affected = delegationDescendants(db, id);
     for (const owner of affected) if (snapshots.get(owner)?.servers.includes(name)) snapshots.delete(owner);
   }
-  function externalToolBytes(directory: string, id: string, role: DevelopmentRole | undefined) {
+  function externalTools(directory: string, id: string, role: DevelopmentRole | undefined) {
     if (role === undefined) return undefined;
-    if (role !== DevelopmentRole.Build) return 0;
+    if (role !== DevelopmentRole.Build) return { externalToolBytes: 0, externalToolDigests: [] };
     const snapshot = snapshots.get(id);
-    return snapshot?.directory === directory ? snapshot.bytes : undefined;
+    return snapshot?.directory === directory ? snapshot.measure : undefined;
   }
   // 同名连接可以更改 cwd、命令或地址。只保存配置摘要，凭据不进入缓存和工作台。
   function listing(directory: string, name: string, config: WorkspaceIntegrations, current?: Snapshot) {
@@ -159,7 +165,7 @@ export function createWorkspaceMcpCatalog(
     servers: Record<string, McpServerState>,
     current?: Snapshot,
   ) {
-    const candidates = new Map<string, { name: string; raw: string; bytes: number }[]>();
+    const candidates = new Map<string, (Definition & { name: string })[]>();
     const unavailableLists = new Set<string>();
     const inspected = new Map<string, Definition[]>();
     for (const [name, state] of Object.entries(servers)) {
@@ -180,10 +186,10 @@ export function createWorkspaceMcpCatalog(
         unavailableLists.add(name);
         continue;
       }
-      for (const { raw, bytes } of tools) {
-        const tool = workspaceToolName(name, raw);
+      for (const entry of tools) {
+        const tool = workspaceToolName(name, entry.raw);
         const matches = candidates.get(tool) ?? [];
-        matches.push({ name, raw, bytes });
+        matches.push({ name, ...entry });
         candidates.set(tool, matches);
       }
     }
@@ -204,7 +210,7 @@ export function createWorkspaceMcpCatalog(
     const blocked = new Map<string, { tool: string; other: string; reason: 'list' | 'conflict' }[]>();
     const { candidates, unavailableLists } = await candidatesFor(directory, granted, config, servers, current);
     const rules = [];
-    const visible = new Map<string, number>();
+    const visible = new Map<string, Definition>();
     for (const { name, raw, tool } of granted) {
       const missing = [...unavailableLists].find((other) => tool.startsWith(`${toolName(other)}_`));
       const matches = candidates.get(tool) ?? [];
@@ -215,14 +221,18 @@ export function createWorkspaceMcpCatalog(
         issues.push({ tool, other, reason: missing === undefined ? 'conflict' : 'list' });
         blocked.set(name, issues);
       } else if (matches[0]) {
-        visible.set(tool, matches[0].bytes);
+        visible.set(tool, matches[0]);
         rules.push({ permission: tool, pattern: '*', action: 'allow' as const });
       }
     }
     // 一对方括号，定义间各一个逗号。没有外部定义时不计空数组。
-    let bytes = visible.size ? 1 + visible.size : 0;
-    for (const size of visible.values()) bytes += size;
-    return { rules, blocked, bytes };
+    let externalToolBytes = visible.size ? 1 + visible.size : 0;
+    const externalToolDigests = [];
+    for (const entry of visible.values()) {
+      externalToolBytes += entry.bytes;
+      externalToolDigests.push(entry.digest);
+    }
+    return { rules, blocked, measure: { externalToolBytes, externalToolDigests: externalToolDigests.sort() } };
   }
 
   const verify = createWorkspaceGrants(db, opencode, scope, async ({ directory, config, servers }, name, tools) => {
@@ -246,7 +256,7 @@ export function createWorkspaceMcpCatalog(
     const oldest = snapshots.keys().next().value;
     if (snapshots.size > MAX_SNAPSHOTS && oldest !== undefined) snapshots.delete(oldest);
     if (!saved.size) {
-      snapshot.bytes = 0;
+      snapshot.measure = { externalToolBytes: 0, externalToolDigests: [] };
       return { rules: [] };
     }
     const [config, servers] = await Promise.all([
@@ -276,7 +286,7 @@ export function createWorkspaceMcpCatalog(
     // 若首次查清单期间发生连接切换，按新连接再核一次。反复变化时不下发不确定的工具。
     if (snapshot.connectionsChanged) return previous ? { rules: [] } : rules(directory, id, role, sources);
     if (snapshots.get(id) !== snapshot) return { rules: [] };
-    snapshot.bytes = result.bytes;
+    snapshot.measure = result.measure;
     return {
       rules: result.rules,
       ...(sources.size > 0 && {
@@ -289,7 +299,7 @@ export function createWorkspaceMcpCatalog(
     };
   }
   return {
-    externalToolBytes,
+    externalTools,
     rules,
     verify,
     resolveTools,

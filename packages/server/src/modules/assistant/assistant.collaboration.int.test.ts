@@ -674,7 +674,8 @@ it.each([false, true])('整组停止覆盖正在准备隔离工作区的下级�
       context: { page: AssistantPage.Home, params: {} },
     });
     await wait(parentId);
-    expect(app.fake.prompts.at(-1)?.text).toBe('下一轮');
+    expect(app.fake.prompts.at(-1)?.text).toMatch(/^下一轮\n\n<turn_context>/);
+    expect(app.fake.prompts.at(-1)?.text).not.toContain('App updates:');
     expect(assistant.get(outside.body.childId).busy).toBe(true);
     expect((await app.call(stopDelegationOp, { id: other.body.id })).status).toBe(204);
   } finally {
@@ -733,7 +734,8 @@ it('仅下级活跃时，单停其他委派不干扰它，整组停止后晚到�
     context: { page: AssistantPage.Home, params: {} },
   });
   await wait(first.childId);
-  expect(app.fake.prompts.at(-1)?.text).toBe('下一轮');
+  expect(app.fake.prompts.at(-1)?.text).toMatch(/^下一轮\n\n<turn_context>/);
+  expect(app.fake.prompts.at(-1)?.text).not.toContain('App updates:');
 });
 
 it('共享工作区 Build 委派默认不建 worktree，继承父权限模式，Full 与 Assisted 自动放行', async () => {

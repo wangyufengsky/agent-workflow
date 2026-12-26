@@ -189,8 +189,8 @@ it('从 PPT 第 2 页回查下级会话和问答，再按结论改原页，同�
       context: { page: AssistantPage.PptDeck, params: { deckId: original.id, slideId: second.id } },
     },
   );
-  expect(t.fake.prompts.at(-1)?.system).toContain(`deck id ${original.id}`);
-  expect(t.fake.prompts.at(-1)?.system).toContain(`slide id ${second.id}`);
+  expect(t.fake.prompts.at(-1)?.text).toContain(`deck id ${original.id}`);
+  expect(t.fake.prompts.at(-1)?.text).toContain(`slide id ${second.id}`);
   expect(calls).toMatchObject([
     { isError: false, result: original },
     { isError: false, result: { sessionId: child.childId, projectId, messages: [{ role: 'Assistant', text: code }] } },

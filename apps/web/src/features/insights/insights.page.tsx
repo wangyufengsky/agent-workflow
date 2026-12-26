@@ -7,6 +7,7 @@ import { BarChart, type BarSeries } from '../../components/charts/bar-chart.tsx'
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon, type IconName } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { CONTEXT_COPY } from '../../copy/context.ts';
 import {
   INSIGHTS_COPY as C,
   formatAverage,
@@ -135,6 +136,7 @@ function InsightsSummary({
             />
           </div>
 
+          {data.cache && <p className="hint">{CONTEXT_COPY.cacheLine(data.cache)}</p>}
           {hasActivity ? (
             <SummaryPreview data={data} expand={expand} openGroup={openGroup} />
           ) : (

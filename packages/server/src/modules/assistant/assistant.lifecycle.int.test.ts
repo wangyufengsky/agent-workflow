@@ -145,7 +145,7 @@ it('删除运行中对话时中止并清理，不再发送该对话排队中的�
   app.app.services.assistant.queueMessage(c.id, '尚未发送的结果');
   expect((await app.call(deleteConversationOp, { id: c.id })).status).toBe(204);
   await app.fake.settled();
-  expect(app.fake.prompts.map((p) => p.text)).toEqual(['工作']);
+  expect(app.fake.prompts.map((p) => p.text)).toEqual([expect.stringMatching(/^工作\n\n<turn_context>/)]);
   expect(app.fake.sessions).toEqual([]);
   expect(app.logs.filter((l) => l.level >= 50)).toEqual([]);
 });
@@ -200,7 +200,8 @@ it('旧会话隔离升级的清理失败可跨重启恢复，历史仍在且只�
   expect(readFileSync(file, 'utf8')).toContain('之前约定的蓝色方案');
   await t.call(sendAssistantMessageOp, { id: c.id, text: '下一轮', context: HOME });
   await t.fake.settled();
-  expect(t.fake.prompts.at(-1)?.text).toBe('下一轮');
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/^下一轮\n\n<turn_context>/);
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('之前约定的蓝色方案');
 });
 
 it('删除时停止失败不掩盖之后真正的模型错误，聊天仍可清理', async () => {
@@ -250,8 +251,8 @@ it.each([
   await t.fake.settled();
   expect(read).toHaveBeenCalledTimes(resume ? 1 : 0);
   const sent = t.fake.prompts.at(-1)?.text;
-  if (resume) expect(sent).toContain('PRIVATE_RECEIPT_7123');
-  else expect(sent).toBe(text);
+  expect(sent?.split('\n\n<turn_context>')[0]).toBe(text);
+  expect(sent?.includes('PRIVATE_RECEIPT_7123')).toBe(resume);
   expect(JSON.stringify(t.logs)).not.toContain('PRIVATE_RECEIPT_7123');
 });
 
@@ -266,8 +267,9 @@ it('上轮失败后原生待办暂时不可读，保留用户的继续请求并�
   expect(result.status).toBe(200);
   await t.fake.settled();
   expect(t.fake.prompts.at(-1)?.text).toContain('todo list is unavailable');
-  expect(t.fake.prompts.at(-1)?.text).toMatch(/继续$/);
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/^继续\n\n<turn_context>/);
   await t.call(sendAssistantMessageOp, { id, text: '换一个话题', context: HOME });
   await t.fake.settled();
-  expect(t.fake.prompts.at(-1)?.text).toBe('换一个话题');
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/^换一个话题\n\n<turn_context>/);
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('todo list is unavailable');
 });

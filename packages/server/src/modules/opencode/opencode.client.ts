@@ -18,6 +18,7 @@ import { modelInputBudget } from '@aw/shared/context';
 import type { Config, LspStatus } from '@opencode-ai/sdk/v2';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
+import { measureDefinition } from '../../core/tool-definition.ts';
 import { summaryError } from './opencode.compaction-errors.ts';
 import { designNativeRestrictions } from './opencode.config.ts';
 import {
@@ -117,7 +118,7 @@ export type OpencodeClient = {
   sessionTodos(input: SessionRequest): Promise<Array<{ content: string; status: string; priority: string }>>;
   createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
-  nativeToolSizes(directory: string, model: ModelRef): Promise<{ id: string; bytes: number }[]>;
+  nativeToolSizes(directory: string, model: ModelRef): Promise<{ id: string; bytes: number; digest: string }[]>;
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
   sessionRules(input: SessionRequest): Promise<PermissionRule[]>;
@@ -438,7 +439,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       // OpenCode 的 tool.list 含全部原生工具及本地插件，按定义留尺寸，调用方逐会话筛掉隐藏项。
       return result.data.map(({ id, description, parameters }) => ({
         id,
-        bytes: Buffer.byteLength(JSON.stringify({ type: 'function', function: { name: id, description, parameters } })),
+        ...measureDefinition({ type: 'function', function: { name: id, description, parameters } }),
       }));
     },
     async sessionMessages({ sessionId, directory, signal }) {

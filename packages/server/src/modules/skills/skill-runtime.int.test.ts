@@ -123,7 +123,9 @@ it('自动 Skill 先展示说明，审批期间改版和删除仍运行本轮副
       data: expect.objectContaining({ permissionId: approval.permissionId }),
     }),
   );
-  expect(t.fake.prompts.at(-1)?.system).toContain('Build reports');
+  expect(t.fake.prompts.at(-1)?.text).toContain('Build reports');
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('Use the audited template');
+  expect(t.fake.prompts.at(-1)?.system).not.toContain('Build reports');
   expect(t.fake.prompts.at(-1)?.system).not.toContain('Use the audited template');
   expect(t.fake.toolCalls.map((c) => c.result)).toMatchObject([
     { version: 1, content: 'Use the audited template.' },

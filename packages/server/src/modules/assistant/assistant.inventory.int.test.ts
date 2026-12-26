@@ -27,6 +27,10 @@ it('57D 逐项涵盖应用工具，没有重复、缺失或已撤销的入口', 
       } while (cursor);
       expect(new Set(registered).size).toBe(registered.length);
       const all = t.app.assistantTools().map((t) => t.name);
+      expect(registered).toEqual([...registered].sort());
+      expect(all).toEqual([...all].sort());
+      const first = JSON.stringify((await mcp.listTools()).tools);
+      expect(JSON.stringify((await mcp.listTools()).tools)).toBe(first);
       expect(names.sort()).toEqual(all.sort());
       expect(registered.sort()).toEqual(
         [

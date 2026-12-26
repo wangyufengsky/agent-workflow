@@ -204,7 +204,7 @@ it('旧版 outbox 只有分支历史时，重启不触发模型，下一条消�
   expect(fake.prompts).toHaveLength(0);
   await t.call(sendAssistantMessageOp, { id: c.id, text: '继续', context: HOME });
   await fake.settled();
-  expect(fake.prompts[0]?.text).toMatch(/之前的约定.*继续/s);
+  expect(fake.prompts[0]?.text).toMatch(/^继续.*之前的约定/s);
 });
 
 it('后端重启后自动送达积压的确认结果一次，不重新执行已确认的操作', async () => {
@@ -243,7 +243,8 @@ it('后端重启后自动送达积压的确认结果一次，不重新执行已�
   expect((await app.call(getProjectOp, { id: project.id })).body.name).toBe('用户后来改的名称');
   await app.call(sendAssistantMessageOp, { id: c.id, text: '下一轮', context: HOME });
   await app.fake.settled();
-  expect(app.fake.prompts.at(-1)?.text).toBe('下一轮');
+  expect(app.fake.prompts.at(-1)?.text).toMatch(/^下一轮\n\n<turn_context>/);
+  expect(app.fake.prompts.at(-1)?.text).not.toContain('已确认的新名称');
 });
 
 it('创建会话失败后释放发送权，用户下一条消息可以正常开始', async () => {
@@ -257,7 +258,7 @@ it('创建会话失败后释放发送权，用户下一条消息可以正常开�
   expect((await app.call(sendAssistantMessageOp, { id: c.id, text: '第二次', context: HOME })).status).toBe(200);
   await app.fake.settled();
   expect(app.fake.sessions).toHaveLength(1);
-  expect(app.fake.prompts.map((p) => p.text)).toEqual(['第二次']);
+  expect(app.fake.prompts.map((p) => p.text)).toEqual([expect.stringMatching(/^第二次\n\n<turn_context>/)]);
 });
 
 it('空闲事件早于发送响应时，用户消息仍被拒绝，新入队结果随后按序送达且不重复', async () => {
@@ -288,7 +289,11 @@ it('空闲事件早于发送响应时，用户消息仍被拒绝，新入队结�
     await first;
   }
   await app.fake.settled();
-  expect(app.fake.prompts.map((p) => p.text)).toEqual(['开始', '结果一', '结果二']);
+  expect(app.fake.prompts.map((p) => p.text)).toEqual([
+    expect.stringMatching(/^开始\n\n<turn_context>/),
+    expect.stringMatching(/\n结果一\n<\/turn_context>$/),
+    expect.stringMatching(/\n结果二\n<\/turn_context>$/),
+  ]);
   expect((await app.call(getConversationOp, { id: c.id })).body.busy).toBe(false);
 });
 
@@ -312,5 +317,5 @@ it('确认期间原页面对象被删除，不应影响已经成功执行的操�
     result: { ok: true },
   });
   expect(app.fake.prompts.at(-1)?.text).toContain('The user confirmed `settings_update`');
-  expect(app.fake.prompts.at(-1)?.system).toContain('no longer exists');
+  expect(app.fake.prompts.at(-1)?.text).toContain('no longer exists');
 });

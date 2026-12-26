@@ -157,7 +157,8 @@ it('续接隔离模型会话、固定历史范围，并在来源删除后保留�
   expect(t.fake.prompts.at(-1)?.sessionId).not.toBe(t.fake.prompts[0]?.sessionId);
   expect((await t.call(getConversationOp, { id: child.id })).body.continuation?.consumedAt).not.toBeNull();
   await say(child.id, '下一轮');
-  expect(t.fake.prompts.at(-1)?.text).toBe('下一轮');
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/^下一轮\n\n<turn_context>/);
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('方案 A');
 });
 
 it('上下文超限时将失败输入带到续接草稿，接受前失败不会消费交接', async () => {

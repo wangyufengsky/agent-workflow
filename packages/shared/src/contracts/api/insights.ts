@@ -8,6 +8,7 @@ import {
 } from '../../enums/insights.ts';
 import { attemptKindSchema } from '../../enums/task.ts';
 import { errorCodeSchema } from '../../errors/codes.ts';
+import { cacheSummarySchema } from './context.ts';
 import { taskSummarySchema } from './tasks.ts';
 
 const DAY_MS = 86_400_000;
@@ -63,6 +64,7 @@ export type FailureReasonDTO = z.infer<typeof failureReasonSchema>;
 const ratio = z.number().min(0).max(1).nullable();
 
 export const insightsSummarySchema = z.object({
+  cache: cacheSummarySchema.optional(),
   period: z.object({ period: insightsPeriodSchema, from: z.iso.date(), to: z.iso.date(), timeZone: z.string() }),
   usage: usageTotalsSchema.extend({
     groups: z.object({

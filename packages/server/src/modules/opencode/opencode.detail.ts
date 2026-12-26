@@ -248,6 +248,7 @@ export function createContextInspector(
     };
     return {
       reconstructed,
+      cache: sessionId ? snapshots.sessionCache(sessionId, owner.id) : undefined,
       budget,
       toolSizes: budget ? budget.toolSizes : currentTools,
       historyEstimate: Object.values(historyParts).reduce((a, b) => a + b, 0),

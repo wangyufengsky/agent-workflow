@@ -4,17 +4,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   AssistantTurnStatus,
+  CacheMissReason,
   CONTEXT_MANAGER_ROLE_KEY,
   changeWorkspaceMcpOp,
   compactAssistantOp,
+  createAssistantMemoryOp,
   createConversationOp,
   DevelopmentRole,
   getAssistantContextOp,
+  insightsSummaryOp,
   listCompactionsOp,
+  MCP_ASSISTANT_TOOL_PREFIX,
   openDevelopmentConversationOp,
   ServerEventType,
   sendAssistantMessageOp,
   trustDevelopmentProjectOp,
+  updateConversationOp,
   updateRoleOp,
   updateSettingsOp,
 } from '@aw/shared';
@@ -92,7 +97,12 @@ async function scripted(req: IncomingMessage, res: ServerResponse) {
         ],
       }
     : { role: 'assistant', content };
-  const usage = { prompt_tokens: tokens, completion_tokens: 4, total_tokens: tokens + 4 };
+  const usage = {
+    prompt_tokens: tokens,
+    completion_tokens: 4,
+    total_tokens: tokens + 4,
+    ...(history.includes('savedindigoexample') && { prompt_tokens_details: { cached_tokens: 6000 } }),
+  };
   res.setHeader('content-type', 'text/event-stream');
   res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
   res.write(
@@ -114,6 +124,7 @@ beforeAll(async () => {
   await writeFile(
     config,
     JSON.stringify({
+      enabled_providers: ['fixture'],
       provider: {
         fixture: {
           npm: '@ai-sdk/openai-compatible',
@@ -240,6 +251,8 @@ it('@opencode T16 同一会话的真实输入账单只增减本轮变化的工�
   const input = receipt.tokens.input;
   expect(input).toBeLessThan(usable);
   const stable = await step('继续核对');
+  expect(initial.budget.cacheMissReason).toBe(CacheMissReason.FirstTurn);
+  expect(stable.budget.cacheMissReason).toBe(CacheMissReason.Stable);
   expect(stable.main.tools).toEqual(initial.main.tools);
   expect(stable.body.messages).toContainEqual(expect.objectContaining({ id: receipt.id, sent: true }));
   expect(stable.budget.calibrated).toBe(true);
@@ -248,6 +261,7 @@ it('@opencode T16 同一会话的真实输入账单只增减本轮变化的工�
   // 撤销一项，用等量正文抵消释放的定义。忽略抵扣会提前交接，再授权时漏算则不会交接。
   await change('disable');
   const smaller = await step(padding);
+  expect(smaller.budget.cacheMissReason).toBe(CacheMissReason.ToolsChanged);
   const tool = z.object({ function: z.object({ name: z.string() }) });
   const retained = initial.main.tools.filter((value) => tool.parse(value).function.name !== 'ledger_lookup');
   expect(retained).toHaveLength(initial.main.tools.length - 1);
@@ -263,6 +277,7 @@ it('@opencode T16 同一会话的真实输入账单只增减本轮变化的工�
 
   await change('enable');
   const larger = await step('复核新账单', true);
+  expect(larger.budget.cacheMissReason).toBe(CacheMissReason.Compacted);
   expect(larger.main.tools).toEqual(initial.main.tools);
   const nextRate = larger.budget.bytesPerToken;
   const added = tokens(larger.main, nextRate) - tokens(smaller.main, nextRate);
@@ -355,7 +370,11 @@ it('@opencode 手动压缩后，保留轮的旧账单失效，工具步骤的新
   expect(JSON.stringify(sent)).not.toContain(recent);
   expect(JSON.stringify(sent)).toContain('CHECK_TIME');
   expect(sent?.at(-1)?.role).toBe('tool');
-  expect(await context()).toMatchObject({ measuredInput: 9000, compactions: 2 });
+  expect(await context()).toMatchObject({
+    measuredInput: 9000,
+    compactions: 2,
+    budget: { cacheMissReason: CacheMissReason.Compacted },
+  });
 });
 
 it('@opencode 服务商实际拒绝输入后在原会话交接一次，重发不再带超长请求', async () => {
@@ -380,3 +399,76 @@ it('@opencode 服务商实际拒绝输入后在原会话交接一次，重发不
   expect(sent).not.toContain(archive);
   expect((await t.call(listCompactionsOp, { id })).body.items).toHaveLength(1);
 }, 60000);
+
+it('@opencode 两轮 FTS5 召回仅变动消息尾部，真实请求的前缀、账单和切换归因保持对应', async () => {
+  const { project } = await addProject(t);
+  for (const prefix of ['amber', 'indigo'])
+    for (let i = 0; i < 4; i++)
+      await t.call(createAssistantMemoryOp, { content: `saved${prefix}example${i}`, projectId: project.id });
+  const {
+    body: { id },
+  } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    kind: 'direct',
+    agentId: DevelopmentRole.Build,
+    modelPreference: { model: 'fixture/wide', variant: null },
+  });
+  const turn = async (text: string) => {
+    const start = requests.length;
+    await send(id, text);
+    const {
+      body: { budget, cache },
+    } = await t.call(getAssistantContextOp, { id });
+    const main = requests[start];
+    if (!main || !budget) throw new Error('Missing request or budget');
+    expect(requests.slice(start)).toHaveLength(1);
+    const system = main.messages.filter((m) => m.role === 'system');
+    const last = main.messages.at(-1);
+    expect(last?.role).toBe('user');
+    return { system, tools: main.tools, user: z.string().parse(last?.content), budget, cache };
+  };
+  const first = await turn('amber');
+  const session = t.app.services.assistant.contextSource(id).sessionId;
+  const second = await turn('indigo');
+  expect(first.budget.cacheMissReason).toBe(CacheMissReason.FirstTurn);
+  expect(first.budget.systemHash).toMatch(/^[0-9a-f]{12}$/);
+  expect(first.budget.toolsHash).toMatch(/^[0-9a-f]{12}$/);
+  expect(second.budget.historyPrefixHash).toMatch(/^[0-9a-f]{12}$/);
+  expect(second.budget.historyPrefixHash).not.toBe(first.budget.historyPrefixHash);
+  expect(second.budget).toMatchObject({
+    systemHash: first.budget.systemHash,
+    toolsHash: first.budget.toolsHash,
+    cacheMissReason: CacheMissReason.Stable,
+  });
+  expect(second.system).toEqual(first.system);
+  expect(JSON.stringify(first.system)).not.toMatch(/savedamber|savedindigo|<turn_context>|time zone/);
+  expect(JSON.stringify(second.tools)).toBe(JSON.stringify(first.tools));
+  const names = first.tools
+    .map((item) => z.object({ function: z.object({ name: z.string() }) }).parse(item).function.name)
+    .filter((name) => name.startsWith(MCP_ASSISTANT_TOOL_PREFIX));
+  expect(names.length).toBeGreaterThan(1);
+  expect(names).toEqual([...names].sort());
+  expect(first.user).toMatch(/^amber\n\n<turn_context>.*savedamberexample.*<\/turn_context>$/s);
+  expect(first.user).not.toContain('savedindigo');
+  expect(second.user).toMatch(/^indigo\n\n<turn_context>.*savedindigoexample.*<\/turn_context>$/s);
+  expect(second.user).not.toContain('savedamber');
+  expect(first.budget).toMatchObject({ cacheRead: 0, cacheWrite: 0, inputTokens: 9000, cacheHitRate: 0 });
+  expect(second.budget).toMatchObject({ cacheRead: 6000, cacheWrite: 0, inputTokens: 3000, cacheHitRate: 2 / 3 });
+  expect(second.cache).toMatchObject({
+    requests: 2,
+    cacheRead: 6000,
+    cacheHitRate: 1 / 3,
+    mainReason: CacheMissReason.Stable,
+  });
+  expect((await t.call(updateConversationOp, { id, agentId: DevelopmentRole.Readonly })).status).toBe(200);
+  const role = await turn('按只读方式检查');
+  expect(role.budget.cacheMissReason).toBe(CacheMissReason.SystemChanged);
+  expect(role.budget.systemHash).not.toBe(second.budget.systemHash);
+  expect(
+    (await t.call(updateConversationOp, { id, modelPreference: { model: 'fixture/rolling', variant: null } })).status,
+  ).toBe(200);
+  const switched = await turn('重新核对');
+  expect(switched.budget.cacheMissReason).toBe(CacheMissReason.ModelChanged);
+  expect(t.app.services.assistant.contextSource(id).sessionId).toBe(session);
+  expect((await t.call(insightsSummaryOp, { period: 'today' })).body.cache?.cacheRead).toBeGreaterThanOrEqual(6000);
+});

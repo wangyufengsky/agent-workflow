@@ -1,3 +1,16 @@
+import { CacheMissReason, type CacheSummary } from '@aw/shared';
+
+const CACHE_REASON = {
+  [CacheMissReason.FirstTurn]: '首次请求',
+  [CacheMissReason.ModelChanged]: '切换模型',
+  [CacheMissReason.SystemChanged]: '系统提示变化',
+  [CacheMissReason.ToolsChanged]: '工具定义变化',
+  [CacheMissReason.Compacted]: '上下文压缩',
+  [CacheMissReason.Stable]: '前缀稳定',
+} satisfies Record<CacheMissReason, string>;
+const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
+const hitRate = (value: number | null) => (value === null ? '—' : percent.format(value));
+
 export const CONTEXT_COPY = {
   title: '上下文详情',
   attempt: '上下文',
@@ -28,6 +41,16 @@ export const CONTEXT_COPY = {
   estimateNote: '按可见定义估算，以模型报告的用量为准。',
   parts: ['系统提示与规则', '工具定义与 MCP', '对话正文', '工具输出', '摘要', '图片附件'],
   cache: '缓存读取',
+  promptCache: '提示缓存',
+  cacheWrite: '缓存写入',
+  cacheRate: '缓存命中率',
+  latestPrefix: '本次前缀',
+  mainPrefix: '前缀状态',
+  cacheReason: CACHE_REASON,
+  hitRate,
+  cacheWindow: (n: number) => `本次启动以来，按本会话近期 ${n} 次请求的输入量计算。前缀变化仅供排查。`,
+  cacheLine: (cache: CacheSummary) =>
+    `助手会话缓存命中率 ${hitRate(cache.cacheHitRate)} · ${CACHE_REASON[cache.mainReason]} · 本次启动后，所选时段内最近 ${cache.requests} 次请求`,
   reserve: '输出预留',
   ratio: '字节 / token',
   calibrated: '已校准',

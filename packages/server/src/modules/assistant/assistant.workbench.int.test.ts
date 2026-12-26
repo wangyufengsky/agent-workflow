@@ -70,7 +70,7 @@ it('按入队时的选择派发，切换只改变这个对话的下一轮，模�
   t.fake.models.pop();
   expect((await send(id, '失效')).status).toBe(409);
   expect((await get(id)).busy).toBe(false);
-  expect(t.fake.prompts.at(-1)?.text).toBe('下一条');
+  expect(t.fake.prompts.at(-1)?.text).toMatch(/^下一条\n\n<turn_context>/);
   await t.call(updateConversationOp, { id, modelPreference: null });
   expect((await send(id, '重新选择')).status).toBe(200);
   await t.fake.settled();

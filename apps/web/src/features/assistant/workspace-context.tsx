@@ -233,6 +233,22 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
             </>
           )}
         </dl>
+        {data?.cache && (
+          <details className={s.cache}>
+            <summary>{CONTEXT_COPY.promptCache}</summary>
+            <dl className={s.summary}>
+              <dt>{CONTEXT_COPY.cacheRate}</dt>
+              <dd>{CONTEXT_COPY.hitRate(data.cache.cacheHitRate)}</dd>
+              <dt>{CONTEXT_COPY.mainPrefix}</dt>
+              <dd>{CONTEXT_COPY.cacheReason[data.cache.mainReason]}</dd>
+              <dt>{CONTEXT_COPY.cache}</dt>
+              <dd>{data.cache.cacheRead.toLocaleString()}</dd>
+              <dt>{CONTEXT_COPY.cacheWrite}</dt>
+              <dd>{data.cache.cacheWrite.toLocaleString()}</dd>
+            </dl>
+            <p className="hint">{CONTEXT_COPY.cacheWindow(data.cache.requests)}</p>
+          </details>
+        )}
         <div className={s.tools}>
           <button type="button" className="btn sm" onClick={() => show(true)}>
             {C.details}

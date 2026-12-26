@@ -44,13 +44,13 @@ const names = [
   McpToolName.SubmitResult,
   McpToolName.SubmitAnswer,
 ];
-function fixture() {
+function fixture(order = names) {
   const agent = vi.fn<() => string | undefined>();
   const phase = vi.fn<() => string | undefined>();
   const browser = vi.fn<() => BrowserTestSubmitTool | undefined>();
   const find = vi.fn(() => execute);
   const handle = vi.fn((): { ok: boolean; [MCP_IMAGES]?: McpImage[] } => ({ ok: true }));
-  const definitions = names.map((name) =>
+  const definitions = order.map((name) =>
     defineMcpTool({
       name,
       description: name,
@@ -76,8 +76,9 @@ it('启动清单按将运行的角色过滤，实际调用按最新身份重新�
   const { registry, agent } = fixture();
   const analyst = OPENCODE_AGENT_NAME[SessionAgent.DatabaseAnalyst];
   const hidden = registry.hidden(execute, analyst);
-  expect(registry.list().map(({ name }) => name)).toEqual(names);
-  expect(registry.info().map(({ name }) => name)).toEqual(names);
+  expect(registry.list().map(({ name }) => name)).toEqual(names.toSorted());
+  expect(registry.info().map(({ name }) => name)).toEqual(names.toSorted());
+  expect(JSON.stringify(registry.list())).toBe(JSON.stringify(fixture(names.toReversed()).registry.list()));
   expect(hidden.has(McpToolName.GetTaskDiff)).toBe(true);
   expect(hidden.has(McpToolName.GetTaskContext)).toBe(false);
   expect(registry.permits(McpToolName.GetTaskDiff, execute)).toBe(true);

@@ -506,8 +506,8 @@ it.each(['模型排队后提交变化', '等待同目录时取消'])('交付%s�
   expect(notification?.text).toContain('检查报表进度');
   expect(notification?.text).toContain('关联任务已结束');
   expect(notification?.text).not.toContain('根据原方案提交并推送本轮修改');
-  expect(notification?.system).toContain('Source: app');
-  expect(notification?.system).not.toContain('Commit only');
+  expect(notification?.text).toContain('Source: app');
+  expect(notification?.text).not.toContain('Commit only');
   const current = await state(id);
   expect(current.writeOwnerId).toBeUndefined();
   expect(current.pendingConfirmationIds).toHaveLength(1);
@@ -516,7 +516,8 @@ it.each(['模型排队后提交变化', '等待同目录时取消'])('交付%s�
   const next = idle(id);
   await send(id);
   await next;
-  expect(t.fake.prompts.at(-1)?.text).toBe(message(id).text);
+  expect(t.fake.prompts.at(-1)?.text.split('\n\n<turn_context>')[0]).toBe(message(id).text);
+  expect(t.fake.prompts.at(-1)?.text).not.toContain('检查报表进度');
 });
 
 it('交付来源失效时接到的独立通知只处理一次，不携带交付授权', async () => {
@@ -543,7 +544,7 @@ it('交付来源失效时接到的独立通知只处理一次，不携带交付�
   await t.fake.settled();
   expect(t.fake.prompts).toHaveLength(1);
   expect(t.fake.prompts[0]?.text).toContain('来自应用的独立通知');
-  expect(t.fake.prompts[0]?.system).toContain('Source: app');
-  expect(t.fake.prompts[0]?.system).not.toContain('Commit only');
+  expect(t.fake.prompts[0]?.text).toContain('Source: app');
+  expect(t.fake.prompts[0]?.text).not.toContain('Commit only');
   expect((await state(id)).busy).toBe(false);
 });

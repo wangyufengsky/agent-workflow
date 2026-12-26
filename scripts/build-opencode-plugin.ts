@@ -5,7 +5,7 @@ import ts from 'typescript';
 const source = new URL('../packages/opencode-plugin/src/', import.meta.url);
 const dist = new URL('../packages/opencode-plugin/dist/', import.meta.url);
 await mkdir(dist, { recursive: true });
-const shared = ['projection', 'budget', 'messages', 'limits', 'compaction'];
+const shared = ['projection', 'budget', 'cache', 'messages', 'limits', 'compaction'];
 for (const name of ['agent-workflow-bridge', 'context', 'edits', ...shared]) {
   const { outputText } = ts.transpileModule(
     (

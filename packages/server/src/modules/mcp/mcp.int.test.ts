@@ -61,9 +61,9 @@ describe('执行 MCP（/mcp/exec）', () => {
     expect(res.status).toBe(401);
   });
 
-  it('列出工具及其输入 schema，不暴露注入的会话参数', async () => {
+  it('按名称稳定列出工具及其输入 schema，不暴露注入的会话参数', async () => {
     const { tools } = await mcp.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual([
+    const expected = [
       McpToolName.GetTaskContext,
       McpToolName.GetSubmissionGuide,
       McpToolName.GetNodeOutput,
@@ -126,7 +126,9 @@ describe('执行 MCP（/mcp/exec）', () => {
       McpToolName.BrowserLogs,
       McpToolName.BrowserViewport,
       McpToolName.BrowserScreenshot,
-    ]);
+    ];
+    expect(tools.map((tool) => tool.name)).toEqual(expected.sort());
+    expect(JSON.stringify((await mcp.listTools()).tools)).toBe(JSON.stringify(tools));
     const submit = tools.find((tool) => tool.name === McpToolName.SubmitResult);
     expect(submit?.inputSchema).toMatchObject({ type: 'object', required: ['summary'] });
     const browserReport = tools.find((tool) => tool.name === McpToolName.BrowserSubmitReport);
