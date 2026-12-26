@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AssistantToolName, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, McpToolName } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { openBeside } from './collaboration-samples.ts';
 import { createRepo, git, openWorkspaceTab } from './helpers.ts';
 
 const file = '计算 规则.cjs';
@@ -100,13 +101,18 @@ function localServices(models: string[]) {
       text.includes('503') &&
       text.includes('计算订单') &&
       !tools.includes('edit');
-    // 子会话可能在用户点汇总前已回送。核对当前父会话实际收到的完整上下文。
+    // session_spawn 通过原会话消息回传。核对父会话收到的来源链接和实际调查结果。
     const collected =
       last?.role === 'user' &&
       text.includes('请汇总这些委派') &&
       input.messages.some((message) => {
         const content = JSON.stringify(message.content);
-        return message.role === 'user' && content.includes('[Message from session ') && content.includes(childResult);
+        return (
+          message.role === 'user' &&
+          content.includes('[Message from session ') &&
+          /\/\?conversation=[\da-f-]+&original=true/.test(content) &&
+          content.includes(childResult)
+        );
       });
     const debug = text.includes('请检查网页证据') && text.includes('/api/orders') && text.includes('计算订单');
     const notified =
@@ -531,7 +537,7 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await toolbar.getByRole('button', { name: '协作 1', exact: true }).click();
     const collaboration = page.getByRole('complementary', { name: '协作', exact: true });
     await expect(collaboration.getByRole('button', { name: '委派给 Agent' })).toHaveCount(0);
-    await collaboration.getByRole('button', { name: /分析所选订单接口/ }).click();
+    await openBeside(collaboration.getByTestId('work-row').filter({ hasText: '分析所选订单接口' }));
     const child = page.getByRole('complementary', { name: '子智能体', exact: true });
     await expect(child).toContainText('只读分析');
     await expect(child).toContainText(childResult, { timeout: 30000 });

@@ -14,7 +14,7 @@ import {
 import * as RadixTabs from '@radix-ui/react-tabs';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useRouterState } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ProgressCanvas } from '../../canvas/progress-canvas.tsx';
 import { Button } from '../../components/button.tsx';
@@ -29,6 +29,7 @@ import { TASK_CODE_REVIEW_COPY } from '../../copy/task-code-review.ts';
 import { TASK_RESULT_COPY as R } from '../../copy/task-results.ts';
 import { BROWSER_TEST_COPY, TASK_COPY as C } from '../../copy/tasks.ts';
 import { ArtifactWorkbench } from '../artifacts/artifact-workbench.tsx';
+import { taskSteps } from '../assistant/work-position.ts';
 import { TaskBrowserCase } from '../browser-cases/task-browser-case.tsx';
 import { FunctionalTestWorkbench } from '../functional-testing/functional-test-workbench.tsx';
 import { FunctionalTestSourceLinks } from '../functional-testing/test-follow-up.tsx';
@@ -248,6 +249,10 @@ export function TaskPage() {
   };
   const { open, tab, view } = route.useSearch();
   const nodeId = open === true ? node : undefined;
+  useLayoutEffect(() => {
+    if (node) taskSteps.set(taskId, { node, open, tab });
+    else taskSteps.delete(taskId);
+  }, [taskId, node, open, tab]);
   const closeNode = () => void navigate({ search: (prev) => ({ ...prev, open: false }), replace: true });
   const project = useQuery({ ...projectQuery(task.data?.project.id ?? ''), enabled: task.data !== undefined });
   if (task.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;

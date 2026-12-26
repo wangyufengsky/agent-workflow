@@ -8,7 +8,7 @@ import {
   listPersonalBrowserOp,
 } from '@aw/shared';
 import { type APIRequestContext, _electron as electron, expect } from '@playwright/test';
-import { inspect, reply } from './collaboration-model.ts';
+import { implementation, inspect, policy, policyText, reply, setting } from './collaboration-model.ts';
 import { amended, expectDraft, file, initial, summary, updated } from './collaboration-samples.ts';
 import { createRepo, git } from './helpers.ts';
 
@@ -18,6 +18,8 @@ export function projects() {
   const privateNote = '用户原有的手写说明';
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node test.cjs' } }));
   writeFileSync(join(repo, file), initial);
+  writeFileSync(join(repo, setting), implementation);
+  writeFileSync(join(repo, policy), policyText);
   writeFileSync(join(repo, 'test.cjs'), `require('node:assert/strict').equal(require('./${file}'),true);`);
   writeFileSync(join(repo, 'notes.txt'), privateNote);
   git(repo, 'add', '-A');
@@ -60,8 +62,10 @@ export async function desktop(root: string, profile: string, site: string, reque
     env: {
       ...process.env,
       OPENCODE_CONFIG: config,
-      OPENCODE_DB: join(root, 'oc.db'),
-      XDG_DATA_HOME: join(root, 'xdg'),
+      // 实模沿用 J10 的本机 OpenCode 登录。受控旅程连同模型目录和数据库都隔离。
+      ...(process.env.AW_COLLABORATION_LIVE === '1'
+        ? {}
+        : { OPENCODE_DB: join(root, 'oc.db'), XDG_DATA_HOME: join(root, 'xdg') }),
     },
   });
   try {
@@ -102,9 +106,17 @@ export async function desktop(root: string, profile: string, site: string, reque
       const { items }: { items: { key: string; id: string }[] } = await read('/workflows');
       const flow = items.find((w) => w.key === 'bugfix');
       if (!flow) throw new Error('Missing bugfix workflow');
+      // 编号由服务端分配。独立任务不能混入“退款改造”的五项工作。
+      for (let n = 1; n < 17; n++)
+        await post('/tasks', {
+          projectId: second,
+          workflowId: flow.id,
+          requirement: `清算历史样本 ${n}`,
+          start: false,
+        });
       const b = await create('/assistant/conversations', { projectId: second, title: '清算讨论' });
       const a = await create('/assistant/development/conversations', { projectId, kind: 'direct', agentId: 'build' });
-      await patch(`/assistant/conversations/${a}`, { title: '退款讨论' });
+      await patch(`/assistant/conversations/${a}`, { title: '退款改造' });
       return { a, b, projectId, workflowId: flow.id };
     }
     const items = async (id: string) =>
@@ -115,7 +127,7 @@ export async function desktop(root: string, profile: string, site: string, reque
       const { turns } = getKnowledgeOp.output.parse(await read(`/knowledge/conversations/${knowledgeId}`));
       const { slides } = getDeckOp.output.parse(await read(`/decks/${deckId}`));
       expect(turns).toHaveLength(2);
-      for (const turn of turns) expect(turn.citations).toHaveLength(1);
+      expect(turns.map((turn) => turn.citations.length)).toEqual([2, 1]);
       expect(slides[1]).toMatchObject({ seq: 2, notes: '先确认范围', content: { title: amended, bullets: [summary] } });
       return { turnIds: turns.map((t) => t.id), page: slides[1]?.seq, slideId: slides[1]?.id };
     };
@@ -129,7 +141,7 @@ export async function desktop(root: string, profile: string, site: string, reque
       expect(removed.status()).toBe(204);
       expect((await request.get(`${api}/assistant/conversations/${id}`, { headers })).status()).toBe(404);
     };
-    return { app, page, origin, prepare, items, source, material, duplicate, remove, read, post };
+    return { app, page, origin, prepare, items, source, material, duplicate, remove, read, post, patch };
   } catch (error) {
     await app.close();
     throw error;
@@ -193,7 +205,12 @@ export async function handoff({ page, app, read, post }: Session, site: string, 
   return { webContentsId: id, ...original };
 }
 
-export async function restoreSettings({ page }: Session, title: string, ownerDraft: string) {
+export async function restoreSettings(
+  { page }: Session,
+  title: string,
+  ownerDraft: string,
+  evidence: Record<string, unknown>,
+) {
   const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
   const messages = page.getByTestId('home-messages');
   const first = messages.getByTestId('assistant-user-message').first();
@@ -209,6 +226,7 @@ export async function restoreSettings({ page }: Session, title: string, ownerDra
       const container = feed.getBoundingClientRect().top;
       const body = feed.firstElementChild;
       return {
+        message: e.closest<HTMLElement>('[data-message-key]')?.dataset.messageKey,
         top,
         container,
         offset: top - container,
@@ -218,12 +236,19 @@ export async function restoreSettings({ page }: Session, title: string, ownerDra
       };
     });
   const before = await offset();
+  evidence.reading = { before };
   await page.getByRole('link', { name: '设置', exact: true }).click();
   await expect(page.getByRole('main').getByRole('heading', { name: '设置', exact: true })).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: '后退' }).click();
   await expect(input).toHaveValue(ownerDraft);
   await expect(page.getByRole('tab', { name: title, exact: true })).toHaveAttribute('aria-selected', 'true');
   await expectDraft(page.getByRole('complementary', { name: 'PPT' }));
-  await expect.poll(async () => Math.abs((await offset()).offset - before.offset)).toBeLessThan(2);
-  return { before, after: await offset() };
+  await expect
+    .poll(async () => {
+      const after = await offset();
+      evidence.reading = { before, after };
+      return Math.abs(after.offset - before.offset);
+    })
+    .toBeLessThan(2);
+  expect((await offset()).message).toBe(before.message);
 }

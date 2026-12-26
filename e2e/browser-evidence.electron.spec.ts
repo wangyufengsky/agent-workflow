@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ATTACHMENT_NAME_HEADER } from '@aw/shared';
 import { _electron as electron, expect, test } from '@playwright/test';
+import { deferredAppTool } from './helpers.ts';
 
 test('从个人页选择元素、截图和失败请求，定位开发源码，授权操作后可接管、交回与撤销', async ({ request }, info) => {
   const showResults = Promise.withResolvers<void>();
@@ -162,20 +163,17 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
           focused: marker.isFocused(),
         };
       }, guestId);
+    const tabs = page.getByRole('group', { name: '浏览器标签页' });
     const target = await run('document.querySelector("#orders").getBoundingClientRect().toJSON()');
     await queue([
-      { type: 'callTool', server: 'assistant', name: 'browser_read', args: {} },
-      {
-        type: 'callTool',
-        server: 'assistant',
-        name: 'assistant_actBrowser',
-        args: { action: { kind: 'click', ref: 'e1' } },
-      },
+      deferredAppTool('browser_read', {}),
+      deferredAppTool('assistant_actBrowser', { action: { kind: 'click', ref: 'e1' } }),
       { type: 'text', text: '已执行筛选' },
     ]);
     await send('筛选订单');
     try {
       await expect(page.getByText('助手正在控制 · 点击', { exact: true })).toBeVisible();
+      await expect(tabs.getByRole('status')).toHaveText('实时观看');
       await expect.poll(indicator).toMatchObject({ layers: 5, focused: false });
       const rect = await indicator();
       if (!rect) throw new Error('Missing operation indicator');
@@ -202,6 +200,7 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
         { shot, width: await run('innerWidth'), target },
       );
       expect(center).toEqual([255, 255, 255, 255]);
+      await tabs.screenshot({ path: info.outputPath('watching.png') });
       await button('收藏夹').click();
       await expect.poll(guest).toBeUndefined();
       await expect
@@ -222,6 +221,7 @@ test('从个人页选择元素、截图和失败请求，定位开发源码，�
     await expect(button('我来接管')).toBeVisible();
     await button('停止控制').click();
     await expect.poll(access).toBeNull();
+    await expect(tabs.getByRole('status')).toHaveCount(0);
     await run("document.querySelector('#popup').click()");
     await expect(addressBar).toHaveValue(`${origin}/popup`);
   } finally {

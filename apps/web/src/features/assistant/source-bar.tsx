@@ -12,8 +12,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { SOURCE_COPY as C } from '../../copy/source-handoff.ts';
-import { useTextDraft } from '../../state/use-text-draft.ts';
-import { useResolveInbox } from '../inbox/inbox.queries.ts';
+import { useQuestionReply } from '../inbox/inbox.queries.ts';
 import styles from './assistant.module.css';
 import { useAssistantHistory } from './assistant.queries.ts';
 import { useReturnToSource } from './source-location.ts';
@@ -33,30 +32,24 @@ function NodeReply({
 }) {
   const { entries } = useAssistantHistory(conversationId);
   const read = useQuery(questionSourceQuery(source));
-  const resolve = useResolveInbox();
   const latest = entries.findLast((e) => e.kind === 'text' && e.data.text.trim() !== '');
-  const [text, setDraft] = useTextDraft(
-    'node-reply:' + source.questionId,
+  const { answer, setAnswer, pending, submitted, error, reply } = useQuestionReply(
+    source.questionId,
     latest?.kind === 'text' ? latest.data.text : '',
   );
   if (read.isError) return <ErrorState error={read.error} />;
   if (read.data?.question?.kind !== InboxKind.Question) return null;
-  if (resolve.isSuccess || read.data.question.status !== InboxStatus.Open) return <p className="hint">{C.reply}</p>;
+  if (submitted || read.data.question.status !== InboxStatus.Open) return <p className="hint">{C.reply}</p>;
   return (
     <div className="col">
       <label>
         {C.answer}
-        <textarea className="input" value={text} onChange={(e) => setDraft(e.target.value)} />
+        <textarea className="input" value={answer} onChange={(e) => setAnswer(e.target.value)} />
       </label>
-      <Button
-        size="sm"
-        disabled={!text.trim()}
-        pending={resolve.isPending}
-        onClick={() => resolve.mutate({ id: source.questionId, response: { answer: text.trim() } })}
-      >
+      <Button size="sm" disabled={!answer.trim()} pending={pending} onClick={() => reply({ answer: answer.trim() })}>
         {C.submit}
       </Button>
-      {resolve.isError && <ErrorState error={resolve.error} />}
+      {error && <ErrorState error={error} />}
     </div>
   );
 }

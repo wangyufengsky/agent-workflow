@@ -172,6 +172,7 @@ export const TOOL_COPY = {
     [AssistantToolName.SessionList]: '查找会话',
     [AssistantToolName.SessionSend]: '发送会话消息',
     [AssistantToolName.SessionRead]: '查看会话近况',
+    [AssistantToolName.ListRelatedWork]: '查看本次讨论的工作',
     [AssistantToolName.DelegateWork]: '委派给子智能体',
     [AssistantToolName.GetCurrentTime]: '查看当前时间',
     [AssistantToolName.GetAppStatus]: '查看应用状态',

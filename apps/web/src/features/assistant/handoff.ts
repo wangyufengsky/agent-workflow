@@ -45,6 +45,14 @@ export function useAssistantHandoff(): void {
     const wasHome = before.pathname === ROUTES.home;
     const isHome = location.pathname === ROUTES.home;
     const ui = useUiStore.getState();
+    if (ui.assistantRecipient) {
+      if (
+        location.pathname !== before.pathname ||
+        (isHome && location.search.conversation !== before.search.conversation)
+      )
+        ui.setAssistantOpen(false);
+      return;
+    }
     if (wasHome && !isHome) {
       const id = before.search.conversation;
       if (id === undefined || ui.assistantOpen || location.state.assistantReturn) return;

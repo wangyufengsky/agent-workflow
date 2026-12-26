@@ -125,7 +125,8 @@ export const reviseSlidesOp = defineOperationContract({
   id: 'decks.reviseSlides',
   refs: deckRef,
   title: 'op.decks.reviseSlides',
-  description: 'Let the AI revise made pages of a PPT following an instruction; what it replaces can be restored',
+  description:
+    'Revise existing PPT pages by instruction, including corrections based on findings. Pass target slide IDs. The editor shows progress and supports undo. Completion does not wake you.',
   input: reviseSlidesRequestSchema,
   output: deckSchema,
   risk: OperationRisk.Write,
@@ -137,7 +138,8 @@ export const updateSlideOp = defineOperationContract({
   id: 'decks.updateSlide',
   refs: deckRef,
   title: 'op.decks.updateSlide',
-  description: "Change one page's content and speaker notes by hand",
+  description:
+    'Submit the exact text and notes of one slide. Use this for verbatim edits or to propose the final wording for approval. For a correction by instruction use decks_reviseSlides.',
   input: updateSlideRequestSchema,
   output: deckSchema,
   risk: OperationRisk.Write,

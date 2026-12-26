@@ -150,6 +150,22 @@ it('生成多文件草稿不覆盖原包；编辑确认后两次独立授权，�
   await run(savedAgain.body.id);
   expect(existsSync(join(previous, 'skills', old.body.id, '2', path))).toBe(true);
 });
+it('生成说明以单份完整草稿为交付，输出截断时原样失败并释放名额', async () => {
+  const truncated = JSON.stringify({ files }).slice(0, -1);
+  const model = vi.spyOn(t.fake, 'promptDocument').mockResolvedValue(truncated);
+  const result = await t.call(generateSkillOp, request());
+  expect(result.status).toBe(422);
+  expect(result.body).toMatchObject({ error: { code: ErrorCode.SkillGenerationInvalid } });
+  expect(model).toHaveBeenCalledTimes(1);
+  expect((await t.call(listSkillsOp, {})).body.items).toEqual([]);
+  expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+  const system = model.mock.calls[0]?.[0].system;
+  expect(system).toContain('SKILL.md');
+  expect(system).toContain('references/');
+  expect(system).toContain('templates/');
+  expect(system).toContain('scripts/');
+  expect(system).toMatch(/example.*expected output/i);
+});
 it('错误或取消不留包、不占用模型额度', async () => {
   const model = vi
     .spyOn(t.fake, 'promptDocument')

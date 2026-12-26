@@ -211,6 +211,10 @@
   gap: var(--s-3);
   padding: var(--s-4) max(var(--s-8), (100% - 792px) / 2) var(--s-5) max(var(--s-5), (100% - 792px) / 2);
 }
+/* 回看历史中的待答问题时，给「回到最新」留出位置，避免遮住输入框和选项。 */
+.feed[data-away]:has(.inlineQuestion) {
+  margin-block-end: var(--s-12);
+}
 .message {
   display: flex;
   flex-direction: column;
@@ -1010,19 +1014,29 @@
 }
 .execution > summary:hover,
 .delegated:hover,
-.material button:hover {
+.material > button:not(:global(.icon-btn)):hover {
   color: var(--ink);
 }
 .execution > .message {
   margin-block-start: var(--s-2);
 }
 .delegated,
-.material button,
+.material > button:not(:global(.icon-btn)),
 .taskStatus,
 .handle > span:last-child {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
+}
+.job {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: var(--s-1);
+}
+.job > button:first-child {
+  color: var(--accent-ink);
+  text-align: start;
 }
 .delegated {
   align-self: flex-start;
@@ -1036,7 +1050,7 @@
   margin-top: var(--s-3);
 }
 .delegated svg:first-child,
-.material button svg:first-child {
+.material > button:not(:global(.icon-btn)) svg:first-child {
   color: var(--accent-ink);
 }
 .material {
@@ -1046,7 +1060,7 @@
   gap: var(--s-2);
   font-size: var(--fs-sm);
 }
-.material button {
+.material > button:not(:global(.icon-btn)) {
   text-align: start;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -1054,10 +1068,10 @@
   color: var(--sub);
   padding-block: var(--s-1);
 }
-.material button > span + span {
+.material > button:not(:global(.icon-btn)) > span + span {
   flex: none;
 }
-.material button:disabled {
+.material > button:not(:global(.icon-btn)):disabled {
   color: var(--muted);
 }
 .task {
@@ -1074,7 +1088,22 @@
 .task:hover {
   box-shadow: inset 0 0 0 1px var(--line-3);
 }
+.inlineQuestion {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-2);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.inlineQuestion > a {
+  align-self: flex-start;
+}
 .taskOpen {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-3);

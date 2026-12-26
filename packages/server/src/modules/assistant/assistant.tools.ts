@@ -47,6 +47,15 @@ const RISK_NOTE: Record<OperationRisk, string> = {
   [OperationRisk.Critical]: ' May be difficult to undo. Follows the approval mode within the authorized scope.',
 };
 
+const TASK_CREATION_NOTE =
+  ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds.' +
+  ' For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId.' +
+  ' Omit workflowId to select the built-in functional test directly.' +
+  ' If the user specifies verbatim text, copy it exactly into requirement. For this case omit requirements on functional tests because the app appends them to the text. Keep the scope in functionalTest.' +
+  ' In full mode a local functional test can start immediately, so ask in chat before calling if the user requires prior approval.' +
+  ' In ask and assisted modes, for a requested test with clear scope, call tasks_create to show the confirmation card as the only confirmation step, without a separate chat question.' +
+  ' It creates no task before approval.';
+
 export type OperationToolDeps = {
   scopeInput(conversation: Conversation, operationId: string, input: Record<string, unknown>): Record<string, unknown>;
   dispatch: Confirmations['dispatch'];
@@ -81,9 +90,7 @@ export function operationTools(impls: readonly OperationImpl[], deps: OperationT
         name: assistantToolName(contract.id),
         description:
           `${contract.description}.${RISK_NOTE[assistantOperationPolicy(contract, {}).risk]}` +
-          (contract.id === createTaskOp.id
-            ? ' For a named Java module or IDEA compound read projects_modules and pass functionalTest with moduleSelection or compoundSelection, target, writes and caseAttachmentIds. For a compound copy the catalog compoundId (its id), fingerprint and targetServiceId; scope non-primary writes to their serviceId. Omit workflowId to select the built-in functional test directly. Put expected behavior in requirement. The conversation approval mode applies to each test scope.'
-            : ''),
+          (contract.id === createTaskOp.id ? TASK_CREATION_NOTE : ''),
         input: assistantOperationInput(contract),
         async handler(given, { conversation, signal }) {
           const scoped = deps.scopeInput(conversation, contract.id, given);
@@ -107,6 +114,7 @@ const COMMON_HINTS: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.ValidationFailed]: 'Fix the arguments listed in details.issues and call the tool again.',
   [ErrorCode.McpConversationUnresolved]:
     'This session is not an assistant conversation of agent-workflow; do not call these tools.',
+  [ErrorCode.RequirementsNotEditable]: 'The checklist cannot be saved as requested. Present the draft in chat.',
   [ErrorCode.McpToolNotAllowed]: 'Respect the permission decision and available scope.',
   [ErrorCode.CredentialLocked]:
     'Tokens and database passwords are protected by the master password, not entered since the app started. Tell the user to enter it in the bar at the top of the window, then try again.',

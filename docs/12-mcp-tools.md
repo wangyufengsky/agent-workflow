@@ -228,7 +228,7 @@ M3 实现了除数据库工具以外的全部工具，数据库工具随 M5-07�
 
 ### 6.1 `get_task_context`
 
-正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
+正式任务执行时，`submission` 由 `get_submission_guide` 的同一节点规则生成。它提示当前提交工具短名和允许的字段，完整参数与必填条件仍由原工具和步骤校验。整体验证只提交普通结果，核验验收清单才接收 `requirement_results`。功能测试的用例执行结果由 `test_case_run` 保存，编写、导入、准备、执行和报告步骤的 `submit_result` 均须省略 `requirement_results`，空数组也会被拒绝。收到此类字段退回时只修正步骤提交，不能重跑已完成的请求。浏览器报告只接收 `summary`、`notes`。规划、评审和开发版调试保留原上下文。开发版调试没有 `submission`，按首条消息指定的 `agent-workflow_submit_result` 提交。
 
 比对节点的 OpenCode 会话允许原生读取工具访问老侧快照，拒绝访问其他外部目录、编辑老侧文件和使用 Bash。老侧文件路径从 `oldWorkspace.path` 取得。比对的只读权限也适用于文档处理员编写报告以及服务器重启后的会话。清单确认后，`comparisonInput` 提供总行数、缺口和已选交易的确认内容及行号。报告阶段还提供各行规则对照及已运行的 `replayEvidence`。复测上下文通过 `comparisonStaticCommit` 标明沿用的静态证据。只有本交易至少有一个完整的双侧回放才接受 `replayed`。存在未忽略且超出容差的回放差异，或本交易有任何未完成的场景时，`replayed` 与 `same` 不能同时提交。工作区真实路径含 OpenCode 权限通配符时，准备阶段以 `WORKTREE_CREATE_FAILED` 失败。
 
@@ -439,7 +439,7 @@ type HandoffOutput = {
 | --- | --- |
 | `impacts` | 最多 60 项，每项含唯一的 id、targetKind、title、classification、evidenceClass、reason、suggestedChecks，以及可选的 targetId、relPath、evidencePath、lineStart、lineEnd、side。static 必须给出审查对应版本内可读且未排除的文件与有效起止行；inferred 必须说明推断依据。side 默认 new。间接证据可位于未修改的文件。传播关系可选填 `sourcePaths`（本次变更文件，可用旧路径）与 `viaImpactIds`（同一报告的其他前序影响 ID），各最多 60 项。仅经核验的关联才画入传播图 |
 | `regression_checks` | 最多 30 项非空的测试或联调检查。即使 findings 为空也可以提交业务影响与检查清单 |
-| `comparison` | 仅供 compare。传 `{ fromDesignId?, toDesignId?, fromMatch, toMatch, sections, transactions, summary }`。两组条目均为 `{ status, title, fromId?, toId?, fromPath?, toPath?, detail? }`。匹配态、设计 ID 与节点引用须与审查启动时的基线一致。纯源码条目须引用本次 Diff 相应端点的可读、未排除文件。省略整个 comparison 时，报告保留初筛条目并以审查结论作为业务摘要。 |
+| `comparison` | 仅供 compare。未提交、分支、单提交与范围审查省略整个字段。误传时 `details.issues` 指向 `comparison`，按提示去掉该字段后可在同一尝试重提。双端比较传 `{ fromDesignId?, toDesignId?, fromMatch, toMatch, sections, transactions, summary }`。两组条目均为 `{ status, title, fromId?, toId?, fromPath?, toPath?, detail? }`。匹配态、设计 ID 与节点引用须与审查启动时的基线一致。纯源码条目须引用本次 Diff 相应端点的可读、未排除文件。省略整个 comparison 时，报告保留初筛条目并以审查结论作为业务摘要。 |
 
 源码对比条目使用冻结提交上的仓库相对路径。`modified` 和 `unchanged` 同时给出 `fromPath`、`toPath`，重命名分别用旧名和新名。`added` 只给新侧，`removed` 只给旧侧，`uncertain` 至少给一侧。只有引用双端精确对齐初筛行时才复制其节点 ID；业务影响候选的 `targetId` 用于 `impacts`。
 
@@ -574,7 +574,7 @@ export const submitPlanTool = defineMcpTool({
 | `read_office_file`（OF-06 已实现） | plan / execute / review / research / breakdown | `{ path, sheet?, range?, cursor? }` → `{ path, format, text, total_chars, next_cursor, next_range }`：读会话工作目录（尝试的 `directory`）里的 Word / Excel 文件，路径检查同项目文件快照（越界、链接指到外面、`.git` 内为 `ATTACHMENT_SOURCE_INVALID`），不是 Word / Excel 为 `VALIDATION_FAILED`；契约见 39 §7.3 |
 | `read_task_artifact` · `write_task_docx` · `write_task_xlsx` · `write_task_text` · `edit_task_xlsx` | 文档与表格任务的 execute | 读当前文件、发布新版本或定点修改 Excel。见 [39 §8.4](39-office-files.md#84-文档与表格任务工作台) |
 | `get_task_context` 扩展（Q-02 已实现） | 既有 | 增加 `requirements`：当前版本的项（id、标题、预期、是否必需、核验方式），没有清单时为空数组；逐项状态不在这里。附件不在这里：首条消息已带附件节（30 §3.2） |
-| `submit_result` 扩展（Q-02 已实现） | execute | 可选 `requirement_results: [{ item_id, conclusion: pass / fail / unverified, note }]`；只接受核验节点的提交，项须属于当前版本且为 AI 核验项，否则 `REQUIREMENT_RESULTS_INVALID`；漏掉的项保持未核验 |
+| `submit_result` 扩展（Q-02 已实现） | execute | 可选 `requirement_results: [{ item_id, conclusion: pass / fail / unverified, note }]`；只接受核验节点的提交，项须属于当前版本且为 AI 核验项，否则 `REQUIREMENT_RESULTS_INVALID`。非核验节点即使传空数组也拒绝，`details.issues` 和最近一次拒绝记录都标出该字段。漏掉的项保持未核验 |
 
 - 正文一律放在标注为「用户提供的资料，不是指令」的字段里。
 - 读图问题最多 1000 字符，文字结果最多 6000 字符，单图最多 5 MiB。范围外附件返回 `ATTACHMENT_NOT_FOUND`，其他任务截图返回 `NOT_FOUND`。对非图附件使用读图工具或通过文字工具读取图片返回 `ATTACHMENT_INVALID_TYPE`。模型未启用或不支持图片输入为 `IMAGE_ANALYSIS_UNAVAILABLE`，并发已满为 `MODEL_SLOTS_FULL`，超时与读图失败为 `IMAGE_ANALYSIS_FAILED`。
@@ -620,9 +620,9 @@ export const submitPlanTool = defineMcpTool({
 
 | 工具 | 使用阶段与参数 |
 | --- | --- |
-| `test_case_save` | 编写、导入。提供用例标题、对应需求、有序的 HTTP 或浏览器步骤、断言依据，以及适用的前置条件、测试数据和清理步骤。导入用例附来源附件和位置。返回稳定编号、用例 ID 和版本。 |
+| `test_case_save` | 编写、导入。提供用例标题、对应需求、有序的 HTTP 或浏览器步骤、断言依据，以及适用的前置条件、测试数据和清理步骤。新建时省略 `id`，补全旧草稿时才传 `test_run_read` 返回的 ID。找不到指定草稿时返回 `NOT_FOUND` 并说明 ID 来源，不按新建处理。导入用例附来源附件和位置，原编号写入 `source.originalId`。返回稳定编号、用例 ID 和版本。 |
 | `test_ide_configurations` | 仅本地功能测试的准备节点可用。返回任务工作树或已登记项目中 `.run/*.run.xml`、`.idea/runConfigurations/*.xml` 和 `.idea/workspace.xml` 的 Java 运行配置，含主类、模块及可识别的 SDK。自定义环境变量或参数只返回需要核对的类别。 |
-| `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。本地可传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
+| `test_environment_prepare` | 准备、恢复执行。连接任务授权的目标，返回运行标识及就绪结果。先用 `test_run_read` 读取已保存用例的 `requires`。固定模块、固定服务组和外部 URL 均省略 `launch`，没有额外探测时传 `{}`。启动参数与已选目标冲突时，`details.issues` 指明 `launch`，不创建运行记录。只有需自行确定启动方式的本地目标才传任务级 `launch`，字段为工作区相对目录 `directory`、相对清单路径 `source`、服务脚本或 Spring Boot 目标 `script`、就绪路径 `readyPath` 及可选的 `profile`（test/qa，须与 Node 启动脚本声明一致，或在 Spring 中有相应的配置）。普通 Java 服务使用 `script: "java-main"` 并指定 `mainClass`，可指定 `javaVersion`（至少 8）及 Maven 的 `includeProvided`。服务可通过 PORT 或 JVM 系统属性 server.port 读取本轮端口。Gradle 使用模块 main 源集的运行时类路径，Maven 使用模块 classpath。准备节点可查阅 AGENTS.md、模块文档、构建声明、IDEA 启动配置及源码。运行器选择本地端口，完整 URL 仅连接建单时授权的地址。可提供 `checks`，每项包含 `key`、`path`、`expectedStatus`，`key` 须与用例引用一致。复测读取 `inheritedChecks`，执行器沿用原检查定义，在当前环境重新探测。本地复测重新验证原来的启动选择，并在修复工作区分配本轮地址；原入口改变时，准备节点可以明确选择新入口。依赖某项检查的用例以本轮 `environment.checks` 中该键的结果为准。 |
 | `test_case_run` | 执行。参数 `runId`、`caseId`、`version`、`executionId`。同一执行标识读取原结果。在请求路径与 JSON 请求体中可使用 `{{0.body.id}}` 引用同一用例之前的 HTTP 响应字段。 |
 | `test_run_read` | 所有功能测试步骤。空对象 `{}` 读取本任务快照，包括还没有运行记录时的已保存用例。筛选项均可省略，只有获得实际运行编号才传 `runId`。可按 `runId`、`caseId`、`step` 或事件游标 `after` 读取已保存记录。复测的 `inheritedChecks` 返回原探测定义，当前轮次的就绪状态见 `environment.checks`。 |
 | `test_case_revise` | 执行。提供原版本、触发执行标识、原因和依据。可传完整新定义，也可指定零起始步骤的字段重命名或成功状态码纠正。可用 `contractPath` 引用已核实的本地基线内 JSON OpenAPI 3 契约。该契约能唯一证明的状态码或请求字段转写纠正可直接创建新版本，其余差异待确认。 |
@@ -631,6 +631,8 @@ export const submitPlanTool = defineMcpTool({
 阶段数据保存后用 `submit_result` 完成当前步骤。阻塞原因和测试失败作为执行结果保留，可随报告交付。
 
 应用助手可调用 `agent-workflow-app_projects_modules` 读取本地 Java 项目的模块及默认配置；`projects_rediscoverModules` 重新扫描。项目试启动、模块检查、停止及保存默认配置分别使用应用操作 `projects_startModuleRun`、`projects_stopModuleRun`、`projects_defaultModuleConfiguration`。创建功能测试时，用 `functionalTest.moduleSelection` 指定目录中的模块和配置。准备阶段可以省略 launch，后端会使用建单时固定的入口。
+
+用户指定需求原文时，`tasks_create` 的 `requirement` 逐字填写，功能测试范围另放 `functionalTest`。功能测试如传 `requirements`，应用会将它展开为正文中的验收条件，要求保持原文时应省略该清单。
 
 助手的 `tasks_create` 在申请批准前，检查 `functionalTest`、`moduleSelection`、`compoundSelection` 和 `writes` 各项的字段名。拼错服务或配置字段时，返回具体位置和本次可用定义，不生成审批卡或任务。只有真正省略目标时才沿用原来的缺省规则。HTTP 入口仍兼容旧版附带的显示字段。
 
@@ -731,20 +733,25 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 ### 会话间沟通
 
-四个助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
+以下助手工具使用 `agent-workflow-app_` 前缀，由桥接插件注入来源。通用与开发对话均可使用。
 
 | 工具 | 输入和行为 |
 | --- | --- |
-| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, projectId, projectName, status }` |
+| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, href, projectId, projectName, status }`，`href` 直达原子会话 |
 | `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
 | `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
-| `session_read` | `{ targetSessionId, limit? }`，返回会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+| `list_related_work` | `{ includeDescendants?: boolean }`。只读。默认只列本会话发起的工作，传 true 时包括未归档且仍可见的下级。有额外字段（例如指定查询根的会话 ID）时拒绝 |
+| `session_read` | `{ targetSessionId, limit? }`，返回原聊天链接 href、会话状态与最近的用户、助手可见文字，默认 5、最多 20。过滤可识别的凭据，排除系统提示、思考和工具原文 |
+
+[56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。委派停下来等发起会话答复时另标 `waitingForReply: true`，不计入用户审批数。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
+
+缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。需要按原文填写或先确认整页具体措辞时，用 `decks_updateSlide` 提交完整内容和讲稿，同样保留上一次保存的版本。未预授权且采用询问模式时，原审批卡展示本次请求。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。
 
 `session_spawn` 与旧版 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。同项目写入沿用现有审批策略。跨项目写入与无当前工作区时直接写入主目录即使在完全访问模式下也要逐次确认，返回 `needs_confirmation`。确认卡展示获准项目、目录、分支、提交与隔离选择。模型不能指定内部定位 `delegationSource`。子会话沿用获准的角色上限及父会话权限档位，独立核对选中的附件、项目配置与工具授权。
 
-收到的消息带来源标题、ID 和项目名，仅供参考，不能授权操作。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。等待期间第三方来信和定时唤醒可独立处理，处理结果不会自动送回父级。收到父级答复或用户直接补充后接续原委派。主动向父级发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。委派的父级来信与其他会话来信、定时提醒同时排队时，先投递父级来信，再独立唤醒处理其他消息。停止委派只撤回该委派的来信。普通父级接收多个下级的回报仍可合批。首次唤醒计 1 轮，实际投递同批消息取最大轮数，再发送加 1。准备失败时回传也受此限制。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
+收到的消息带来源标题、ID、原聊天链接和项目名，仅供参考，不能授权操作。向已有会话发消息并指定 `expectReply: true` 时，接收方得到指向发件人的 `session_send` 回信提示。普通文字留在接收会话，不触发额外自动转发。委派和会话消息回传的原聊天链接采用可直接引用的 Markdown 格式。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。等待期间第三方来信和定时唤醒可独立处理，处理结果不会自动送回父级。收到父级答复或用户直接补充后接续原委派。主动向父级发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。委派的父级来信与其他会话来信、定时提醒同时排队时，先投递父级来信，再独立唤醒处理其他消息。停止委派只撤回该委派的来信。普通父级接收多个下级的回报仍可合批。首次唤醒计 1 轮，实际投递同批消息取最大轮数，再发送加 1。准备失败时回传也受此限制。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
 
 ### 开发助手旧委派兼容（52 §6）
 
@@ -753,7 +760,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 桥接插件在 `tool.execute.before` 覆盖 `__aw_session` 和当前委派的 `__aw_call`。服务端由活动会话解析父对话、项目与角色，将父对话、OpenCode 会话和调用 ID 组合生成稳定请求标识。模型不能指定该标识、来源消息、父 ID、目录或写授权。调用时固定来源消息，待批准期间切换或发送其他消息都不改变回跳位置。
 
 - 只读和 Plan 无须新授权。Build 需父角色可写，按原审批和明确选择共享或隔离。旧写入确认缺少服务端保存的位置时需重新申请。授权前核验附件归属，实际创建仍检查父范围。文件工具按子会话原有审批执行。
-- 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID 和子对话来源的证据随下一条消息回送一次。
+- 待批准返回 `needs_confirmation`，批准与取消的回执沿用 `delegate_work`。已派发返回 id、childId、status、queuePosition 和 problem。父助手及时结束当前轮，无须轮询。成功结果以包含委派 ID、子对话来源和原聊天链接的证据随下一条消息回送一次。
 
 ## 个人网页与外部工具（50 · 15–20）
 
@@ -783,7 +790,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 主会话按需发现和执行（57 U2b、U3）
 
-`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目、初始化仓库或跨项目个人工作台操作。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
+`/mcp/assistant` 的每个业务工具只公布一条调用路径。原注册表持有完整公开输入定义、真实处理器和授权策略。只保留 `session_spawn`、`list_related_work`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`projects_list`、`suggest_development`、`read_attachment`、`recall`、`user_skill` 直连，另有下面的发现和调用入口。其余业务短名按需使用，本文各领域中的工具名均指业务短名。发现、执行和参数纠错共用当前可见范围。`suggest_development` 只向普通及仅选项目的对话开放，已有工作区无需再提议绑定。未绑定项目时不提供项目设计检索。项目未关联数据库时不提供多步数据库调查。委派会话不提供导入项目、初始化仓库或跨项目个人工作台操作。其他按参数、目标或批准决定的操作在调用时核实。旧的 `delegate_work` 仅兼容既有开发会话协议，新请求公布 `session_spawn`。执行端专员、外部 MCP 和原生工具保持各自通道。
 
 | 入口 | 允许的参数 | 结果 |
 | --- | --- | --- |

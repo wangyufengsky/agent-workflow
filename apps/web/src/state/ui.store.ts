@@ -15,6 +15,8 @@ type UiState = {
   paletteOpen: boolean;
   setPaletteOpen(open: boolean): void;
   assistantOpen: boolean;
+  /** 工作页点名的直接发起方，独立于主页子对话与通用助手选中的会话。 */
+  assistantRecipient: { id: string } | null;
   setAssistantOpen(open: boolean): void;
   /**
    * Bumped to focus the home page's input: there ⌘J and the top bar's assistant button go to the page's own input
@@ -60,7 +62,8 @@ export const useUiStore = create<UiState>((set) => ({
   paletteOpen: false,
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   assistantOpen: false,
-  setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
+  assistantRecipient: null,
+  setAssistantOpen: (assistantOpen) => set({ assistantOpen, assistantRecipient: null }),
   homeInputFocus: 0,
   focusHomeInput: () => set((s) => ({ homeInputFocus: s.homeInputFocus + 1 })),
   activeConversationId: null,

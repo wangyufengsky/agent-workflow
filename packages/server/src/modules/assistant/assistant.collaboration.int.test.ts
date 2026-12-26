@@ -116,7 +116,12 @@ it('额度为一时复用开发会话槽位，两个来源的结果各回传一�
   expect((await list())[0]).toMatchObject({ removed: true, result: '证据 A：a.ts(3)' });
   app.fake.enqueue(script().text('汇总完成'));
   const text = await ask();
-  for (const marker of [a.body.childId, b.body.childId, '证据 A', '证据 B'])
+  for (const marker of [
+    `[原会话](/?conversation=${a.body.childId}&original=true)`,
+    `[原会话](/?conversation=${b.body.childId}&original=true)`,
+    '证据 A',
+    '证据 B',
+  ])
     expect(text?.split(marker)).toHaveLength(2);
   app.fake.enqueue(script().text('继续'));
   expect(await ask()).not.toContain('Delegation result');

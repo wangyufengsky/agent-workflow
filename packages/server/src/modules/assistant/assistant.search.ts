@@ -7,7 +7,7 @@ import {
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../core/db/database.ts';
 import { buildFtsTrigramQuery } from '../../core/db/fts.ts';
@@ -64,11 +64,11 @@ function creationRecords(id: string, entries: TranscriptEntry[]): Origin[] {
 
 /** 只在搜索时读取追加过的文件。回读到包含变化的用户轮次，跨多个分片的回答与历史视图合并一致。 */
 export function createConversationSearch(db: Db, fileOf: (c: { id: string }) => string) {
-  function refresh(id?: string) {
+  function refresh(ids?: string[]) {
     const cursors = db
       .select({ id: conversations.id, bytes: conversations.searchBytes })
       .from(conversations)
-      .where(id ? eq(conversations.id, id) : undefined)
+      .where(ids ? inArray(conversations.id, ids) : undefined)
       .all();
     for (const cursor of cursors) {
       const file = fileOf(cursor);

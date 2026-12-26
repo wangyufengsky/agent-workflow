@@ -954,6 +954,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 - `user_skills` 按 UUID 保存 `name`（唯一）、`description`、`source`（完整 SKILL.md）与 `version`（从 1 开始，内容有变化时递增）与 `assistant_enabled`（允许助手手动选用，默认开启）。
 - [迁移 0076](../packages/server/migrations/0076_skill_role_grants.sql) 新增 `skill_role_grants`，一行授权一个 `skill_id` 给一个 `role_id`。`project_id` 为 null 时覆盖所有项目，包括以后新增的项目。有项目来源的包只能授权给原项目。三列联合唯一，全局授权另以条件唯一索引去重。三处外键均随删除级联清理，删除项目不会将授权转为全局。已有流程绑定和任务快照不变。
 - `project_skill_bindings` 主键为 `(project_id, workflow_key, skill_id)`，按 `position` 保存选用顺序。`role_ids` 保存精确角色 ID 的 JSON 数组，null 适用于该流程全部角色。新建任务将合并的授权写入 `tasks.skills`，沿用快照字段 `automatic: true` 表示按需加载。历史快照未设置该字段时保留必读行为。迁移 0042 为旧选用和绑定保留原范围。外键随项目或 Skill 删除级联清理。流程下线或角色删除时，同一事务清理所涉及的绑定。若最后一个显式绑定角色被删除，则解除该条绑定。
+- 助手 JSONL 的 `user_message` 可选 `workRefs` 数组只保存用户选中的工作和位置 ID（[56 §4](56-session-collaboration.md#4-实现入口与最小接口变更)）。原有会话无需迁移。发送时由服务端重新读取所选内容，历史定位不搬运原文，不建立新的协作归属。
 - 助手 JSONL 的 `user_message` 可选 `skills` 字段保存当轮选用的 `id`、`name`、`version`。
 
 ## 功能测试记录（v1.6）

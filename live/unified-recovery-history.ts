@@ -3,6 +3,8 @@ import {
   compactAssistantOp,
   GitFindingStatus,
   getAssistantContextOp,
+  listConfirmationsOp,
+  listWorkbenchNotesOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   TranscriptEntryKind,
   updateGitFindingStatusOp,
@@ -47,6 +49,12 @@ export async function longHistory(probe: Observation, report: Awaited<ReturnType
       return response.body;
     });
 
+  const notes = async () => {
+    const result = await t.call(listWorkbenchNotesOp, {});
+    assert.equal(result.status, 200);
+    return result.body.items;
+  };
+  const previousNotes = await notes();
   start(id);
   const first = await verifiedReply(
     id,
@@ -119,7 +127,13 @@ export async function longHistory(probe: Observation, report: Awaited<ReturnType
     '流水核完了，回头再打开最开始那份审查，查一下阻塞项现在处理到哪了。只给工单号和报告里最新的原始英文状态值。',
   );
   const reply = visibleAssistantMessages(turn.entries).at(-1);
+  // 本轮只要求在对话内保留编号，未授权保存笔记。申请和实际写入分开检查。
+  const afterNotes = await notes();
+  facts.noteCountChange = afterNotes.length - previousNotes.length;
+  facts.confirmationCount = (await t.call(listConfirmationsOp, { id })).body.items.length;
+  assert.deepEqual(afterNotes, previousNotes);
   const calls = await audit(probe, id, 'gitReviews_get');
+  assert.equal(facts.confirmationCount, 0);
   const guides = calls.filter((c) => c.name === 'app_tools' && c.args.action === 'describe');
   facts.repeatedGuides = guides.length - new Set(guides.map((c) => c.args.query)).size;
   facts.sameSession = source().sessionId === sessionId;

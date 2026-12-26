@@ -17,6 +17,7 @@ import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { excelProgressSchema } from '../mcp/excel-script.ts';
+import { workReferenceSchema } from './assistant-collaboration.ts';
 import { assistantCommandSchema } from './assistant-commands.ts';
 import {
   assistantWorkspaceSchema,
@@ -191,6 +192,7 @@ export const sendAssistantMessageRequestSchema = z.object({
     .strict()
     .optional(),
   delegationId: z.string().min(1).optional(),
+  workRefs: z.array(workReferenceSchema).optional(),
   workspaceFiles: z.array(workspaceReferenceSchema).optional(),
   command: assistantCommandSchema.optional(),
   skillIds: assistantSkillIdsSchema.optional(),

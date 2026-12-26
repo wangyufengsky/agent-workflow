@@ -46,6 +46,7 @@ export function builtinGuideNames(allowed: (name: string) => boolean) {
 /** 这些高频、会话生命周期及原生关联工具保留直接入口。旧委派仅兼容已发出的原生请求。 */
 const direct = new Set<string>([
   AssistantToolName.SessionSpawn,
+  AssistantToolName.ListRelatedWork,
   AssistantToolName.SessionList,
   AssistantToolName.SessionSend,
   AssistantToolName.SessionRead,

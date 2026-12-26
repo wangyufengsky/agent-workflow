@@ -13,6 +13,7 @@ import {
   deleteConversationOp,
   deleteDeckOp,
   EntityKind,
+  ErrorCode,
   getDeckOp,
   getKnowledgeOp,
   listCollaborationsOp,
@@ -22,6 +23,7 @@ import {
   sendAssistantMessageOp,
   stopDeckOp,
   TranscriptEntryKind,
+  type WorkReference,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -305,4 +307,59 @@ it('历史专员调用跨页与重启仍按每次调用显示，排除普通工�
     expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
     if (i === 0) await t.close();
   }
+});
+
+it('发送前按会话和位置核实引用，只给模型所选原页，历史中仅保存定位', async () => {
+  const done = waitForEvent(
+    t.app.events,
+    ServerEventType.AttemptUpdated,
+    (d) => d.attempt.kind.startsWith('deck_') && d.attempt.status === 'succeeded',
+  );
+  t.fake.enqueue(
+    script().callTool('submit_outline', {
+      title: '退款上线汇报',
+      understanding: { audience: '团队', duration: '5 分钟', assumptions: [] },
+      slides: [
+        { layout: 'cover', title: '未引用的封面材料', points: ['上线'] },
+        { layout: 'bullets', title: '部分退款默认启用', points: ['验证开关'] },
+      ],
+    }),
+    { agent: 'aw-slides' },
+  );
+  const made = await t.call(createDeckFromConversationOp, { source: { id }, deck: deckForm });
+  expect(made.status).toBe(201);
+  await done;
+  await t.fake.settled();
+  const deck = (await t.call(getDeckOp, { id: made.body.id })).body;
+  const page = deck.slides[1];
+  if (!page) throw new Error('Missing page');
+  const ref = { kind: EntityKind.Deck, id: deck.id, slideId: page.id };
+  const submit = (workRefs: WorkReference[], conversation = id) =>
+    t.call(sendAssistantMessageOp, {
+      id: conversation,
+      text: '这一页怎么写的？',
+      context: { page: AssistantPage.Home, params: {} },
+      workRefs,
+    });
+  const other = (await t.call(createConversationOp, {})).body.id;
+  const before = t.fake.prompts.length;
+  expect((await submit([ref], other)).body).toMatchObject({ error: { code: ErrorCode.DeckNotFound } });
+  expect((await submit([{ ...ref, slideId: 'missing' }])).body).toMatchObject({
+    error: { code: ErrorCode.DeckSlideNotFound },
+  });
+  expect((await submit([{ ...ref, content: '伪造原文' } as WorkReference])).status).toBe(400);
+  expect((await submit([{ kind: 'delegation', id: other }])).body).toMatchObject({
+    error: { code: ErrorCode.AssistantDelegationMissing },
+  });
+  expect(t.fake.prompts).toHaveLength(before);
+  expect(t.app.services.assistant.history(other).entries).toHaveLength(0);
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  expect((await submit([ref])).status).toBe(200);
+  await idle;
+  const input = t.fake.prompts.at(-1)?.text;
+  expect(input).toContain(`/ppt/${deck.id}?slide=${page.id}`);
+  expect(input).toContain('部分退款默认启用');
+  expect(input).not.toContain('未引用的封面材料');
+  const sent = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
+  expect(sent?.data).toEqual({ text: '这一页怎么写的？', workRefs: [ref] });
 });

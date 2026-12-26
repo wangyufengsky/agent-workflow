@@ -1,23 +1,14 @@
 import {
   AppError,
-  AssistantTurnStatus,
   askFromConversationOp,
   askKnowledgeOp,
   type CollaborationDTO,
   collaborationSourceOp,
   createDeckFromConversationOp,
   createDeckOp,
-  deckRunKindOf,
-  deckStatusOf,
   EntityKind,
   ErrorCode,
-  errorInfoSchema,
-  InboxKind,
-  KnowledgeTurnStatus,
-  knowledgeTurnStatusOf,
   listCollaborationsOp,
-  NodeStatus,
-  questionPayloadSchema,
   type TransferSource,
 } from '@aw/shared';
 import { implement, type OperationImpl } from '../../core/operations/operations.ts';
@@ -30,22 +21,9 @@ import { selectedMessages } from './assistant.transfers.ts';
 
 type Deps = Pick<AssistantServiceDeps, 'db' | 'slots' | 'log'> & { knowledge: KnowledgeService; decks: DecksService };
 type Origin = Pick<TransferSource, 'id' | 'seq'> & { onCreated?: (entityId: string) => void };
-type Source = { conversationId: string; seq: number | null };
-function positionOf(sources: Map<string, Source>, id: string) {
-  const source = sources.get(id);
-  if (!source) throw new Error('Missing collaboration source');
-  return source;
-}
-const problem = (error: string | null) => (error === null ? null : errorInfoSchema.parse(JSON.parse(error)).code);
-const working = new Set<NodeStatus>([
-  NodeStatus.Running,
-  NodeStatus.Verifying,
-  NodeStatus.WaitingInput,
-  NodeStatus.AwaitingAcceptance,
-]);
 
 export function createCollaborationSources(
-  { db, knowledge, decks: presentations, slots, log }: Deps,
+  { db, knowledge, decks: presentations, log }: Deps,
   assistant: AssistantService,
   researching: (id: string, out: unknown) => unknown,
 ) {
@@ -81,115 +59,12 @@ export function createCollaborationSources(
     const linked = kind === EntityKind.Task && repo.linkedTask(id);
     return linked ? { conversationId: linked.conversationId, seq: null, available: true } : null;
   }
-  // 只查一次来源，按对象批量读取当前计划、最新研究和制稿轮次。正文、引用、指令和页面内容留在详情。
-  function list(id?: string) {
-    assistant.refreshSources(id);
-    const byKind: Record<Kind, Map<string, Source>> = {
-      task: new Map(),
-      knowledge_conversation: new Map(),
-      deck: new Map(),
-    };
-    const { indexed, linked, transferred } = repo.byConversation(id);
-    for (const row of indexed) byKind[row.kind].set(row.id, { conversationId: row.conversationId, seq: row.seq });
-    const taskSources = byKind.task;
-    for (const row of linked)
-      if (!taskSources.has(row.id)) taskSources.set(row.id, { conversationId: row.conversationId, seq: null });
-    for (const row of transferred) taskSources.set(row.id, { conversationId: row.conversationId, seq: row.seq });
-    const items: CollaborationDTO[] = id ? assistant.specialistWork(id) : [];
-    const taskIds = [...taskSources.keys()];
-    const topicRows = repo.topics([...byKind.knowledge_conversation.keys()]);
-    const { rows: deckRows, counts } = repo.decks([...byKind.deck.keys()]);
-    const parts = repo.requests(
-      taskIds,
-      [...topicRows, ...deckRows].map((row) => row.attemptId).filter((id) => id !== null),
-    );
-    const taskInbox = Map.groupBy(parts, (p) => p.taskId);
-    const attemptInbox = Map.groupBy(parts, (p) => p.attemptId);
-    const requestsFor = (id: string | null) => (id === null ? [] : (attemptInbox.get(id) ?? []).map((p) => p.id));
-    if (taskIds.length) {
-      const { rows, steps } = repo.taskProgress(taskIds);
-      const plans = Map.groupBy(steps, (n) => n.id);
-      for (const { failure, ...row } of rows) {
-        const plan = plans.get(row.id) ?? [];
-        const open = taskInbox.get(row.id) ?? [];
-        const questions = open
-          .filter((p) => p.kind === InboxKind.Question)
-          .map((p) => {
-            const payload = questionPayloadSchema.parse(JSON.parse(p.payload));
-            return { id: p.id, title: 'question' in payload ? payload.question : p.title };
-          });
-        items.push({
-          ...row,
-          ...positionOf(taskSources, row.id),
-          kind: EntityKind.Task,
-          problem: problem(failure),
-          stage: plan.find((n) => working.has(n.status))?.title ?? null,
-          questions,
-          inboxIds: open.map((p) => p.id),
-          done: plan.filter((n) => n.status === NodeStatus.Done).length,
-          total: plan.length,
-          updatedAt: Math.max(row.updatedAt, ...plan.map((n) => n.updatedAt)),
-        });
-      }
-    }
-    for (const row of topicRows) {
-      const { id, title, projectId, status, error, attemptId, updatedAt, endedAt } = row;
-      items.push({
-        ...positionOf(byKind.knowledge_conversation, id),
-        kind: EntityKind.KnowledgeConversation,
-        attemptId,
-        id,
-        title,
-        projectId,
-        updatedAt: Math.max(updatedAt, endedAt ?? 0),
-        status: status === null ? KnowledgeTurnStatus.Failed : knowledgeTurnStatusOf(status),
-        problem: attemptId === null ? ErrorCode.KnowledgeNotStarted : problem(error),
-        inboxIds: requestsFor(attemptId),
-      });
-    }
-    const pages = new Map(counts.map((c) => [c.id, c]));
-    for (const row of deckRows) {
-      const { id, title, error, attemptId, updatedAt, endedAt } = row;
-      const { slideCount, madeCount } = pages.get(id) ?? { slideCount: 0, madeCount: 0 };
-      const status = deckStatusOf({
-        outlineConfirmed: row.confirmed !== null,
-        slideCount,
-        madeCount,
-        latestRun:
-          row.kind === null || row.status === null ? null : { kind: deckRunKindOf(row.kind), status: row.status },
-      });
-      items.push({
-        ...positionOf(byKind.deck, id),
-        kind: EntityKind.Deck,
-        attemptId,
-        id,
-        title,
-        updatedAt: Math.max(updatedAt, endedAt ?? 0),
-        status,
-        slides: slideCount,
-        problem: attemptId === null ? ErrorCode.DeckNotStarted : problem(error),
-        inboxIds: requestsFor(attemptId),
-      });
-    }
-    const jobsList = repo.jobs(id);
-    for (const { childUpdated, createdAt, finishedAt, ...job } of jobsList)
-      items.push({
-        ...job,
-        kind: 'delegation',
-        // 委派的历史记录只有诊断文本，摘要只按结束状态展示原因。
-        problem: null,
-        removed: childUpdated === null,
-        status: job.status ?? AssistantTurnStatus.Running,
-        queuePosition: slots.position(job.childId),
-        updatedAt: finishedAt ?? childUpdated ?? createdAt,
-        inboxIds: [],
-      });
-    return items;
-  }
   const operations = [
     implement(listCollaborationsOp, ({ id, query }) => {
       const term = query?.toLowerCase();
-      const items = list(id).filter(
+      const work: CollaborationDTO[] = assistant.work.list(id ? [id] : undefined, !!id);
+      if (id) work.push(...assistant.specialistWork(id));
+      const items = work.filter(
         (item) =>
           !term ||
           item.title.toLowerCase().includes(term) ||

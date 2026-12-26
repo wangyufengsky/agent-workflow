@@ -57,8 +57,10 @@ const caseDefinition = z.object({
   source: z.object({ attachmentId: id, originalId: id.optional(), location: note }).optional(),
   needsClarification: note.optional(),
 });
+export const FUNCTIONAL_CASE_ID_HINT =
+  'Omit id for a new case. Use the ID returned by test_run_read({}) only to edit an existing draft. Imported case numbers belong in source.originalId.';
 export const functionalTestCaseSaveSchema = caseDefinition.extend({
-  id: id.optional(),
+  id: id.optional().describe(FUNCTIONAL_CASE_ID_HINT),
   requires: z
     .array(
       id.regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, 'Use a check key such as rates_ping, without prose, URL or HTTP status'),
@@ -199,7 +201,11 @@ export const functionalTestServiceRuntimeSchema = z.object({
 export type FunctionalTestServiceRuntime = z.infer<typeof functionalTestServiceRuntimeSchema>;
 export const functionalTestPrepareSchema = z.object({
   checks: z.array(probeSchema).max(10).optional(),
-  launch: functionalTestLaunchSchema.optional(),
+  launch: functionalTestLaunchSchema
+    .optional()
+    .describe(
+      'Omit for a pinned module, compound or external URL. Supply only for a local service without configured startup.',
+    ),
 });
 export type FunctionalTestPrepare = z.output<typeof functionalTestPrepareSchema>;
 

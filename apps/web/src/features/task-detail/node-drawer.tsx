@@ -23,6 +23,7 @@ import { ATTEMPT_KIND_LABEL, STREAM_COPY } from '../../copy/attempts.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DIFF_COPY } from '../../copy/diff.ts';
 import { NODE_COPY as C, PERFORMANCE_COPY, TASK_COPY } from '../../copy/tasks.ts';
+import { rememberOpenStep } from '../assistant/work-position.ts';
 import { PageCheckResultView } from '../preview/page-check-result.tsx';
 import { ConversationStream } from '../stream/conversation-stream.tsx';
 import { AutoAcceptanceEvidence, autoAcceptanceLabel } from '../tasks/auto-acceptance-evidence.tsx';
@@ -314,6 +315,7 @@ export function NodeTabs({
     <Tabs
       key={`${node.id}-${tab}`}
       defaultValue={tab ?? firstTab(node)}
+      onValueChange={(value) => rememberOpenStep(node.taskId, node.id, value)}
       items={[
         { value: NodeTab.Output, label: C.output, content: <Output node={node} /> },
         { value: NodeTab.Changes, label: C.changes, content: <Changes node={node} /> },

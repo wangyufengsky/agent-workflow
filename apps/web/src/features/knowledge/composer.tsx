@@ -31,11 +31,11 @@ export function Composer({
   /** Shown under the box: the sources. */
   children?: ReactNode;
 }) {
-  const [text, setText] = useTextDraft(draftId && 'knowledge:' + draftId, initialText);
+  const [text, setText, clear] = useTextDraft(draftId && 'knowledge:' + draftId, initialText);
   const question = text.trim();
   const canSend = question !== '' && blockedReason === undefined && !pending;
   const send = () => {
-    if (canSend) onSend(question, () => setText(''));
+    if (canSend) onSend(question, draftId ? clear : () => setText(''));
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;

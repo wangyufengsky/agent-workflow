@@ -7,6 +7,9 @@ import {
   gitComparisonSchema,
 } from '@aw/shared';
 
+export const OMIT_REVIEW_COMPARISON =
+  'Omit the entire top-level "comparison" field from submit_findings for this review.';
+
 const kinds = ['sections', 'transactions'] as const;
 type ComparisonKind = (typeof kinds)[number];
 type Issue = { path: Array<string | number>; message: string };
@@ -101,7 +104,7 @@ export function mergeGitComparison(
   }
   if (baseline === undefined)
     throw new AppError(ErrorCode.ValidationFailed, 'Comparison only applies to compare reviews', {
-      issues: [{ path: ['comparison'], message: 'Only compare reviews accept comparison' }],
+      issues: [{ path: ['comparison'], message: OMIT_REVIEW_COMPARISON }],
     });
 
   const issues: Issue[] = [];

@@ -7,6 +7,7 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
+import { COLLABORATION_COPY as COL } from '../../copy/collaboration.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { Character } from '../companion/character.tsx';
 import styles from './assistant.module.css';
@@ -14,7 +15,7 @@ import { conversationsQuery, useDeleteConversation } from './assistant.queries.t
 import { AssistantWelcome } from './assistant-welcome.tsx';
 import { Composer } from './composer.tsx';
 import { ConversationContinuation } from './conversation-continuation.tsx';
-import { ConversationMenu } from './conversation-menu.tsx';
+import { ConversationMenu, titleOf } from './conversation-menu.tsx';
 import { MessageList } from './message-list.tsx';
 import { PinnedTodoBar } from './pinned-todo-bar.tsx';
 import { SessionTimerButton } from './session-timers.tsx';
@@ -22,9 +23,19 @@ import { SourceBar } from './source-bar.tsx';
 import { WaitBar } from './wait-bar.tsx';
 
 /** The panel's content: conversations, the message stream and the input; Esc closes it. */
-function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onClosed: () => void }) {
+function Panel({
+  open,
+  docked,
+  onClosed,
+  recipient,
+}: {
+  recipient: { id: string } | null;
+  open: boolean;
+  docked: boolean;
+  onClosed: () => void;
+}) {
   const setOpen = useUiStore((s) => s.setAssistantOpen);
-  const activeId = useUiStore((s) => s.activeConversationId);
+  const activeId = useUiStore((s) => recipient?.id ?? s.activeConversationId);
   const setActive = useUiStore((s) => s.setActiveConversation);
   const conversations = useQuery(conversationsQuery);
   const remove = useDeleteConversation();
@@ -39,6 +50,7 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
   const input = useRef<HTMLTextAreaElement>(null);
   const aside = useRef<HTMLElement>(null);
   const wasOpen = useRef(false);
+  const lastRecipient = useRef(recipient);
   const list = conversations.data ?? [];
   // 缓存可能先出现新会话，再送出首条消息。空列表的输入框要保持草稿，直到发送成功并选中新会话。
   if (!initialized && conversations.isSuccess) {
@@ -46,8 +58,10 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
     if (list.every((c) => c.archived || c.delegationParentId) && activeId === null)
       setDraft({ activeId, projectId: null });
   }
-  const menuActive = list.find((c) => c.id === activeId) ?? list.find((c) => !c.archived && !c.delegationParentId);
-  const drafting = draft !== null && draft.activeId === activeId;
+  const menuActive =
+    list.find((c) => c.id === activeId) ??
+    (!recipient ? list.find((c) => !c.archived && !c.delegationParentId) : undefined);
+  const drafting = !recipient && draft !== null && draft.activeId === activeId;
   const active = drafting ? undefined : menuActive;
   const busy = active?.busy === true;
   useEffect(() => {
@@ -57,12 +71,19 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
   useEffect(() => {
     const focused = document.activeElement;
     // 历史尚未加载时输入框不可用，打开面板先把焦点交给侧栏。读取完成后，若焦点仍在侧栏或已丢失，再聚焦输入框。
-    if (open && (!wasOpen.current || focused === aside.current || focused === document.body)) {
+    if (
+      open &&
+      (!wasOpen.current ||
+        recipient !== lastRecipient.current ||
+        focused === aside.current ||
+        focused === document.body)
+    ) {
       if (conversations.isPending) aside.current?.focus();
       else input.current?.focus();
     }
     wasOpen.current = open;
-  }, [open, conversations.isPending]);
+    lastRecipient.current = recipient;
+  }, [open, conversations.isPending, recipient]);
 
   return (
     <ConversationContinuation conversation={active} onContinued={setActive}>
@@ -91,7 +112,15 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
       >
         <header className={styles.head}>
           <Character mood={busy ? 'thinking' : undefined} />
-          {menuActive === undefined ? (
+          {recipient ? (
+            <span
+              className={`${styles.headTitle} ellipsis`}
+              data-testid="assistant-recipient"
+              title={active && titleOf(active)}
+            >
+              {active ? COL.recipient(titleOf(active)) : C.panel}
+            </span>
+          ) : menuActive === undefined ? (
             <span className={styles.headTitle}>{drafting ? C.newConversation : C.panel}</span>
           ) : (
             <ConversationMenu
@@ -106,44 +135,53 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
           )}
           <span className="grow" />
           {active && <SessionTimerButton key={active.id} id={active.id} compact />}
-          <IconButton
-            icon="plus"
-            label={C.newConversation}
-            onClick={() => {
-              window.dispatchEvent(new Event('aw:personal-stop'));
-              setDraft({ activeId, projectId: drafting ? draft.projectId : (active?.projectId ?? null) });
-            }}
-          />
-          {active !== undefined && (
-            <IconButton icon="trash" label={C.deleteConversation} onClick={() => setDeleting(true)} />
+          {!recipient && (
+            <>
+              <IconButton
+                icon="plus"
+                label={C.newConversation}
+                onClick={() => {
+                  window.dispatchEvent(new Event('aw:personal-stop'));
+                  setDraft({ activeId, projectId: drafting ? draft.projectId : (active?.projectId ?? null) });
+                }}
+              />
+              {active !== undefined && (
+                <IconButton icon="trash" label={C.deleteConversation} onClick={() => setDeleting(true)} />
+              )}
+            </>
           )}
           <IconButton icon="x" label={C.close} onClick={() => setOpen(false)} />
         </header>
-        {active && <SourceBar conversation={active} />}
+        {!recipient && active && <SourceBar conversation={active} />}
         <div className={styles.messages} data-testid="assistant-messages">
           {conversations.isError && (
             <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />
           )}
           {active === undefined ? (
-            conversations.isSuccess && (
+            conversations.isSuccess &&
+            (recipient ? (
+              <p className="hint">{COL.sourceRemoved}</p>
+            ) : (
               <div className={styles.feed}>
                 <AssistantWelcome conversation={undefined} projectId={drafting ? draft.projectId : null} />
               </div>
-            )
+            ))
           ) : (
             <MessageList key={active.id} conversation={active} />
           )}
         </div>
         {active && <PinnedTodoBar key={`todo-${active.id}`} conversation={active} />}
         {active && <WaitBar id={active.id} />}
-        <Composer
-          key={active?.id ?? 'draft'}
-          conversation={active}
-          inputRef={input}
-          disabled={conversations.isPending}
-          projectId={drafting ? draft.projectId : null}
-          onProjectChange={(projectId) => setDraft({ activeId, projectId })}
-        />
+        {(!recipient || active) && (
+          <Composer
+            key={active?.id ?? 'draft'}
+            conversation={active}
+            inputRef={input}
+            disabled={conversations.isPending}
+            projectId={drafting ? draft.projectId : null}
+            onProjectChange={recipient ? undefined : (projectId) => setDraft({ activeId, projectId })}
+          />
+        )}
         {active !== undefined && deleting && (
           <Dialog
             open
@@ -179,8 +217,11 @@ function Panel({ open, docked, onClosed }: { open: boolean; docked: boolean; onC
  */
 export function AssistantPanel({ docked }: { docked: boolean }) {
   const onHome = useRouterState({ select: (s) => s.location.pathname === ROUTES.home });
-  const open = useUiStore((s) => s.assistantOpen) && !onHome;
-  const [mounted, setMounted] = useState(open);
-  if (open && !mounted) setMounted(true);
-  return mounted ? <Panel open={open} docked={docked} onClosed={() => setMounted(false)} /> : null;
+  const recipient = useUiStore((s) => s.assistantRecipient);
+  const open = useUiStore((s) => s.assistantOpen) && (!onHome || recipient !== null);
+  const [mounted, setMounted] = useState(open ? recipient : undefined);
+  if (open && mounted !== recipient) setMounted(recipient);
+  return mounted !== undefined ? (
+    <Panel key={mounted?.id} recipient={mounted} open={open} docked={docked} onClosed={() => setMounted(undefined)} />
+  ) : null;
 }

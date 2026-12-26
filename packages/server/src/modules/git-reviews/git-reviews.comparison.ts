@@ -318,4 +318,4 @@ export function buildGitComparison(
 }
 
 export { renderGitComparison } from './git-reviews.comparison-prompt.ts';
-export { mergeGitComparison } from './git-reviews.comparison-submission.ts';
+export { mergeGitComparison, OMIT_REVIEW_COMPARISON } from './git-reviews.comparison-submission.ts';

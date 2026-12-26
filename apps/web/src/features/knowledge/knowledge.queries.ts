@@ -69,8 +69,20 @@ function useConversationMutation<I>(mutationFn: (input: I) => Promise<KnowledgeC
 export const useAskKnowledge = () =>
   useConversationMutation((input: AskKnowledgeRequest) => callOperation(askKnowledgeOp, input));
 export const useFollowUp = () =>
-  useConversationMutation((input: { id: string; question: string; model: string | null }) =>
-    callOperation(followUpKnowledgeOp, input),
+  useConversationMutation(
+    async ({
+      onAccepted,
+      ...input
+    }: {
+      id: string;
+      question: string;
+      model: string | null;
+      onAccepted?: (() => void) | undefined;
+    }) => {
+      const conversation = await callOperation(followUpKnowledgeOp, input);
+      onAccepted?.();
+      return conversation;
+    },
   );
 export const useSetKnowledgePermissionMode = () =>
   useConversationMutation((input: { id: string; permissionMode: PermissionMode }) =>

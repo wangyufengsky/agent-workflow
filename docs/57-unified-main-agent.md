@@ -6,7 +6,7 @@
 >
 > 最重要的验收问题是，用户说“接着刚才查到的原因修，修完让另一个人复核，汇报沿用上次那份”时，系统能否找到正确的证据、目录、复核人和文稿，全程只让用户决定真正需要他决定的事。
 
-本版把工作区和工具入口放到同一次改造中。下文保留改造前基线和原型数据。产品协议见 [11](11-api.md) 与 [12](12-mcp-tools.md)，各批实际验证见[实施记录](design/unified-main-agent/implementation.md)。
+本版把工作区和工具入口放到同一次改造中。下文保留改造前基线和原型数据。产品协议见 [11](11-api.md) 与 [12](12-mcp-tools.md)，各批合入见[实施记录](design/unified-main-agent/implementation.md)。[主线联合验收](design/unified-main-agent/acceptance.md)记录产品实测、跨版本差异和回退条件。
 
 | 想核对什么 | 阅读入口 |
 | --- | --- |

@@ -31,7 +31,7 @@ import { runGit } from '../packages/server/src/modules/git/index.ts';
 import { createTestApp, type TestApp } from '../packages/server/test/helpers/app.ts';
 import { TEST_MODEL } from '../packages/server/test/helpers/model.ts';
 import { redirectTmpdir } from '../packages/server/test/helpers/temp.ts';
-import { reconcile, toolLabel } from './assistant-tool-evidence.ts';
+import { object, reconcile, toolLabel } from './assistant-tool-evidence.ts';
 import { ask, settled, verifiedReply } from './unified-turn.ts';
 import {
   calls,
@@ -51,7 +51,13 @@ const reportDir = new URL(`reports/unified-${new Date().toISOString().replaceAll
 const executionTools = new Set<string>(Object.values(McpToolName));
 export function specialistCall(name: string, state: Parameters<typeof toolOutcome>[0]) {
   const short = name.startsWith(MCP_TOOL_PREFIX) ? name.slice(MCP_TOOL_PREFIX.length) : name;
-  return { tool: executionTools.has(short) ? short : toolLabel(name), ...toolOutcome(state) };
+  return {
+    tool: executionTools.has(short) ? short : toolLabel(name),
+    ...toolOutcome(state),
+    ...(short === McpToolName.SubmitFindings && state && 'input' in state && object(state.input)
+      ? { hasComparison: Object.hasOwn(state.input, 'comparison') }
+      : {}),
+  };
 }
 
 const representative = new Set(['spawn', 'send', 'lookup', 'review', 'draft', 'slide']);
@@ -195,16 +201,22 @@ function observer(
       .filter((chat) => chat.usage.turns > (history.get(chat.id) ?? 0))
       .sort((a, b) => Number(b.id === parent) - Number(a.id === parent));
     const sessions = await Promise.all(chats.map(assistantUsage));
-    const specialists = await specialistUsage(
-      [...attempts].map((id) => t.app.services.attempts.get(id)),
-      async (sessionId, directory) => {
-        const { steps, tools } = await readUsage(sessionId, directory);
-        return {
-          steps,
-          calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
-        };
-      },
-    );
+    const readAttempts = (ids: ReadonlySet<string>, read: typeof readUsage) =>
+      specialistUsage(
+        [...ids].map((id) => t.app.services.attempts.get(id)),
+        async (sessionId, directory) => {
+          const { steps, tools } = await read(sessionId, directory);
+          return {
+            steps,
+            calls: tools.map(({ tool, state }) => specialistCall(tool, state)),
+          };
+        },
+      );
+    const specialists = await readAttempts(attempts, readUsage);
+    // 查询前和两轮间创建旧报告的专员也可能重试。单独列出，不混入查询耗时、压缩和用量。
+    if (name === 'lookup') {
+      facts.setupReviews = await readAttempts(fixtures, (sessionId, directory) => usage(t, sessionId, directory));
+    }
     const measuredSessions = [...sessions, ...specialists.filter((s) => s.sharedUsageWith === undefined)];
     const steps = measuredSessions.flatMap((s) => s.steps);
     const git = await runGit(
@@ -228,7 +240,7 @@ function observer(
       facts.extraSteps = steps.length ? steps.length - 1 : null;
       facts.directAnswer = steps.length === 1 && sessions.every((s) => !s.calls.length && !s.attempts.length);
     }
-    const review = name === 'review' || name === 'review-project' || name === 'review-build';
+    const review = ['review', 'review-single', 'review-project', 'review-build'].includes(name);
     const checks = {
       goal: succeeded,
       ...effectChecks,

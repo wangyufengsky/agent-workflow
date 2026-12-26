@@ -88,6 +88,7 @@ export const AssistantToolName = {
   SessionList: 'session_list',
   SessionSend: 'session_send',
   SessionRead: 'session_read',
+  ListRelatedWork: 'list_related_work',
   SessionWait: 'session_wait',
   SessionWaitCancel: 'session_wait_cancel',
   SessionScheduleCreate: 'session_schedule_create',

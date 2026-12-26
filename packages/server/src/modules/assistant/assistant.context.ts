@@ -189,7 +189,10 @@ export function createContextRenderer(deps: ContextDeps) {
         const slide = deck.slides.find((s) => s.id === slideId);
         if (slide === undefined)
           throw new AppError(ErrorCode.DeckSlideNotFound, `Page ${slideId} not found`, { slideId });
-        return `${base}, page ${slide.seq} "${slide.title}" selected (slide id ${slide.id})`;
+        return (
+          `${base}, page ${slide.seq} "${slide.title}" selected (slide id ${slide.id}). ` +
+          'Keep the original deck and slide IDs. For corrections by instruction use decks_reviseSlides, changing only contradicted claims. For verbatim edits or an explicit request to review the changes first, submit decks_updateSlide via app_call. In ask mode the app handles confirmation.'
+        );
       }
       case AssistantPage.Batch: {
         const batch = batches.detail(param(ref, 'batchId'));

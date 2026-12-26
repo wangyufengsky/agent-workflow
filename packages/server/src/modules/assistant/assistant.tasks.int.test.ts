@@ -140,6 +140,14 @@ it.each([false, true])(
     });
     const task = await assistantTask(alwaysAllow);
     unsubscribe();
+    if (!alwaysAllow) {
+      const update = t.fake.prompts.find(
+        (prompt) => prompt.sessionId === sessionId && prompt.text.includes('The user confirmed `tasks_create`'),
+      );
+      expect(update?.text).toContain(task.id);
+      expect(update?.text).toMatch(/review.*failure.*completion.*automatically/i);
+      expect(update?.text).toMatch(/do not poll.*wake/i);
+    }
     expect(observed).toEqual([{ conversation_id: conversationId }]);
     expect((await t.call(listCollaborationsOp, { id: other })).body.items).toEqual([]);
     const summary = async () => (await t.call(listCollaborationsOp, { id: conversationId })).body.items;
@@ -589,6 +597,60 @@ it('空白会话先预览项目基准，首次发起只有一张实体卡，旧�
   });
 });
 
+it('整理清单只在任务可以保存时请求审批，执行中给出原因且不增加待处理', async () => {
+  const task = await assistantTask(true);
+  const save = () =>
+    runDeferredTool(t, conversationId, 'requirements_replace', {
+      id: task.id,
+      items: [{ title: '核对问候语', expected: '返回中文问候语' }],
+    });
+  const draft = await save();
+  expect(draft.body.status).toBe('needs_confirmation');
+  await t.call(cancelAssistantCallOp, { id: String(draft.body.confirmation_id) });
+  await t.fake.settled();
+  const approvals = async () => (await t.call(listConfirmationsOp, { id: conversationId })).body.items;
+  const cancelled = await approvals();
+
+  t.fake.enqueue(script().hang(), { title: '· 定位根因', directory: `/${task.key}` });
+  const started = waitForEvent(
+    t.app.events,
+    ServerEventType.TaskUpdated,
+    (item) => item.id === task.id && item.status === TaskStatus.Running,
+  );
+  await t.call(startTaskOp, { id: task.id });
+  await started;
+  expect(await save()).toMatchObject({
+    isError: true,
+    body: {
+      code: ErrorCode.RequirementsNotEditable,
+      details: { status: TaskStatus.Running },
+      hint: expect.stringContaining('chat'),
+    },
+  });
+  expect(await approvals()).toEqual(cancelled);
+});
+
+it('任务引用从当前计划读取节点，失效位置不误指其他步骤', async () => {
+  const task = await assistantTask(true);
+  await runToReview(task);
+  const node = (await t.call(getTaskOp, { id: task.id })).body.nodes[0];
+  if (!node) throw new Error('Missing node');
+  const ask = (nodeId: string) =>
+    t.call(sendAssistantMessageOp, {
+      id: conversationId,
+      context: HOME,
+      text: '这一步走到哪了？',
+      workRefs: [{ kind: EntityKind.Task, id: task.id, nodeId }],
+    });
+  const before = t.fake.prompts.length;
+  expect((await ask('other')).body).toMatchObject({ error: { code: ErrorCode.NodeNotFound } });
+  expect(t.fake.prompts).toHaveLength(before);
+  expect((await ask(node.id)).status).toBe(200);
+  await t.fake.settled();
+  expect(t.fake.prompts.at(-1)?.text).toContain(`/tasks/${task.id}/nodes/${node.id}`);
+  expect(t.fake.prompts.at(-1)?.text).toContain(node.title);
+});
+
 it('同一任务有两个问题仍只计一项，处理单个问题后不再显示它', async () => {
   const task = await assistantTask(true);
   const inbox = t.app.services.inbox;
@@ -610,10 +672,15 @@ it('同一任务有两个问题仍只计一项，处理单个问题后不再显�
     id: task.id,
     inboxIds: expect.arrayContaining([first.id, second.id]),
     questions: expect.arrayContaining([
-      { id: first.id, title: '目标分支？' },
-      { id: second.id, title: '是否运行测试？' },
+      { id: first.id, title: '目标分支？', nodeId: null, payload: first.payload },
+      { id: second.id, title: '是否运行测试？', nodeId: null, payload: second.payload },
     ]),
   });
+  const all = (await t.call(listCollaborationsOp, {})).body.items;
+  expect(all).toHaveLength(1);
+  expect(all[0]).toMatchObject({ id: task.id, inboxIds: expect.arrayContaining([first.id, second.id]) });
+  if (all[0]?.kind !== 'task') throw new Error('Missing task');
+  expect(all[0].questions.map((q) => q.payload)).toEqual([undefined, undefined]);
   inbox.resolve(first, { answer: 'main' });
   expect(await items()).toMatchObject([
     { id: task.id, inboxIds: [second.id], questions: [{ id: second.id, title: '是否运行测试？' }] },

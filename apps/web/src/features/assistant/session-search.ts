@@ -13,9 +13,10 @@ import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery } from './assistant.queries.ts';
 import { collaborationSearchQuery, delegationsQuery } from './collaboration.queries.ts';
-import { kindOf, openCollaboration } from './collaboration-status.ts';
+import { kindOf } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { locateMessage } from './reading-position.ts';
+import { useOpenWork } from './work-navigation.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 const SEARCH_DELAY_MS = 150;
@@ -70,6 +71,7 @@ export function useSessionSearch(query: string) {
   const projects = useQuery(projectsQuery);
   const navigate = useNavigate();
   const visit = useVisitSession();
+  const open = useOpenWork();
   if (!input) return [];
   const byId = new Map(conversations.data?.map((c) => [c.id, c]));
   const owners = new Map(projects.data?.map((p) => [p.id, p.name]));
@@ -88,7 +90,9 @@ export function useSessionSearch(query: string) {
           .join(' · '),
         keywords: q,
         run: () =>
-          visit(c.id, hit.seq === null ? undefined : (hit.partId ?? String(hit.seq)), { parent: c.delegationParentId }),
+          hit.seq === null
+            ? visit(c.id, undefined, { original: !!c.delegationParentId })
+            : visit(c.id, hit.partId ?? String(hit.seq), { parent: c.delegationParentId }),
       });
     }
   }
@@ -119,10 +123,7 @@ export function useSessionSearch(query: string) {
       label: item.title,
       hint: [TABS_COPY[kindOf(item)], titleOf(owner)].join(' · '),
       keywords: q,
-      run: () => {
-        visit(owner.id, item.seq === null ? undefined : String(item.seq), { original: !!owner.delegationParentId });
-        openCollaboration(item);
-      },
+      run: () => open(item),
     });
   }
   if (work.isError)

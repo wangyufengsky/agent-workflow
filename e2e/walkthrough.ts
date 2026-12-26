@@ -37,7 +37,9 @@ export async function inspectPage(page: Page): Promise<PageReport> {
   // Overflow is measured before the style goes too: removing it restarts entrance keyframes (a drawer slides in again
   // from past the window's edge, base.css §10).
   const overflow = await page.evaluate(findOverflow);
-  await noImages.evaluate((el) => el.remove());
+  await noImages.evaluate((el) => {
+    document.head.removeChild(el);
+  });
   const describe = (results: typeof axe.violations) =>
     results.flatMap((r) => r.nodes.map((n) => `${n.target.join(' ')} — ${n.any[0]?.message ?? r.help}`));
   return {

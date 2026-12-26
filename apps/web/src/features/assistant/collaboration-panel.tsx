@@ -14,27 +14,19 @@ import s from './collaboration.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { DelegationActions } from './collaboration-delegation.tsx';
 import { PeerMessage } from './collaboration-origin.tsx';
-import {
-  groupOf,
-  groups,
-  kindOf,
-  openCollaboration,
-  problemOf,
-  progressOf,
-  requests,
-  stateOf,
-  workFor,
-} from './collaboration-status.ts';
+import { groupOf, groups, kindOf, problemOf, progressOf, requests, stateOf, workFor } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { StartCollaboration, WorkChoices } from './session-start.tsx';
 import { startTransfer } from './transfer-request.ts';
-import { revealConversation } from './workspace-state.ts';
+import { WorkMenu } from './work-menu.tsx';
+import { useOpenWork } from './work-navigation.ts';
 import { tabIcon, tabLabels } from './workspace-tabs.tsx';
 
 const marks = { waiting: 'alert', active: 'clock', completed: 'check', stopped: 'stop', failed: 'alert' } as const;
 
 function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConversationDTO | undefined }) {
+  const openWork = useOpenWork();
   const kind = kindOf(item);
   const state = stateOf(item, child);
   let progress = progressOf(item, child);
@@ -44,40 +36,41 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
   const count = requests(item, child);
   const question = item.kind === 'task' ? item.questions[0] : undefined;
   return (
-    <button
-      type="button"
-      className={s.work}
-      data-state={state}
-      onClick={(event) => {
-        if (item.kind === 'specialist') revealConversation(item.conversationId, event.currentTarget);
-        openCollaboration(item, question?.id ?? item.inboxIds[0]);
-      }}
-    >
-      <span className={s.symbol} data-kind={kind}>
-        <Icon name={tabIcon[kind]} size="lg" />
-      </span>
-      <span className={s.description}>
-        <span className={s.titleRow}>
-          <strong className="ellipsis">{item.title}</strong>
+    <div className={s.workRow} data-testid="work-row">
+      <button
+        type="button"
+        data-testid="work-title"
+        className={s.work}
+        data-state={state}
+        onClick={(event) => openWork(item, { source: event.currentTarget })}
+      >
+        <span className={s.symbol} data-kind={kind}>
+          <Icon name={tabIcon[kind]} size="lg" />
         </span>
-        {item.kind === 'delegation' && item.targetProjectName && (
-          <span className={s.meta}>{item.targetProjectName}</span>
-        )}
-        <span className={s.meta}>
-          <span className={s.kindPill} data-kind={kind}>
-            {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key}` : tabLabels[kind]}
+        <span className={s.description}>
+          <span className={s.titleRow}>
+            <strong className="ellipsis">{item.title}</strong>
           </span>
-          {' · '}
-          {progress}
-          {count > 0 && <span className={s.pendingPill}>{C.requests(count)}</span>}
+          {item.kind === 'delegation' && item.targetProjectName && (
+            <span className={s.meta}>{item.targetProjectName}</span>
+          )}
+          <span className={s.meta}>
+            <span className={s.kindPill} data-kind={kind}>
+              {item.kind === 'task' ? `${SESSION_COPY.task} ${item.key}` : tabLabels[kind]}
+            </span>
+            {' · '}
+            {progress}
+            {count > 0 && <span className={s.pendingPill}>{C.requests(count)}</span>}
+          </span>
+          {question && <span className={s.questionPill}>{question.title}</span>}
+          {problem && <span className={s.problem}>{problem}</span>}
         </span>
-        {question && <span className={s.questionPill}>{question.title}</span>}
-        {problem && <span className={s.problem}>{problem}</span>}
-      </span>
-      <span className={s.mark} data-state={state}>
-        {state === 'active' ? <span className={s.liveDot} aria-hidden="true" /> : <Icon name={marks[state]} />}
-      </span>
-    </button>
+        <span className={s.mark} data-state={state}>
+          {state === 'active' ? <span className={s.liveDot} aria-hidden="true" /> : <Icon name={marks[state]} />}
+        </span>
+      </button>
+      {item.kind !== 'specialist' && <WorkMenu item={item} />}
+    </div>
   );
 }
 
@@ -92,7 +85,7 @@ export function CollaborationPanel({ conversation: c }: { conversation: Assistan
   const items = workFor(c.id, query.data?.items ?? []);
   const messages = query.data?.messages;
   const grouped = Map.groupBy(items, (item) => groupOf(item, child(item)));
-  const waitingCount = grouped.get('waiting')?.length ?? 0;
+  const waitingCount = items.reduce((sum, item) => sum + requests(item, child(item)), 0);
   const activeCount = grouped.get('active')?.length ?? 0;
   return (
     <div className={s.panel}>

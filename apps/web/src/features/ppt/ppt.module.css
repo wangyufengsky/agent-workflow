@@ -122,6 +122,7 @@
 
 /* 工作台 */
 .workspace {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--s-3);
@@ -294,11 +295,8 @@
   border-radius: var(--r-sm);
 }
 
-/*
- * Windows narrower than the default, down to the smallest (1024): the pages run in a strip above and the fields
- * narrow, so the page shown is big enough to proofread.
- */
-@media (max-width: 1279px) {
+/* 侧栏与左侧会话树都占用正文宽度。按文稿的实际可用空间切换缩略图方向。 */
+@container (width < 940px) {
   .stage {
     grid-template-columns: minmax(0, 1fr) 260px;
   }
@@ -317,6 +315,15 @@
   .railActions {
     flex: none;
     flex-wrap: nowrap;
+  }
+}
+
+@container (width < 660px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preview {
+    position: static;
   }
 }
 

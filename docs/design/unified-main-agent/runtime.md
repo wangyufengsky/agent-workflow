@@ -97,7 +97,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 
 | 类别 | 模型入口 |
 | --- | --- |
-| 高频直接 | `session_spawn`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`suggest_development`、`projects_list`、`read_attachment`、`recall`、`user_skill`，以及下述两个新入口。按角色和环境过滤。已有工作区不再提供 `suggest_development` |
+| 高频直接 | `session_spawn`、`list_related_work`、`session_list`、`session_read`、`session_send`、`session_wait`、`session_wait_cancel`、`suggest_development`、`projects_list`、`read_attachment`、`recall`、`user_skill`，以及下述两个新入口。按角色和环境过滤。已有工作区不再提供 `suggest_development` |
 | 原生直接 | 阅读、搜索、待办、文件修改、终端等沿用当前原生权限。不要同时通过应用调用入口暴露 Shell、原生 task 或工具管理接口 |
 | 按需操作 | 正式任务、知识问答、文稿、数据库、设计、Git、团队、批量、定时、设置等。保留原始输入验证、输出类型、确认、资源和错误语义 |
 | 旧委派 | `delegate_work` 只接收在途调用。新委派使用 `session_spawn`，沿用原有的授权、事件和重放检查 |
@@ -248,7 +248,7 @@ U2 在业务操作入口复用 [57C 的目标解析](workspaces.md)，使工作�
 | 中断、父级归档或删除 | 保存终态和可见证据，依原限制不强行唤醒。历史能解释未自动送达的原因 | 不批量重放、不伪造新事件 |
 | 结束后打开子会话继续聊 | 独立消息，明确请求才再次发送给父级 | 同左 |
 
-工作归属以直接发起者为准。业务任务的节点只在任务内部计数。引用、阅读和分叉不改变所有权。普通进度只刷新原卡。用户或模型继续已有工作时先用可见 ID，协作查询按服务端会话限定范围，可复用 56 拟议的 `list_related_work`。不能通过可猜测 ID 枚举不可见下级。
+工作归属以直接发起者为准。业务任务的节点只在任务内部计数。引用、阅读和分叉不改变所有权。普通进度只刷新原卡。用户或模型继续已有工作时先用可见 ID，协作查询按服务端会话限定范围，复用 [56](../../56-session-collaboration.md) 的 `list_related_work`。不能通过可猜测 ID 枚举不可见下级。
 
 ### 收到三条消息时
 

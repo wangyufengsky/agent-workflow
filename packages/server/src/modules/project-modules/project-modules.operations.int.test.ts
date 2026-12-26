@@ -272,8 +272,23 @@ it.skipIf(!(await usableJava()))(
         });
         const environment = stage(FUNCTIONAL_TEST_NODE.Environment, '准备环境');
         await runTool(attempt.id, McpToolName.SubmitResult, { summary: 'Saved health test' });
+        const environmentId = (await environment).attempt.id;
+        const guide = await runTool(environmentId, McpToolName.GetSubmissionGuide);
+        expect(guide.instructions).toMatch(/test_environment_prepare\(\{\}\).*omit launch/i);
+        expect(guide.instructions).not.toContain('test_ide_configurations');
+        const session = t.app.services.attempts.get(environmentId).opencodeSessionId;
+        const mismatch = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
+          [MCP_SESSION_ARG]: session,
+          launch: { ...config.launch, readyPath: '/other' },
+        });
+        expect(mismatch.body).toMatchObject({
+          code: ErrorCode.ValidationFailed,
+          message: expect.stringMatching(/module.*omit launch/i),
+          details: { issues: [{ path: ['launch'], message: expect.stringMatching(/\{\}.*checks/i) }] },
+        });
+        expect((await runTool(environmentId, McpToolName.TestRunRead)).runs).toEqual([]);
         const prepared = functionalTestRunSchema.parse(
-          await runTool((await environment).attempt.id, McpToolName.TestEnvironmentPrepare),
+          await runTool(environmentId, McpToolName.TestEnvironmentPrepare),
         );
         expect(prepared.environment).toMatchObject({ ready: true, launch: config.launch, baseline: catalog.baseline });
         expect(await (await fetch(prepared.environment.target)).text()).toBe('real-java-trial');
@@ -282,7 +297,6 @@ it.skipIf(!(await usableJava()))(
           manager: 'java',
           requested: { workingDirectory: 'service' },
         });
-        const session = t.app.services.attempts.get((await environment).attempt.id).opencodeSessionId;
         const invalid = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
           [MCP_SESSION_ARG]: session,
           checks: [{ key: 'foreign', serviceId: 'unknown', path: '/health', expectedStatus: 200 }],
@@ -773,6 +787,20 @@ it.skipIf(!(await usableJava()))(
       const prepared = stage(FUNCTIONAL_TEST_NODE.Environment, '准备环境', id);
       await must(author, McpToolName.SubmitResult, { summary: '选定报价用例' });
       async function runCase(taskId: string, attempt: string, executionId: string, first: boolean) {
+        // 固定服务组及其复测只补充必要探测。拒绝单服务启动参数时不得新增运行记录。
+        const guide = await must(attempt, McpToolName.GetSubmissionGuide);
+        expect(guide.instructions).toMatch(/test_environment_prepare\(\{\}\).*omit launch.*serviceId/i);
+        expect(guide.instructions).not.toContain('test_ide_configurations');
+        const invalid = await callTool(mcp, McpToolName.TestEnvironmentPrepare, {
+          [MCP_SESSION_ARG]: t.app.services.attempts.get(attempt).opencodeSessionId,
+          launch: { directory: '.', source: 'package.json', script: 'dev', readyPath: '/' },
+        });
+        expect(invalid.body).toMatchObject({
+          code: ErrorCode.ValidationFailed,
+          message: expect.stringMatching(/service group.*omit/i),
+          details: { issues: [{ path: ['launch'], message: expect.stringMatching(/\{\}.*checks/i) }] },
+        });
+        expect((await must(attempt, McpToolName.TestRunRead)).runs).toEqual([]);
         const run = functionalTestRunSchema.parse(
           await must(
             attempt,
