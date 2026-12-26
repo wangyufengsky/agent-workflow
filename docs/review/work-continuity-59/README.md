@@ -47,6 +47,7 @@
 - 「工作台操作」「报告操作」「笔记操作」分别指向不同菜单。使用键盘从今日卡打开报告后，操作焦点回到报告菜单按钮。核对[空标题笔记](note-preview.png)的首行只显示一次，下一行作摘要。
 - 键盘可以直接到达[笔记长菜单末项](menu-end-light.png)。切到[700 × 520 暗色窗口](menu-end-dark.png)，项目名、自动保存和菜单仍可用。[模板名很长](report-long-template.png)时，复制失败提示和正文同时可读。[待办菜单向上展开](todo-menu-bottom.png)，滚走原待办后按回车不会误删。
 - 导出窗口会区分[正文相同的不同文件](same-files-dark.png)。[预览刷新中](preview-updating.png)或[刷新失败](preview-failed-light.png)时不能复制、下载或写入目录。[原件已删除](deleted-light.png)时要重新选择文件才能复制或下载。剪贴板不可用时，保留[可手动复制的完整原文](export-missing-light.png)。
+- 有待处理提醒时，[1024 × 700 暗色](notice-default.png)可编辑原稿、打开加号菜单，[1440 × 700 亮色](notice-codex.png)可直接选侧栏里的任务。对照主页和工作台的提醒与内容边界，确认往返后草稿仍在。
 - 三段独立 Electron 用例分别核对[原项目草稿与附件](draft-attachment-b.png)、[切页后回到原页](03-return-default-narrow.png)和[收工时的人工修订](evening-manual.png)。每段从独立的临时用户目录启动。模型回答由测试控制，真实模型取证另见上方报告章节。
 
 浏览器回归见 `workbench-feedback.browser.spec.ts`、`workbench-editing.browser.spec.ts` 和 `workbench-handoff.browser.spec.ts`。桌面回归见 `continuity-development.electron.spec.ts`、`continuity-editing.electron.spec.ts` 和 `continuity-evening.electron.spec.ts`。
