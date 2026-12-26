@@ -103,6 +103,12 @@ fieldset.tools {
   margin-inline: auto;
   object-fit: contain;
 }
+.related {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+  margin-block-end: var(--s-3);
+}
 .summary {
   margin: 0 0 var(--s-3);
   display: grid;

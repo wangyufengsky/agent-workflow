@@ -7,9 +7,9 @@ import {
   type AttemptDTO,
   AttemptKind,
   type AttemptSummaryDTO,
+  answerExcerpt,
   type CitationSourceDTO,
   CitationType,
-  citationMarkers,
   type DbDescribeInput,
   type DbDescribeOutput,
   type DbQueryInput,
@@ -17,7 +17,6 @@ import {
   DesignCitationState,
   type DesignReadEvidence,
   ErrorCode,
-  KNOWLEDGE_ANSWER_EXCERPT_CHARS,
   KNOWLEDGE_QUERY_ROWS,
   KNOWLEDGE_TITLE_MAX_CHARS,
   type KnowledgeConversationDTO,
@@ -81,19 +80,6 @@ export type TurnEnded = { conversationId: string; turnId: string };
 const SESSION_TITLE_PREFIX = 'Q&A';
 
 const firstLine = (text: string) => (text.trim().split('\n')[0] ?? '').slice(0, KNOWLEDGE_TITLE_MAX_CHARS);
-
-/** The answer's beginning as one line of plain text for the list: citation markers and Markdown marks dropped. */
-function plainExcerpt(answer: string): string {
-  let text = answer;
-  for (const marker of citationMarkers(answer).reverse()) {
-    text = text.slice(0, marker.start).trimEnd() + text.slice(marker.end);
-  }
-  return text
-    .replace(/[`*_#>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, KNOWLEDGE_ANSWER_EXCERPT_CHARS);
-}
 
 /** Knowledge Q&A (18): conversations of research attempts in the project repository, answers with checked citations. */
 export function createKnowledgeService(deps: KnowledgeServiceDeps) {
@@ -409,7 +395,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
           latest: {
             status: knowledgeTurnStatusOf(attempt.status),
             model: attempt.model,
-            answerExcerpt: latest.answer === null ? null : plainExcerpt(latest.answer),
+            answerExcerpt: latest.answer === null ? null : answerExcerpt(latest.answer),
             citationCount: latest.citations.length,
             error: attempt.error,
           },

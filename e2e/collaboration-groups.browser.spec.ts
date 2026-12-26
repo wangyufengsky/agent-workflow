@@ -226,7 +226,10 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
       `/ppt/${ppt?.id}`,
     );
     await input.fill('这是下一轮要问的。');
-    await page.getByTestId('home-messages').getByRole('link', { name: '原会话' }).click();
+    const conversationLink = page.getByTestId('home-messages').getByRole('link', { name: '原会话' });
+    await expect(conversationLink).toContainText('退款链路分析');
+    await expect(conversationLink).toContainText(project.name);
+    await conversationLink.click();
     await expect(page.getByTestId('home-messages')).toContainText(result);
     expect(new URL(page.url()).searchParams.get('conversation')).toBe(investigation.childId);
     await expect(input).toHaveValue('只发给子会话的草稿');

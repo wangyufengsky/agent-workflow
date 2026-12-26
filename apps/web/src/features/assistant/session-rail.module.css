@@ -217,12 +217,12 @@
   background: var(--fill-2);
 }
 .treeTag[data-waiting] {
-  color: var(--wait);
-  background: color-mix(in srgb, var(--wait) 12%, transparent);
+  color: color-mix(in srgb, var(--wait) 85%, var(--ink));
+  background: var(--wait-fill);
 }
 .treeTag[data-kind="knowledge"]:not([data-waiting]) {
-  color: var(--done);
-  background: color-mix(in srgb, var(--done) 12%, transparent);
+  color: color-mix(in srgb, var(--done) 85%, var(--ink));
+  background: var(--done-fill);
 }
 .item:hover,
 .more:hover,

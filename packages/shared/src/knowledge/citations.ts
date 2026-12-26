@@ -1,5 +1,19 @@
 import { KNOWLEDGE_DOC_DIRS, KNOWLEDGE_DOC_EXTENSIONS } from '../constants/app.ts';
+import { KNOWLEDGE_ANSWER_EXCERPT_CHARS } from '../constants/limits.ts';
 import { KnowledgeSourceKind } from '../enums/knowledge.ts';
+
+/** 问答历史与对话结果取同一行纯文本，去掉引文标记并保留代码里的下标。 */
+export function answerExcerpt(answer: string): string {
+  let text = answer;
+  for (const marker of citationMarkers(answer).reverse()) {
+    text = text.slice(0, marker.start).trimEnd() + text.slice(marker.end);
+  }
+  return text
+    .replace(/[`*_#>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, KNOWLEDGE_ANSWER_EXCERPT_CHARS);
+}
 
 /** 同一连接可以访问多个库，转交引用时保留查询选中的库。 */
 export function databaseCitationLabel({

@@ -256,6 +256,13 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   const id: string = list.items[0].id;
   const detail = await (await request.get(`${API_BASE}/knowledge/conversations/${id}`, { headers: AUTH })).json();
   const turnId: string = detail.turns[0].id;
+  const card = panel.getByTestId('entity-card');
+  await expect(card).toHaveAttribute('data-status', 'run');
+  await expect(card).toContainText('研究中');
+  await expect(card).toContainText(project.name);
+  await expect(card.getByText('代码', { exact: true })).toBeVisible();
+  await expect(card.getByText('文档', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: /去处理/ })).toBeVisible();
   await queueAssistantTurn(request, [
     {
       type: 'text',
@@ -273,10 +280,15 @@ test('J13 对助手提问 → 正在查资料 → 带引用的回答 → 点引�
   });
   expect(resolved.ok()).toBe(true);
 
-  const card = panel.getByTestId('entity-card');
   await expect(card).toHaveAccessibleName('知识问答对话：退款在哪里四舍五入？');
   await expect(card).toBeVisible();
   await expect(card).toContainText('退款在哪里四舍五入？');
+  await expect(card).toContainText('已回答');
+  await expect(card).toContainText('1 轮 · 1 处引用');
+  await expect(card).toContainText('退款在 refund() 中四舍五入到分');
+  await expect(card.getByRole('button', { name: /去处理/ })).toHaveCount(0);
+  await expect(panel.getByRole('link', { name: /在知识问答中查看/ })).toContainText('1 处引用');
+  await expect(panel.getByRole('link', { name: '引用 1' })).toHaveText('1');
   await expect(panel).toContainText('退款在 refund() 中四舍五入到分');
   await panel.getByRole('link', { name: '引用 1' }).click();
   const source = page.getByRole('complementary', { name: '引用原文' });
@@ -538,6 +550,8 @@ test('项目设计引用保留原摘录并打开改写后的章节', async ({ pa
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`/knowledge?projectId=${project.id}`);
   await page.getByLabel('向项目提问').fill('设计中，退款金额如何确定？');
+  // 默认选择代码和文档，须等项目主目录可用后再用键盘发送。
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
   await page.getByLabel('向项目提问').press('Enter');
   await page.getByRole('button', { name: '引用 1' }).click();
   const panel = page.getByRole('complementary', { name: '引用原文' });

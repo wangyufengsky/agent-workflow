@@ -130,12 +130,20 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   const deck = page.getByRole('complementary', { name: 'PPT' });
   const cards = page.getByTestId('home-messages').getByTestId('entity-card');
   await expect(deck.getByRole('button', { name: '重试', exact: true })).toBeVisible();
+  const result = cards.filter({ hasText: subject });
+  await expect(result.getByRole('button', { name: /查看并重试/ })).toBeVisible();
   await openBeside(cards.filter({ hasText: inquiry }));
   await expect(knowledge.getByTestId('knowledge-turn')).toHaveCount(2);
-  await openBeside(cards.filter({ hasText: subject }));
+  await result.getByRole('button', { name: /查看并重试/ }).click();
   await queueWriterTurn(request, project, [{ type: 'callTool', name: 'submit_outline', args: outline }]);
   await deck.getByRole('button', { name: '重试', exact: true }).click();
   await expect(deck.getByLabel('按大纲跳转').getByRole('button')).toHaveCount(2);
+  await expect(result).toHaveAttribute('data-status', 'wait');
+  await expect(result).toContainText(project.name);
+  await expect(result.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '2');
+  await expect(result.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  await openBeside(cards.filter({ hasText: inquiry }));
+  await result.getByRole('button', { name: /去确认/ }).click();
   await queueWriterTurn(
     request,
     project,
@@ -143,6 +151,8 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   );
   await deck.getByRole('button', { name: '确认大纲，开始制作' }).click();
   await editSlide(deck);
+  await expect(result.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2');
+  await expect(result.getByRole('button', { name: /去确认/ })).toHaveCount(0);
   await deck.getByRole('button', { name: '上一页' }).click();
   await expect(deck.getByTestId('slide-canvas')).toContainText(subject);
   await deck.getByLabel('按大纲跳转').getByRole('button').nth(1).click();

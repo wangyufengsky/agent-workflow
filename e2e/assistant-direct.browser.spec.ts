@@ -63,6 +63,11 @@ test('主输入框自然确认，刷新后在原对话的独立分支开发并�
   expect((await workspace.json()).items).toEqual([]);
   await page.reload();
   await expect(feed).toContainText('仅本地修改');
+  const proposal = feed.getByRole('region', { name: '开发工作区方案' });
+  await expect(proposal).toContainText(project.name);
+  await expect(proposal).toContainText('独立工作区');
+  await expect(proposal.getByText('fix/title', { exact: true })).toBeVisible();
+  await expect(proposal).toContainText('仅本地修改');
   await page.screenshot({ path: test.info().outputPath('natural.png'), animations: 'disabled' });
   await build(request);
   const c = await send(page, input, '好');

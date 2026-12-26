@@ -31,6 +31,7 @@ import {
 } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { collaborationsQuery } from './collaboration.queries.ts';
+import { workFor } from './collaboration-status.ts';
 import { contextUsage } from './context-usage.ts';
 import development from './development.module.css';
 import { useDelivery } from './development-delivery.tsx';
@@ -179,7 +180,10 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
   const { used, limit, percent, estimated } = contextUsage(data);
   const { loaded, tools, error } = sessionData(entries, c.busy);
   const work = useQuery(collaborationsQuery(id));
-  const tasks = work.data?.items.filter((item) => item.kind === EntityKind.Task) ?? [];
+  const related = workFor(id, work.data?.items ?? []).filter(
+    (item) =>
+      item.kind === EntityKind.Task || item.kind === EntityKind.KnowledgeConversation || item.kind === EntityKind.Deck,
+  );
   const jump = (e: TranscriptEntry, source: HTMLElement) => {
     revealConversation(id, source);
     locateMessage(id, locationKey(e));
@@ -273,11 +277,15 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
           <TodoItems items={todos.data.items} running={c.busy} />
         )}
         <h3>{C.related}</h3>
-        {tasks.map((task) => (
-          <EntityCard key={task.id} entity={task} work={task} />
-        ))}
+        {related.length > 0 && (
+          <section className={s.related} aria-label={C.related}>
+            {related.map((item) => (
+              <EntityCard key={`${item.kind}:${item.id}`} entity={item} work={item} />
+            ))}
+          </section>
+        )}
         {work.isError && <ErrorState error={work.error} onRetry={() => void work.refetch()} />}
-        {work.isSuccess && !tasks.length && <p className="hint">{C.none}</p>}
+        {work.isSuccess && !related.length && <p className="hint">{C.none}</p>}
         <details>
           <summary>{C.messages}</summary>
           {history.pages.hasNextPage && (

@@ -57,6 +57,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [57-unified-main-agent.md](57-unified-main-agent.md) | 主 Agent、工具发现与工作区目标，含[实施记录](design/unified-main-agent/implementation.md)和[主线联合验收](design/unified-main-agent/acceptance.md) | 产品 / 开发 / 测试 |
 | [58-personal-workbench.md](58-personal-workbench.md) | 个人工作台，含待办、工作志、笔记、检索与导出、[报告生成和定时整理](58-personal-workbench.md#reports)、主 Agent 交接与 [V2 原型](design/personal-workbench/index.html) | 产品 / 开发 / 测试 |
 | [59-work-continuity.md](59-work-continuity.md) | 可用性与工作连续性，含 6 个 PR、12 个问题的验收条件、旧逻辑清理与三段独立桌面旅程 | 产品 / 开发 / 测试 |
+| [60-conversation-cards.md](60-conversation-cards.md) | 对话流统一卡片（P0–P2 已实现），含会话文件、问答与文稿、委派、业务链接和相关工作 | 产品 / 开发 / 测试 |
 
 ## 维护规则
 

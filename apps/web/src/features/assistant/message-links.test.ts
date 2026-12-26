@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { generated, generatedEntries } from './file-scope.ts';
-import { indexFiles, linkParts, messageLinks, resolveFile } from './message-links.ts';
+import { indexFiles, linkParts, messageLinks, replyTarget, resolveFile } from './message-links.ts';
 
 const project = { projectId: 'sample' };
 const index = indexFiles([
@@ -64,11 +64,17 @@ it('裸工作地址和行内问答引用可打开，保留代码块、原链接�
     `/tasks/${id}/nodes/${turn}?question=${id}`,
     `/ppt/${id}?slide=${turn}`,
     `/?conversation=${id}&original=true`,
+    `/knowledge/${id}?turn=${turn}`,
+    `/initiatives/${id}`,
+    `/designs/${id}`,
+    `/git/reviews/${id}`,
+    `/batches/${id}`,
+    `/schedules/${id}`,
   ];
   const markup = messageLinks(index)();
   const line = (value: string) => ({ type: 'text' as const, value });
   const literal = (tagName: string) => ({ type: 'element' as const, tagName, properties: {}, children: [line(cite)] });
-  const other = `/tmp${cite} /knowledge/history /ppt/${id}/play //tasks/${id} ${cite}&extra=1`;
+  const other = `/tmp${cite} /knowledge/history /ppt/${id}/play //tasks/${id} ${cite}&extra=1 /designs/${id}/edit /git/reviews/pending`;
   const root: Parameters<typeof markup>[0] = {
     children: [line(links.join('、')), literal('code'), literal('pre'), literal('a'), line(other)],
   };
@@ -87,6 +93,30 @@ it('裸工作地址和行内问答引用可打开，保留代码块、原链接�
     literal('a'),
     line(other),
   ]);
+});
+
+it('数字引文始终保留小标记，只有明确的对象地址才展开并携带定位', () => {
+  const id = '974d20ac-b930-4e32-ba0e-ba6646ae7f3a';
+  const part = '8dcdcd23-3f7a-4048-b894-c737dbe51847';
+  const turn = `/knowledge/${id}?turn=${part}`;
+  expect(replyTarget(`${turn}&cite=2`, '[2]')).toEqual({ kind: 'citation', number: '2' });
+  expect(replyTarget(turn, '[1]')).toEqual({ kind: 'citation', number: '1' });
+  expect(replyTarget(`${turn}&cite=2`, '查看原文')).toBeUndefined();
+  expect(replyTarget(turn, '查看问答')).toEqual({ kind: 'knowledge_conversation', id, turnId: part });
+  expect(replyTarget(`/ppt/${id}?slide=${part}`)).toEqual({ kind: 'deck', id, slideId: part });
+  expect(replyTarget(`/tasks/${id}/nodes/${part}`)).toEqual({ kind: 'task', id, nodeId: part });
+  expect(replyTarget(`/?conversation=${id}&original=true`)).toEqual({ kind: 'conversation', id });
+  for (const [path, kind] of [
+    ['initiatives', 'initiative'],
+    ['designs', 'design'],
+    ['git/reviews', 'git_review'],
+    ['batches', 'batch'],
+    ['schedules', 'schedule'],
+  ]) {
+    expect(replyTarget(`/${path}/${id}`)).toEqual({ kind, id });
+    expect(replyTarget(`/${path}/${id}?extra=1`)).toBeUndefined();
+    expect(replyTarget(`https://example.org/${path}/${id}`)).toBeUndefined();
+  }
 });
 
 it('回复里的本地会话、任务和文稿页参数使用原件地址，其他路径和外链不变', () => {
