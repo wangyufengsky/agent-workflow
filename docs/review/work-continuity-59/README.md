@@ -15,6 +15,7 @@
 - PPT [亮色](review-codex.png)与[暗色](review-default.png)显示同页外部修改后的新值与本地输入。见 `workspace-results.browser.spec.ts`。核对保存请求不含未动的要点和讲稿，切页后用原页 ID 重读。
 - 完整页在 1024 × 700 的窗口中同时显示[本地要点、最新值和保存按钮](slide-update.png)。[讲稿有 48 行时](slide-script.png)，用 Tab 和 End 查看末行，更新说明和操作按钮仍在屏幕内。
 - [空标题笔记](note-light.png)保留正文、标签和归属。[报告](report-dark.png)保留写入失败的正文，定稿必须等该记录保存成功。两图均为 1024 × 700。
+- 在 1024 × 700 下暂停页面定时通知，保存请求正常返回。[亮色](saved-before-list.png)在列表刷新前按回车定稿，核对提交版本和读回正文。[暗色](continue-before-list.png)在保存时切走又返回，续写「第二笔等待复核」时原句仍在。见 `workbench-editing.browser.spec.ts`。
 - [工作志](journal-conflict-narrow.png)在 920 × 700 的窗口内并列显示本地输入和外部追加的两条同文记录。见 `workbench-editing.browser.spec.ts`，另覆盖键盘保存、切页、外部定稿与退回草稿。
 
 ## 01、05、11、3A · 日报与周报

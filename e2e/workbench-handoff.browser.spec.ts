@@ -282,6 +282,47 @@ test('2A · 笔记保存失败或待回执时不提炼，成功后只引用原 I
   }
 });
 
+test('2A · 等待提炼时切换笔记再回来，旧回执只完成保存，不抢走正在写的输入', async ({ page, request }) => {
+  await createProject(request, null);
+  const save = `${workbench}/notes/save`;
+  const a = workbenchNoteSchema.parse(await post(request, save, { title: '联调 A37', content: '未核对' }));
+  const b = workbenchNoteSchema.parse(await post(request, save, { title: '签字 B38', content: '待签字' }));
+  const body = page.getByPlaceholder('写下排查记录');
+  const extract = async () => {
+    await button(page, '笔记操作').click();
+    await page.getByRole('menuitem', { name: '提炼为助手记忆' }).click();
+  };
+  try {
+    await enter(page);
+    await button(page, '笔记').click();
+    const first = page.getByRole('button', { name: /联调 A37/ });
+    await first.click();
+    const held = await holdReply(page, save);
+    try {
+      await body.fill('仅在测试环境核对');
+      await extract();
+      await held.received;
+      await page.getByRole('button', { name: /签字 B38/ }).click();
+      await expect(body).toHaveValue(b.content);
+      await first.click();
+      await body.focus();
+      await expect(page.getByText(/保存中…/)).toBeVisible();
+    } finally {
+      held.release();
+    }
+    await expect(page.getByText(/自动保存/)).toBeVisible();
+    await expect(body).toHaveValue('仅在测试环境核对');
+    await expect(editor(page)).toBeHidden();
+    await expect(body).toBeFocused();
+    await extract();
+    await expect(page.getByRole('button', { name: /移除引用.*笔记.*联调 A37/ })).toBeVisible();
+    await expect(editor(page)).toBeFocused();
+  } finally {
+    await request.delete(`${workbench}/notes/${a.id}`, { headers: AUTH });
+    await request.delete(`${workbench}/notes/${b.id}`, { headers: AUTH });
+  }
+});
+
 test('4A · 模板要求进入可编辑输入，关闭不新建会话、不发送、不改剪贴板', async ({ page, request }) => {
   await createProject(request, null);
   await enter(page);

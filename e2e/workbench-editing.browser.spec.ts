@@ -143,6 +143,110 @@ test('04 · 报告切页即保存，超长稿提示失败并留在原处，改�
   }
 });
 
+test('04 · 保存回执已到、列表尚未刷新时，直接定稿刚刚修订的正文', async ({ page, request }, info) => {
+  const original = await draftReport(request, '2031-05-25', '出账复核 G57', '原文');
+  const url = `${base}/reports/${original.id}`;
+  const revised = 'G57 退款已受理，仍未上线';
+  const versions: number[] = [];
+  page.on('request', (r) => {
+    if (r.url() === `${url}/finalize`) versions.push(r.postDataJSON().updatedAt);
+  });
+  try {
+    await page.clock.install({ time: new Date('2031-05-25T10:00:00') });
+    await page.goto('/workbench');
+    await button(page, '报告').click();
+    await page.getByRole('button', { name: /出账复核 G57/ }).click();
+    await button(page, '编辑').click();
+    const body = page.getByRole('textbox', { name: '报告正文' });
+    const saving = page.getByText('保存中…', { exact: true });
+    const finalize = page.getByRole('menuitem', { name: '标记定稿' });
+    // 暂停页面的批量通知，失焦仍会立即提交。使用真实保存回执，在下一次列表更新前直接确认。
+    await page.clock.pauseAt(new Date('2031-05-25T10:01:00'));
+    const patch = page.waitForResponse((r) => r.url() === url && r.request().method() === 'PATCH');
+    await body.fill(revised);
+    await expect(saving).toBeVisible();
+    await button(page, '报告操作').click();
+    const saved = workbenchReportSchema.parse(await (await patch).json());
+    expect(saved).toMatchObject({ id: original.id, content: revised, manuallyEdited: true });
+    expect(saved.updatedAt).toBeGreaterThan(original.updatedAt);
+    await expect(saving).toHaveCount(0);
+    const visible = await body.inputValue();
+    await page.screenshot({ path: info.outputPath('saved-before-list.png'), animations: 'disabled' });
+    const done = page.waitForResponse(`${url}/finalize`);
+    await finalize.press('Enter');
+    const result = await done;
+    await page.clock.resume();
+    expect.soft(visible).toBe(revised);
+    expect.soft(versions).toEqual([saved.updatedAt]);
+    expect(result.status()).toBe(200);
+    const stored = workbenchReportSchema.parse(await (await request.get(url, { headers: AUTH })).json());
+    expect(stored).toMatchObject({ id: original.id, content: revised, status: WorkbenchReportStatus.Finalized });
+    await expect(page.getByText(revised, { exact: true })).toBeVisible();
+  } finally {
+    await request.delete(url, { headers: AUTH });
+  }
+});
+
+test('04 · 保存期间返回同一报告，列表更新前继续输入沿用刚保存的版本', async ({ page, request }, info) => {
+  await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+  const original = await draftReport(request, '2031-05-26', '退款周期 M86', '初稿');
+  const url = `${base}/reports/${original.id}`;
+  const first = '第一笔退款已报送';
+  const second = '，第二笔等待复核';
+  try {
+    await page.clock.install({ time: new Date('2031-05-26T10:00:00') });
+    await page.goto('/workbench');
+    await button(page, '报告').click();
+    await page.getByRole('button', { name: /退款周期 M86/ }).click();
+    await button(page, '编辑').click();
+    const body = page.getByRole('textbox', { name: '报告正文' });
+    const saving = page.getByText('保存中…', { exact: true });
+    const nextSave = () => page.waitForResponse((r) => r.url() === url && r.request().method() === 'PATCH');
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      url,
+      async (route) => {
+        sent.resolve();
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const one = nextSave();
+    try {
+      await body.fill(first);
+      await button(page, '笔记').click();
+      await sent.promise;
+      await button(page, '报告').click();
+      await button(page, '编辑').click();
+      await expect(body).toHaveValue(first);
+      await expect(saving).toBeVisible();
+      await page.clock.pauseAt(new Date('2031-05-26T10:01:00'));
+    } finally {
+      release.resolve();
+    }
+    const saved = workbenchReportSchema.parse(await (await one).json());
+    expect(saved.content).toBe(first);
+    await expect(saving).toHaveCount(0);
+    const two = nextSave();
+    await body.press('End');
+    await page.keyboard.insertText(second);
+    await page.screenshot({ path: info.outputPath('continue-before-list.png'), animations: 'disabled' });
+    await button(page, '预览').click();
+    const result = await two;
+    await page.clock.resume();
+    expect.soft(result.request().postDataJSON()).toEqual({ content: first + second, updatedAt: saved.updatedAt });
+    expect(result.status()).toBe(200);
+    await expect(page.getByText(first + second, { exact: true })).toBeVisible();
+    const stored = workbenchReportSchema.parse(await (await request.get(url, { headers: AUTH })).json());
+    expect(stored).toMatchObject({ id: original.id, content: first + second, status: WorkbenchReportStatus.Draft });
+  } finally {
+    await request.delete(url, { headers: AUTH });
+    await patchSettings(request, { 'ui.theme': ThemeId.Codex });
+  }
+});
+
 test('2A · 笔记提炼等待真实回执，保存失败不打开助手', async ({ page, request }) => {
   const created = await request.post(`${base}/notes/save`, {
     headers: AUTH,

@@ -6,7 +6,7 @@ import {
   type WorkbenchTemplateDTO,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { type Ref, useImperativeHandle, useState } from 'react';
+import { type Ref, useImperativeHandle, useMemo, useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
@@ -60,10 +60,16 @@ function ReportResults({ selection, onSelect, reports, ...editorProps }: Props &
   const anchor = useSourceAnchor(recordAnchor('report', id ?? ''));
   const match = reports.find((r) => r.id === id);
   const { report: current, error } = useWorkbenchReport(id, match);
-  const displayedReports = current && !match ? [current, ...reports] : reports;
+  // 保存回执会先写入单份报告的缓存，列表通知稍后才到。清除草稿的同一次渲染必须读到这份回执。
+  const updateReport = useUpdateReport();
+  const reportId = current?.id ?? '';
+  const editor = useReportEditor(reportId, current, (content, updatedAt) =>
+    updateReport.mutateAsync({ id: reportId, content, updatedAt }),
+  );
 
-  return (
-    <div className={styles.splitPane}>
+  // 输入正文时无需重新绘制报告列表。
+  const list = useMemo(
+    () => (
       <div className={styles.listCol}>
         <div className={styles.listHead}>
           <div className={styles.textFilters}>
@@ -87,7 +93,7 @@ function ReportResults({ selection, onSelect, reports, ...editorProps }: Props &
           </div>
         </div>
         <div className={styles.listScroll}>
-          {displayedReports.map((r) => (
+          {(current && !match ? [current, ...reports] : reports).map((r) => (
             <button
               key={r.id}
               ref={r.id === id ? anchor : null}
@@ -111,12 +117,18 @@ function ReportResults({ selection, onSelect, reports, ...editorProps }: Props &
           ))}
         </div>
       </div>
+    ),
+    [anchor, current, id, match, onSelect, reports, selection.kind],
+  );
 
+  return (
+    <div className={styles.splitPane}>
+      {list}
       <div className={styles.detailCol}>
         {error ? (
           <ErrorState error={error} />
         ) : current ? (
-          <ReportEditor key={current.id} current={current} {...editorProps} />
+          <ReportEditor key={current.id} current={current} editor={editor} {...editorProps} />
         ) : (
           <div className={styles.detailScroll}>
             <p className="hint">{id ? COMMON_COPY.loading : C.noReports}</p>
@@ -131,20 +143,17 @@ const useReportEditor = createWorkbenchEditor<WorkbenchReportDTO, string>();
 
 function ReportEditor({
   current,
+  editor,
   templates,
   onOpenTemplates,
   prepare,
   generating,
   onRedraft,
   onDelete,
-}: EditorProps & { current: WorkbenchReportDTO }) {
+}: EditorProps & { current: WorkbenchReportDTO; editor: ReturnType<typeof useReportEditor> }) {
   const [editing, setEditing] = useState(false);
-  const updateReport = useUpdateReport();
   const finalizeReport = useFinalizeReport(current.id);
   const reopenReport = useReopenReport();
-  const editor = useReportEditor(current.id, current, (content, updatedAt) =>
-    updateReport.mutateAsync({ id: current.id, content, updatedAt }),
-  );
   const deleteReport = useDeleteReport((id) => {
     editor.discard();
     onDelete(id);
