@@ -620,11 +620,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       }
     },
 
-    listReports(
-      filter: { kind?: string | undefined; status?: string | undefined; limit?: number | undefined } = {},
-    ): WorkbenchReportDTO[] {
-      return repo.listReports(filter);
-    },
+    listReports: repo.listReports,
 
     getReport,
     prepareAssistantDraft,
@@ -745,19 +741,19 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         .filter((t) => t.status !== WorkbenchTodoStatus.Done);
       const daily = repo.reportsByPeriod(WorkbenchReportKind.Daily, date, date);
       const weekly = repo.reportsByPeriod(WorkbenchReportKind.Weekly, week.from, week.to);
-      const activity = await aggregateActivity({ from: date, to: date, includeExcluded: true });
+      // 先读取当前日、周的工作台记录，再一起等 Git。定稿和没有可靠比较起点的周稿无需扫描整周。
+      const checkWeek = weekly.some(
+        (item) => item.status === WorkbenchReportStatus.Draft && (item.evidenceAt !== null || item.manuallyEdited),
+      );
+      const weekTodos = checkWeek ? repo.listTodos(week) : [];
+      const journals = checkWeek ? repo.listJournalsInRange(week.from, week.to) : [];
+      const [activity, records] = await Promise.all([
+        aggregateActivity({ dayView: true, from: date, to: date, includeExcluded: true }),
+        checkWeek ? aggregateActivity({ dayView: true, ...week, includeExcluded: false }) : undefined,
+      ]);
       // 自动写入要求唯一目标，用户已选定的每份手稿仍可分别提示。
       const changed = daily.filter((item) => hasNewEvidence(item, activity, todos, [journal]));
-      if (
-        weekly.some(
-          (item) => item.status === WorkbenchReportStatus.Draft && (item.evidenceAt !== null || item.manuallyEdited),
-        )
-      ) {
-        const records = await aggregateActivity({ ...week, includeExcluded: false });
-        const weekTodos = repo.listTodos(week);
-        const journals = repo.listJournalsInRange(week.from, week.to);
-        changed.push(...weekly.filter((item) => hasNewEvidence(item, records, weekTodos, journals)));
-      }
+      if (records) changed.push(...weekly.filter((item) => hasNewEvidence(item, records, weekTodos, journals)));
       return {
         date,
         journal,

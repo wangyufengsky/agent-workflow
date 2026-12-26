@@ -900,6 +900,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | `PUT /journals/:date` | 提交 `{ content, updatedAt }` 替换正文（首次为 0），或单独提交 `{ activity: { key, excluded } }` 改一条活动 |
 | `POST /journals/:date/append` | 将 `{ content, heading? }` 追加到最新正文。每次明确追加都保留 |
 | `POST /notes/save` | 无 ID 时创建，允许空标题。页面编辑已有笔记时提交 ID、标题、正文和 `updatedAt`，可一并修改项目、标签、置顶。对已有笔记的 `append: true` 只追加正文 |
+| `GET /reports` | 可按 `kind`、`status`、`periodStart`、`periodEnd` 精确筛选，先筛选再按 `limit` 限制条数。整理前按类型和起止日查是否有唯一目标，无需读取 Git 时间线 |
 | `PATCH /reports/:id` | 提交 `updatedAt` 和修改字段。标题或正文修改与设置 `manuallyEdited` 在同一事务完成 |
 | `POST /reports/draft` | 直接提交标题、正文、类型和周期视作人工草稿，更新时带 `id` 和 `updatedAt`。沿用原依据和省略的建议。主会话通过[本轮取证与确认](12-mcp-tools.md)交给同一写入事务 |
 | `POST /reports/generate` | `{ kind, periodStart, periodEnd, projectIds?, templateId?, reportId?, updatedAt? }`。日报一天，周报周一至周日。指定目标时页面提交所见版本，覆盖人工稿前须确认。返回一份实际写入的报告 |

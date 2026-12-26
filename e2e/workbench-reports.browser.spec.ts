@@ -400,7 +400,7 @@ test('3A · 查找整理目标时工作志被补充，活动刷新不应取消�
   const date = '2033-08-01';
   await prepare(request, page, date);
   try {
-    const held = await holdReply(page, `${base}/day?date=${date}`);
+    const held = await holdReply(page, `${base}/reports?*periodStart=${date}*`);
     try {
       await button(page, '整理日报').click();
       await held.received;
@@ -650,6 +650,66 @@ test('复审 · 换模板等工作志期间换日再回来，不续跑离开的�
     await expect(page.getByText(draft.content, { exact: true })).toBeVisible();
     expect(requests).toEqual([]);
   } finally {
+    await clean(request, date);
+  }
+});
+
+test('01 · 跨项目活动仍在刷新时，按确切周期选稿，不等待时间线', async ({ page, request }) => {
+  const date = '2033-09-26';
+  await prepare(request, page, date);
+  const blocked = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
+  await page.route(`${base}/day?date=${date}`, async (route) => {
+    refresh.resolve();
+    await blocked.promise;
+    await route.continue();
+  });
+  try {
+    const draft = await manual(request, date, '审核中 H41');
+    await refresh.promise;
+    const requests: string[] = [];
+    page.on('request', (r) => {
+      if (r.url() === generateUrl) requests.push(r.url());
+    });
+    await button(page, '整理日报').click();
+    const dialog = page.getByRole('dialog', { name: '重新整理这份手改过的报告？' });
+    await expect(dialog).toContainText(draft.title);
+    await dialog.getByRole('button', { name: '取消' }).click();
+    expect(requests).toEqual([]);
+    expect(await read(request, draft.id)).toEqual(draft);
+  } finally {
+    blocked.resolve();
+    await clean(request, date);
+  }
+});
+
+test('11 · 首份日报保存后切日再返回，时间线没读完也能看到新稿，删除后不再展示', async ({ page, request }) => {
+  const date = '2033-10-03';
+  await prepare(request, page, date);
+  const gate = Promise.withResolvers<void>();
+  await page.route(`${base}/day?date=${date}`, async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  try {
+    await queueDocument(request, reply(date, '结算核验 L51', '仍需审核 L51'));
+    const saved = await generate(page, '整理日报');
+    const visible = page.getByText(saved.content, { exact: true });
+    await expect(visible).toBeVisible();
+    await button(page, '后一天').click();
+    await expect(visible).toBeHidden();
+    await button(page, '前一天').click();
+    await expect(visible).toBeVisible();
+    expect(await read(request, saved.id)).toEqual(saved);
+    await button(page, '报告').click();
+    await expect(visible).toBeVisible();
+    await more(page, '删除报告');
+    await expect(page.getByText('还没有报告，点右上角整理一份。')).toBeVisible();
+    await button(page, '今日').click();
+    await expect(page.getByPlaceholder('随手记下今天的进展')).toHaveValue(fact);
+    await expect(visible).toHaveCount(0);
+  } finally {
+    gate.resolve();
     await clean(request, date);
   }
 });

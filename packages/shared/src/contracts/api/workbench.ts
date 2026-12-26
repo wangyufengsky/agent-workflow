@@ -176,10 +176,14 @@ export const workbenchReportSchema = z.object({
 export type WorkbenchReportDTO = z.infer<typeof workbenchReportSchema>;
 
 export const listWorkbenchReportsQuerySchema = z.object({
+  periodStart: workbenchDateSchema.optional(),
+  periodEnd: workbenchDateSchema.optional(),
   kind: workbenchReportKindSchema.optional(),
   status: workbenchReportStatusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
 });
+
+export type ListWorkbenchReports = z.infer<typeof listWorkbenchReportsQuerySchema>;
 
 const reportTitle = z.string().trim().min(1).max(160);
 const reportBody = z.string().trim().min(1).max(100_000);

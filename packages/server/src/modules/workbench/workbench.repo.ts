@@ -1,4 +1,5 @@
 import type {
+  ListWorkbenchReports,
   WorkbenchEvidenceItemDTO,
   WorkbenchJournalDTO,
   WorkbenchNoteDTO,
@@ -118,6 +119,21 @@ function toTemplate(row: typeof templates.$inferSelect): StoredTemplateRow {
 }
 
 export function createWorkbenchRepo(db: Db) {
+  function reportRows({ kind, status, periodStart, periodEnd }: ListWorkbenchReports) {
+    return db
+      .select()
+      .from(reports)
+      .where(
+        and(
+          kind && eq(reports.kind, kind),
+          status && eq(reports.status, status),
+          periodStart === undefined ? undefined : eq(reports.periodStart, periodStart),
+          periodEnd === undefined ? undefined : eq(reports.periodEnd, periodEnd),
+        ),
+      )
+      .orderBy(desc(reports.periodEnd), desc(reports.updatedAt));
+  }
+
   return {
     latestEvidenceTime() {
       return db.get<{ at: number }>(sql`
@@ -322,33 +338,17 @@ export function createWorkbenchRepo(db: Db) {
       const row = db.select().from(reports).where(eq(reports.id, id)).get();
       return row ? toReport(row) : null;
     },
-    listReports(
-      filter: { kind?: string | undefined; status?: string | undefined; limit?: number | undefined } = {},
-    ): WorkbenchReportDTO[] {
-      const conds = [];
-      if (filter.kind) conds.push(eq(reports.kind, filter.kind as WorkbenchReportDTO['kind']));
-      if (filter.status) conds.push(eq(reports.status, filter.status as WorkbenchReportDTO['status']));
-      const limit = filter.limit ?? 100;
-      const query = conds.length
-        ? db
-            .select()
-            .from(reports)
-            .where(and(...conds))
-            .orderBy(desc(reports.periodEnd), desc(reports.updatedAt))
-            .limit(limit)
-        : db.select().from(reports).orderBy(desc(reports.periodEnd), desc(reports.updatedAt)).limit(limit);
-      return query.all().map(toReport);
-    },
-    listAllReports(): WorkbenchReportDTO[] {
-      return db.select().from(reports).orderBy(desc(reports.periodEnd), desc(reports.updatedAt)).all().map(toReport);
-    },
-    reportsByPeriod(kind: WorkbenchReportDTO['kind'], periodStart: string, periodEnd: string): WorkbenchReportDTO[] {
-      return db
-        .select()
-        .from(reports)
-        .where(and(eq(reports.kind, kind), eq(reports.periodStart, periodStart), eq(reports.periodEnd, periodEnd)))
+    listReports(filter: ListWorkbenchReports = {}): WorkbenchReportDTO[] {
+      return reportRows(filter)
+        .limit(filter.limit ?? 100)
         .all()
         .map(toReport);
+    },
+    listAllReports(): WorkbenchReportDTO[] {
+      return reportRows({}).all().map(toReport);
+    },
+    reportsByPeriod(kind: WorkbenchReportDTO['kind'], periodStart: string, periodEnd: string): WorkbenchReportDTO[] {
+      return reportRows({ kind, periodStart, periodEnd }).all().map(toReport);
     },
     insertReport(row: WorkbenchReportDTO): WorkbenchReportDTO {
       db.insert(reports)

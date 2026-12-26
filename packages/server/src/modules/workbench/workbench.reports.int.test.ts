@@ -390,3 +390,40 @@ it('3A · 作者日期更早的提交按实际提交时间发现，定时归纳�
   await t.app.services.workbench.generateScheduledReport(daily);
   expect(prompt).toHaveBeenCalledTimes(1);
 });
+
+it('01 · 报告列表在截取条数之前按类型和两个周期边界精确选稿', async () => {
+  const { t } = await setup();
+  const save = async (periodStart: string, periodEnd: string, title: string) =>
+    (
+      await t.call(saveWorkbenchReportDraftOp, {
+        kind: 'custom',
+        periodStart,
+        periodEnd,
+        title,
+        content,
+      })
+    ).body;
+  const start = '2026-12-20';
+  const exact = await save(start, date, '本期需核实');
+  await save(start, '2026-12-28', '同一天开始');
+  await save('2026-12-23', date, '同一天结束');
+  const filter = { kind: 'custom', periodStart: start, periodEnd: date, limit: 1 } as const;
+  const listed = await t.call(listWorkbenchReportsOp, filter);
+  expect(listed.status).toBe(200);
+  expect(listed.body.items).toEqual([exact]);
+});
+
+it('3A · 活动读取期间完成待办，时间线和待办列表应显示同一进度', async () => {
+  const { t } = await setup();
+  const { project } = await addProject(t);
+  const bench = t.app.services.workbench;
+  const original = bench.upsertTodo({ date, projectId: project.id, title: '核对部署' });
+  const reading = bench.getDay(date);
+  const done = bench.upsertTodo({ id: original.id, status: 'done' });
+  const [before, after] = await Promise.all([reading, bench.getDay(date)]);
+  const key = `todo:${original.id}`;
+  expect(before.todos).toEqual([original]);
+  expect(before.activity.items.some((item) => item.key === key)).toBe(false);
+  expect(after.todos).toEqual([done]);
+  expect(after.activity.items.some((item) => item.key === key)).toBe(true);
+});

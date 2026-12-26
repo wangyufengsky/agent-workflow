@@ -29,8 +29,7 @@ import {
   upsertWorkbenchTodoOp,
   type WorkbenchNoteDTO,
   type WorkbenchReportDTO,
-  type WorkbenchReportKind,
-  WorkbenchTemplateKind,
+  WorkbenchReportKind,
 } from '@aw/shared';
 import {
   type QueryClient,
@@ -227,8 +226,10 @@ export function useReportTarget(prepare: RefObject<PrepareReport | null>) {
         if (!ready) return;
       }
       if (target) return target;
-      const day = await callOperation(getWorkbenchDayOp, { date: input.periodStart });
-      return input.kind === WorkbenchTemplateKind.Weekly ? day.latestWeeklyReport : day.latestDailyReport;
+      // 先确认是否只有一份。多份时仍由整理操作返回全部候选 ID，选稿不读取整天的活动。
+      const { kind, periodStart, periodEnd } = input;
+      const { items } = await callOperation(listWorkbenchReportsOp, { kind, periodStart, periodEnd, limit: 2 });
+      return items.length === 1 ? items[0] : null;
     },
   });
 }
@@ -236,9 +237,18 @@ export function useReportTarget(prepare: RefObject<PrepareReport | null>) {
 export function useGenerateReport() {
   // 整理被拒没有写入，立即显示原因或选稿框，不等待活动重新汇集。
   const { onSuccess } = useSavedReport();
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: GenerateWorkbenchReport) => callOperation(generateWorkbenchReportOp, input),
-    onSuccess,
+    onSuccess(report, input) {
+      // 未指定 ID 的首次整理成功后，当天有唯一目标。切日返回不必等时间线才能看到这份新稿。
+      if (report.kind === WorkbenchReportKind.Daily && !input.reportId) {
+        qc.setQueryData(workbenchDayQuery(report.periodStart).queryKey, (day) =>
+          day && !day.latestDailyReport ? { ...day, latestDailyReport: report } : day,
+        );
+      }
+      onSuccess(report);
+    },
   });
 }
 
@@ -317,10 +327,19 @@ export function useReopenReport() {
 }
 
 export function useDeleteReport(onDelete: (id: string) => void) {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
   return useMutation({
-    mutationFn: (id: string) => callOperation(deleteWorkbenchReportOp, { id }),
-    onSuccess: (_result, id) => {
+    mutationFn: ({ id }: WorkbenchReportDTO) => callOperation(deleteWorkbenchReportOp, { id }),
+    onSuccess: async (_result, { id, kind, periodStart }) => {
+      if (kind === WorkbenchReportKind.Daily) {
+        // 报告页删除后，未显示的今日页可能仍在读取旧卡片。
+        const { queryKey } = workbenchDayQuery(periodStart);
+        await qc.cancelQueries({ queryKey });
+        qc.setQueryData(queryKey, (day) =>
+          day?.latestDailyReport?.id === id ? { ...day, latestDailyReport: null } : day,
+        );
+      }
       onDelete(id);
       return invalidate();
     },

@@ -261,7 +261,7 @@ function ReportEditor({
                 label: C.deleteReport,
                 danger: true,
                 disabled: finalizeReport.pending,
-                onSelect: () => deleteReport.mutate(current.id),
+                onSelect: () => deleteReport.mutate(current),
               },
             ]}
           />
