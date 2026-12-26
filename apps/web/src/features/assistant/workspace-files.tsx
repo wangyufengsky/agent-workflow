@@ -1,7 +1,13 @@
-import { type AssistantConversationDTO, ATTACHMENTS_PER_INPUT_MAX, ErrorCode, type WorkspaceFile } from '@aw/shared';
+import {
+  type AssistantConversationDTO,
+  ATTACHMENT_BYTES_MAX,
+  ATTACHMENTS_PER_INPUT_MAX,
+  ErrorCode,
+  type WorkspaceFile,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError } from '../../api/client.ts';
+import { ApiError, getImageDataUrl } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
@@ -10,14 +16,15 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
-import { assistantFilesQuery } from './assistant.queries.ts';
+import { assistantFilesQuery, assistantFileUrl } from './assistant.queries.ts';
 import {
   getCachedWorkspaceHighlight,
   type HighlightLine,
   highlightWorkspaceFile,
   isMarkdownFile,
 } from './code-highlight.ts';
-import { OfficeContent, officeKind } from './file-card.tsx';
+import { OfficeContent } from './file-card.tsx';
+import { imageType, officeKind } from './file-display.ts';
 import { type FileRoot, generated, portablePath, repositoryRoot, rootKey } from './file-scope.ts';
 import { FileTree } from './file-tree.tsx';
 import s from './workspace.module.css';
@@ -232,6 +239,22 @@ function Code({
   );
 }
 
+function OutputImage({ id, path, mime, size }: { id: string; path: string; mime: string; size: number }) {
+  const image = useQuery({
+    queryKey: ['workspace', id, generated.source, 'file', path, 'image'],
+    queryFn: () => getImageDataUrl(assistantFileUrl(id, path), mime),
+    enabled: size <= ATTACHMENT_BYTES_MAX,
+  });
+  if (size > ATTACHMENT_BYTES_MAX) return <p className="hint">{C.large(size)}</p>;
+  if (image.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
+  if (image.isError) return <ErrorState error={image.error} />;
+  return (
+    <div className={s.scroll}>
+      <img className={s.outputImage} src={image.data} alt={path} />
+    </div>
+  );
+}
+
 function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path: string }) {
   const office = 'source' in root && officeKind(path);
   const markdown = isMarkdownFile(path);
@@ -245,15 +268,14 @@ function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path
     if (markdown && position) setModeByPath({ key: fileKey, mode: 'source' });
   }, [markdown, position, fileKey]);
 
-  const result = useQuery({ ...previewQuery(c.id, root, path), enabled: !office });
+  const mime = 'source' in root && imageType(path);
+  const result = useQuery({ ...previewQuery(c.id, root, path), enabled: !office && !mime });
   const projects = useQuery({ ...projectsQuery, enabled: 'projectId' in root });
   const files = useQuery({ ...assistantFilesQuery(c.id), enabled: 'source' in root });
   const base =
     'projectId' in root ? projects.data?.find((p) => p.id === root.projectId)?.repoPath : c.workspace?.directory;
-  const absolute =
-    'source' in root
-      ? files.data?.find((f) => portablePath(f.path) === path)?.absolutePath
-      : base && portablePath(base) + '/' + path;
+  const output = files.data?.find((f) => portablePath(f.path) === path);
+  const absolute = 'source' in root ? output?.absolutePath : base && portablePath(base) + '/' + path;
   const reveal = window.aw;
   return (
     <>
@@ -281,7 +303,7 @@ function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path
             {C.showDiff}
           </button>
         )}
-        {reveal && absolute && (result.isSuccess || office) && (
+        {reveal && absolute && (result.isSuccess || office || mime) && (
           <button type="button" className="btn sm" onClick={() => void reveal.revealInFinder(absolute)}>
             {C.show}
           </button>
@@ -318,6 +340,14 @@ function Preview({ conversation: c, root, path }: Props & { root: FileRoot; path
         <div className={s.scroll}>
           <OfficeContent conversationId={c.id} path={path} />
         </div>
+      ) : mime ? (
+        output ? (
+          <OutputImage id={c.id} path={path} mime={mime} size={output.size} />
+        ) : files.isError ? (
+          <ErrorState error={files.error} />
+        ) : (
+          <p className="hint">{files.isPending ? COMMON_COPY.loading : C.missing}</p>
+        )
       ) : result.isPending ? (
         <p className="hint">{COMMON_COPY.loading}</p>
       ) : result.isError ? (

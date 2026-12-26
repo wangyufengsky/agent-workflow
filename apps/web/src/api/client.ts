@@ -58,13 +58,13 @@ export async function getBlob(url: string): Promise<Blob> {
 }
 
 /** 图片通过带认证的 API 读取后，才能交给不支持自定义请求头的 img。 */
-export async function getImageDataUrl(url: string): Promise<string> {
+export async function getImageDataUrl(url: string, mime?: string): Promise<string> {
   const blob = await getBlob(url);
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
+    reader.readAsDataURL(mime ? blob.slice(0, blob.size, mime) : blob);
   });
 }
 

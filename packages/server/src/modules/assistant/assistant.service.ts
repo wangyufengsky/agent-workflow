@@ -109,7 +109,7 @@ import { prepareDelivery } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
-import { createConversationFiles } from './assistant.output-files.ts';
+import { createConversationFiles, type OutputWatch } from './assistant.output-files.ts';
 import { AssistantPermissions, type PermissionTurn } from './assistant.permissions.ts';
 import { renderTurnPrompt } from './assistant.prompt.ts';
 import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
@@ -205,6 +205,7 @@ type Turn = PeerTurn &
     consumeInput?: () => void;
     id: number;
     outcome: TurnOutcome | null;
+    outputs?: { attached: Set<string>; watch: OutputWatch };
   };
 
 /** What we keep about a conversation while the app runs; lost on restart like the session's turn (D46). */
@@ -227,8 +228,6 @@ type Live = {
   turn: Turn | null;
   view: SessionView;
   permissions: AssistantPermissions;
-  /** 本轮已经展示过的文件，同一轮的连续写入只展示一张卡片。 */
-  attached: Set<string>;
   /** Where the user was at their last message; told to the model with messages the app sends. */
   page: AssistantPageRef | undefined;
 };
@@ -287,7 +286,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         turn: null,
         view: createSessionView(),
         permissions: new AssistantPermissions(id, deps, permissionSession),
-        attached: new Set(),
         page: undefined,
       };
       live.set(id, state);
@@ -923,6 +921,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const startExecution = () => {
       verifyReferences?.();
       selected?.checkVersion();
+      turn.outputs = { attached: new Set(), watch: conversationFiles.watchOutputs(id) };
       const startSeq = unit.transact(() => {
         const seq = input.source === 'user' ? input.show() : turn.firstSeq;
         if (turn.checkout && (input.source === 'user' || turn.autoHop))
@@ -931,7 +930,6 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       });
       if (input.source === 'user') {
         turn.sourceSeq = startSeq;
-        state.attached.clear();
         state.page = page;
       }
     };
@@ -1044,6 +1042,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   let onTurnEnd: (id: string, status: AssistantTurnStatus, turn: PeerTurn, reason?: string) => void;
   function finishTurn(id: string, event: AssistantTurnEvent, reason?: string) {
     const state = liveOf(id);
+    // bash、内嵌命令及其他脚本不一定报告写事件。轮末一次收齐，避免每条只读命令都遍历文件。
+    if (!state.deleting && state.turn?.outputs) recordFiles(id, state.turn.outputs.watch.changes());
     // 回合终态、委派结果与给父会话的待投递消息一起落库。
     unit.transact(() => {
       const status = usage.finish(id, event);
@@ -1193,15 +1193,26 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     repo.enqueueMessage(id, text, clock.now(), confirmationId ? { kind: 'wake', confirmationId } : undefined);
   }
 
-  /** A file the assistant wrote with an app tool: a card in the message stream, like one its own tools wrote. */
+  /** 原生编辑和 Office 工具即时展示。轮末只追加尚未展示的文件，保留原卡片上的处理记录。 */
+  function recordFiles(
+    id: string,
+    files: Extract<NewTranscriptEntry, { kind: typeof TranscriptEntryKind.Attachment }>['data'][],
+  ) {
+    const outputs = live.get(id)?.turn?.outputs;
+    const entries: NewTranscriptEntry[] = [];
+    for (const file of files) {
+      if (outputs) {
+        if (outputs.attached.has(file.path)) continue;
+        outputs.attached.add(file.path);
+        if (outputs.watch.existed(file.path)) file.updated = true;
+      }
+      entries.push({ kind: TranscriptEntryKind.Attachment, data: file });
+    }
+    if (entries.length) record(get(id), entries);
+  }
+
   function recordFile(id: string, path: string, lost: readonly OfficeLossItem[], excel?: ExcelReceipt): void {
-    live.get(id)?.attached.add(path);
-    record(get(id), [
-      {
-        kind: TranscriptEntryKind.Attachment,
-        data: { path, ...(lost.length ? { lost: [...lost] } : {}), ...(excel ? { excel } : {}) },
-      },
-    ]);
+    recordFiles(id, [{ path, ...(lost.length ? { lost: [...lost] } : {}), ...(excel ? { excel } : {}) }]);
   }
 
   function onToolEvent(
@@ -1209,11 +1220,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state: Live,
     event: Extract<OpencodeEvent, { type: typeof OpencodeEventType.Tool }>,
   ): void {
-    if (c.workspaceId !== null) return;
-    const path = conversationFiles.nativeOutput(c.id, event);
-    if (path === undefined || state.attached.has(path)) return;
-    state.attached.add(path);
-    record(c, [{ kind: TranscriptEntryKind.Attachment, data: { path } }]);
+    const turn = state.turn;
+    if (!turn) return;
+    const path = conversationFiles.nativeOutput(c.id, turn.directory, event);
+    if (path !== undefined && usage.ownsActiveMessage(c.id, event.messageId)) recordFile(c.id, path, []);
   }
 
   function onRuntimeLost(): void {
@@ -1535,12 +1545,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           if (current.workspaceId && development.writes.holder(turn.directory) !== c.id)
             throw new AppError(ErrorCode.AssistantWorkspaceBusy, 'Script no longer owns the development workspace');
         },
-        // 脚本没有原生 write 事件。只检查会话文件，获准执行后再取基准。
+        // Skill 获准后单独取基准，只立即发布这次脚本产生的文件。
         watchOutputs() {
-          const changes = conversationFiles.watchOutputs(c.id);
-          return () => {
-            for (const path of changes()) if (!state.attached.has(path)) recordFile(c.id, path, []);
-          };
+          const watch = conversationFiles.watchOutputs(c.id);
+          return () => recordFiles(c.id, watch.changes());
         },
       },
     };

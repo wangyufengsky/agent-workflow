@@ -68,7 +68,7 @@ export function FileLink({
     <a
       href={ROUTES.home + '?conversation=' + encodeURIComponent(id)}
       className={styles.browserLink}
-      title={ambiguous ? C.choosePath : (target.absolute ?? target.path)}
+      title={attachment ? C.previewFile : ambiguous ? C.choosePath : (target.absolute ?? target.path)}
       aria-description={ambiguous ? C.choosePath : C.previewFile}
       onClick={(event) => {
         event.preventDefault();

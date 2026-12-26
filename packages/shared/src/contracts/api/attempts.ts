@@ -136,6 +136,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
     kind: z.literal(TranscriptEntryKind.Attachment),
     data: z.object({
       path: z.string(),
+      updated: z.literal(true).optional(),
       lost: z.array(officeLossSchema).optional(),
       excel: excelReceiptSchema.optional(),
     }),

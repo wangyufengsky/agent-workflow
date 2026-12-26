@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -337,10 +337,26 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     const card = messages.getByLabel('助手生成的文件');
     await expect(card).toContainText('report.txt');
     const output = join(root, '交付 报告.txt');
-    await app.evaluate(({ dialog }, filePath) => {
+    // 在系统边界截获路径，避免测试启动本机的默认编辑器。
+    const actions = await app.evaluateHandle(({ dialog, shell }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+      const paths: string[] = [];
+      shell.openPath = async (path) => {
+        paths.push(`open:${path}`);
+        return '';
+      };
+      shell.showItemInFolder = (path) => {
+        paths.push(`reveal:${path}`);
+      };
+      return paths;
     }, output);
-    await card.getByRole('button', { name: '另存为…' }).click();
+    await card.getByRole('button', { name: '系统打开' }).click();
+    await card.getByRole('button', { name: '在文件夹中显示' }).click();
+    await expect(card.getByRole('button', { name: '系统打开' })).toBeEnabled();
+    const [originalReport] = report().map((path) => realpathSync(path));
+    expect(await actions.jsonValue()).toEqual([`open:${originalReport}`, `reveal:${originalReport}`]);
+    await actions.dispose();
+    await card.getByRole('button', { name: '下载', exact: true }).click();
     await expect(page.getByText(output, { exact: false })).toBeVisible();
     expect(readFileSync(output, 'utf8')).toBe('审查结果：INSTRUCTIONS_OK');
     expect(models).toEqual(['review', 'chat']);

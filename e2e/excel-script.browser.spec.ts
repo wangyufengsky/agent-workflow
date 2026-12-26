@@ -92,7 +92,7 @@ test('宽表按 AC 和 BD 比较写 EF，首轮隐私选择生效，下载并用
   for (const cell of ['EF2 = 差异', 'EF3 = 保留', 'EF4 = 匹配']) await expect(preview).toContainText(cell);
   await preview.getByRole('button', { name: '关闭' }).click();
   const download = page.waitForEvent('download');
-  await card.getByRole('button', { name: '另存为…' }).click();
+  await card.getByRole('button', { name: '下载', exact: true }).click();
   const savedFile = await download;
   expect(savedFile.suggestedFilename()).toBe('核对.xlsx');
   const copy = newWorkbook();

@@ -96,6 +96,13 @@ fieldset.tools {
   font-size: var(--fs-md);
   margin: var(--s-4) 0 var(--s-2);
 }
+.outputImage {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin-inline: auto;
+  object-fit: contain;
+}
 .summary {
   margin: 0 0 var(--s-3);
   display: grid;

@@ -1,9 +1,10 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings, queueAssistantTurn } from './helpers.ts';
+import { inspectPage } from './walkthrough.ts';
 
 async function send(page: Page, message: string) {
   const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
@@ -34,6 +35,95 @@ test('未选项目的对话从正文和文件卡片进入同一预览，定位�
   await expect(messages.getByTestId('assistant-action')).not.toHaveAttribute('open', '');
   await messages.locator('code').getByRole('link', { name: '报告.md', exact: true }).click();
   await expect(page.getByRole('tab', { name: '报告.md' })).toHaveCount(1);
+});
+
+test('连续生成的文档可展开、在工作台查看并下载原文，图片按需预览', async ({ page, request }, info) => {
+  const files = [
+    ['报告.md', '# 汇总'],
+    ['说明.txt', '三份样本'],
+    ['明细.csv', '名称,数量\n样本,3'],
+    ['预览.html', '<h1>本轮结论</h1>'],
+  ] as const;
+  await queueAssistantTurn(request, [
+    ...files.map(([file, content]) => ({ type: 'edit' as const, file, content })),
+    {
+      type: 'edit',
+      file: '图例.svg',
+      content: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><circle cx="15" cy="15" r="10"/></svg>',
+    },
+    { type: 'text', text: '材料已备好。' },
+  ]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?assistant=true');
+  const messages = await send(page, '整理一组材料');
+  await expect(messages).toContainText('材料已备好。');
+  const cards = messages.getByRole('region', { name: '助手生成的文件' });
+  const toggle = messages.getByRole('button', { name: /本轮生成 5 个文件/ });
+  await expect(cards).toHaveCount(2);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(messages).toContainText(/材料已备好。.*本轮生成 5 个文件/s);
+  await toggle.click();
+  await expect(cards).toHaveCount(5);
+  for (const [name, content] of files) {
+    const card = cards.filter({ hasText: name });
+    await card.getByRole('button', { name: '在工作台打开' }).click();
+    await expect(page.getByLabel('文件预览', { exact: true })).toHaveValue(content);
+    const download = page.waitForEvent('download');
+    await card.getByRole('button', { name: '下载', exact: true }).click();
+    const saved = await download;
+    expect(saved.suggestedFilename()).toBe(name);
+    expect(await readFile(await saved.path(), 'utf8')).toBe(content);
+    if (name !== '报告.md') await page.getByRole('button', { name: `关闭标签 ${name}` }).click();
+  }
+  await cards.filter({ hasText: '图例.svg' }).getByRole('button', { name: '在工作台打开' }).click();
+  const image = page.getByRole('img', { name: '图例.svg' });
+  await expect(image).toBeVisible();
+  await image.evaluate((element: HTMLImageElement) => element.decode());
+  await page.getByRole('tab', { name: '报告.md' }).click();
+  await expect(page.getByRole('heading', { name: '汇总', exact: true })).toBeVisible();
+  await toggle.click();
+  await expect(cards).toHaveCount(2);
+  for (const theme of ['default', 'codex']) {
+    await patchSettings(request, { 'ui.theme': theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await cards.first().scrollIntoViewIfNeeded();
+    const report = await inspectPage(page);
+    expect(report.contrast).toEqual([]);
+    expect(report.overflow).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`outputs-${theme}.png`), animations: 'disabled' });
+  }
+});
+
+test('再次写入刷新已打开的文件和大小，移除后旧卡片不可操作', async ({ page, request }) => {
+  const file = '进度.txt';
+  await queueAssistantTurn(request, [{ type: 'edit', file, content: 'draft' }]);
+  await page.goto('/?assistant=true');
+  const messages = await send(page, '整理进度');
+  const cards = messages.getByRole('region', { name: '助手生成的文件' });
+  const open = cards.getByRole('button', { name: '在工作台打开' });
+  await open.click();
+  const preview = page.getByLabel('文件预览', { exact: true });
+  await expect(preview).toHaveValue('draft');
+  await queueAssistantTurn(request, [
+    { type: 'edit', file, content: 'revise' },
+    { type: 'edit', file, content: 'published' },
+  ]);
+  await send(page, '修订进度');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.last()).toContainText('已更新');
+  await expect(cards.last()).toContainText('9 B');
+  await expect(preview).toHaveValue('published');
+  const id = new URL(page.url()).searchParams.get('conversation');
+  const response = await request.get(`${API_BASE}/assistant/conversations/${id}/files`, { headers: AUTH });
+  await expect(response).toBeOK();
+  const { items } = await response.json();
+  expect(items.map((item: { path: string }) => item.path)).toEqual([file]);
+  await unlink(items[0].absolutePath);
+  await page.reload();
+  await expect(cards.getByText('文件已移除')).toHaveCount(2);
+  await expect(open.first()).toBeDisabled();
+  await expect(cards.last().getByRole('button', { name: '下载' })).toBeDisabled();
+  await expect(cards.getByRole('link')).toHaveCount(0);
 });
 
 test('普通对话区分对话文件和只读项目目录，同名时按路径选择，展开并标出文件位置', async ({ page, request }, info) => {
