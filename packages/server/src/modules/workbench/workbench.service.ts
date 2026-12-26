@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   AppError,
+  type ArrangeWorkbenchTomorrow,
   BUILTIN_WORKBENCH_TEMPLATES,
   ErrorCode,
   type GenerateWorkbenchReport,
@@ -31,6 +32,7 @@ import {
   WorkbenchTodoStatus,
   workbenchReportMachine,
   workbenchTodoMachine,
+  workbenchTodoTitleSchema,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -45,6 +47,7 @@ import { buildExportFiles, writeExportFiles } from './workbench.export.ts';
 import { createWorkbenchRepo } from './workbench.repo.ts';
 import {
   canSchedule,
+  checkManualSuggestions,
   checkPeriod,
   checkTarget,
   confirmedReport,
@@ -278,7 +281,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         // 主动新写的手稿可以同名同日，生成中的首份稿必须仍无当期目标。
         if (!data.manuallyEdited && repo.reportsByPeriod(data.kind, data.periodStart, data.periodEnd).length)
           throw new AppError(ErrorCode.WorkbenchEditConflict, 'A report has been created during generation');
-        const now = deps.clock.now();
+        const now = data.manuallyEdited ? factTime('write') : deps.clock.now();
         saved = repo.insertReport({
           ...data,
           id: randomUUID(),
@@ -337,8 +340,12 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       });
     },
 
+    getTodo: repo.getTodo,
+    getNote: repo.getNote,
+
     listTodos(
       filter: {
+        ids?: string[] | undefined;
         date?: string | undefined;
         from?: string | undefined;
         to?: string | undefined;
@@ -364,12 +371,13 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       return deps.unit.transact(() => {
         const now = factTime('write');
         if (!input.id) {
-          if (!input.title) throw new AppError(ErrorCode.ValidationFailed, 'Todo title is required when creating');
+          const title = workbenchTodoTitleSchema.safeParse(input.title);
+          if (!title.success) throw new AppError(ErrorCode.ValidationFailed, 'Invalid todo title', { field: 'title' });
           const status = input.status ?? WorkbenchTodoStatus.Todo;
           const row = repo.insertTodo({
             id: randomUUID(),
             date: input.date ?? service.todayDate(),
-            title: input.title,
+            title: title.data,
             note: input.note ?? '',
             status,
             priority: input.priority ?? WorkbenchTodoPriority.Normal,
@@ -417,20 +425,26 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
 
     carryOverTodos(input: { ids: string[]; targetDate: string }): WorkbenchTodoDTO[] {
       return deps.unit.transact(() => {
-        const now = factTime('write');
         const result: WorkbenchTodoDTO[] = [];
-        for (const id of input.ids) {
+        let moved = false;
+        for (const id of new Set(input.ids)) {
           const current = repo.getTodo(id);
           if (!current) throw new AppError(ErrorCode.WorkbenchTodoNotFound, 'Todo not found', { id });
+          if (current.status === WorkbenchTodoStatus.Done || current.date >= input.targetDate) {
+            result.push(current);
+            continue;
+          }
+          const event = todoEventForStatus(current.status, WorkbenchTodoStatus.Todo);
           const updated = repo.updateTodo(id, {
             date: input.targetDate,
-            status: current.status === WorkbenchTodoStatus.Done ? WorkbenchTodoStatus.Done : WorkbenchTodoStatus.Todo,
+            status: event ? transition(workbenchTodoMachine, current.status, event) : current.status,
             sourceLabel: current.sourceLabel ?? '昨日顺延',
-            updatedAt: now,
+            updatedAt: factTime('write'),
           });
+          moved = true;
           result.push(updated);
         }
-        publishUpdated('todo', { date: input.targetDate });
+        if (moved) publishUpdated('todo', { date: input.targetDate });
         return result;
       });
     },
@@ -443,7 +457,12 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
     },
 
     listNotes(
-      filter: { projectId?: string | undefined; tag?: string | undefined; pinnedOnly?: boolean | undefined } = {},
+      filter: {
+        id?: string | undefined;
+        projectId?: string | undefined;
+        tag?: string | undefined;
+        pinnedOnly?: boolean | undefined;
+      } = {},
     ): WorkbenchNoteDTO[] {
       return repo.listNotes(filter);
     },
@@ -638,6 +657,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       }
       if (input.evidenceKeys || input.projectIds)
         throw new AppError(ErrorCode.ValidationFailed, 'Use workbench activity to prepare a report with references');
+      checkManualSuggestions(repo, input, current, input.tomorrowSuggestions);
       const template = reportTemplate(input.kind, input.templateId ?? current?.templateId);
       return writeDraft(
         {
@@ -659,10 +679,40 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
       );
     },
 
+    arrangeTomorrow({ id, updatedAt, positions }: ArrangeWorkbenchTomorrow): WorkbenchReportDTO {
+      return deps.unit.transact(() => {
+        const report = getReport(id);
+        if (updatedAt !== report.updatedAt)
+          throw new AppError(ErrorCode.WorkbenchEditConflict, 'Choose from the current suggestions', { report });
+        if (report.kind !== WorkbenchReportKind.Daily)
+          throw new AppError(ErrorCode.ValidationFailed, 'Only a daily report can schedule tomorrow');
+        const targetDate = shiftDate(report.periodEnd, 1);
+        const suggestions = [...report.tomorrowSuggestions];
+        const ids: string[] = [];
+        const create: { position: number; text: string }[] = [];
+        for (const position of new Set(positions)) {
+          const item = suggestions[position];
+          if (!item) throw new AppError(ErrorCode.ValidationFailed, 'Unknown suggestion position');
+          if (item.todoId) ids.push(item.todoId);
+          else create.push({ position, text: item.text });
+        }
+        if (ids.length) service.carryOverTodos({ ids, targetDate });
+        if (!create.length) return report;
+        for (const { position, text } of create) {
+          const todo = service.upsertTodo({ date: targetDate, title: text, sourceLabel: '日报安排' });
+          suggestions[position] = { text, todoId: todo.id };
+        }
+        const saved = repo.updateReport(id, { tomorrowSuggestions: suggestions, updatedAt: nextUpdate(report) });
+        publishUpdated('report', { id });
+        return saved;
+      });
+    },
+
     updateReport({ id, updatedAt, ...patch }: UpdateWorkbenchReport): WorkbenchReportDTO {
       return deps.unit.transact(() => {
         const current = assertEditableReport(id);
         assertVersion(current, updatedAt);
+        checkManualSuggestions(repo, current, current, patch.tomorrowSuggestions);
         const updated = repo.updateReport(id, {
           ...(patch.title === undefined ? {} : { title: patch.title }),
           ...(patch.content === undefined ? {} : { content: patch.content }),

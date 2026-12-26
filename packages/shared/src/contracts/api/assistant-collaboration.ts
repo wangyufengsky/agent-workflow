@@ -25,6 +25,8 @@ export const workReferenceSchema = z.discriminatedUnion('kind', [
     .refine((ref) => !ref.cite || !!ref.turnId, { path: ['turnId'], message: 'A citation requires its turn' }),
   z.strictObject({ kind: z.literal(EntityKind.Task), id: key, nodeId: key.optional() }),
   z.strictObject({ kind: z.literal('delegation'), id: key }),
+  z.strictObject({ kind: z.literal('todo'), id: key }),
+  z.strictObject({ kind: z.literal('note'), id: key }),
 ]);
 export type WorkReference = z.infer<typeof workReferenceSchema>;
 

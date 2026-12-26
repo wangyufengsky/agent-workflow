@@ -1,6 +1,7 @@
 import {
   AppError,
   AssistantTurnStatus,
+  assistantToolName,
   type CollaborationDTO,
   deckRunKindOf,
   deckStatusOf,
@@ -12,6 +13,8 @@ import {
   knowledgeLink,
   knowledgeTurnSchema,
   knowledgeTurnStatusOf,
+  listWorkbenchNotesOp,
+  listWorkbenchTodosOp,
   NodeStatus,
   questionPayloadSchema,
   slideContentSchema,
@@ -19,7 +22,10 @@ import {
 } from '@aw/shared';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
+import type { WorkbenchService } from '../workbench/index.ts';
+import { denied } from './assistant.collaboration-scope.ts';
 import { collaborationRepo, type Kind } from './assistant.collaboration-sources.repo.ts';
+import type { Conversation } from './assistant.repo.ts';
 
 type Source = { conversationId: string; seq: number | null };
 function positionOf(sources: Map<string, Source>, id: string) {
@@ -208,8 +214,71 @@ export function summary(item: RelatedWork) {
   }
 }
 
+type PersonalRef = Extract<WorkReference, { kind: 'todo' | 'note' }>;
+const personalRef = (ref: WorkReference): ref is PersonalRef => ref.kind === 'todo' || ref.kind === 'note';
+
+// 个人记录只按用户明选的 ID 读取。入队前检查一次，真正发出时再读原文。协作树不收录个人记录。
+export function resolveWorkReferences(
+  work: Reader,
+  id: string,
+  refs: WorkReference[],
+  scope: () => {
+    workbench: Pick<WorkbenchService, 'getTodo' | 'getNote'>;
+    conversation: Conversation;
+    allowed: (name: string) => boolean;
+  },
+) {
+  const related = readRelated(
+    work,
+    id,
+    refs.filter((ref) => !personalRef(ref)),
+  );
+  const personal = refs.filter(personalRef);
+  function read() {
+    if (!personal.length) return [];
+    const { conversation, allowed, workbench } = scope();
+    return personal.map(({ kind, id }) => {
+      const op = kind === 'todo' ? listWorkbenchTodosOp : listWorkbenchNotesOp;
+      if (!allowed(assistantToolName(op.id))) throw denied();
+      const value = kind === 'todo' ? workbench.getTodo(id) : workbench.getNote(id);
+      if (!value)
+        throw new AppError(
+          kind === 'todo' ? ErrorCode.WorkbenchTodoNotFound : ErrorCode.WorkbenchNoteNotFound,
+          'Selected record not found',
+          { id },
+        );
+      if (conversation.archived || conversation.projectId !== value.projectId)
+        throw new AppError(
+          ErrorCode.AssistantTransferChanged,
+          'Choose an active main conversation in the same project',
+        );
+      return { kind, ...value };
+    });
+  }
+  const links = read().flatMap((item) =>
+    'linkedConversationId' in item && item.linkedConversationId !== id
+      ? [{ id: item.id, previous: item.linkedConversationId }]
+      : [],
+  );
+  function prepare() {
+    const selected = read();
+    const records = selected.values();
+    const existing = related.values();
+    return {
+      items: refs.map((ref) => (personalRef(ref) ? records.next().value : existing.next().value)),
+      // 正文已参与本轮长度预算。准备期间又改动或删除时，不能带着旧资料发出消息。
+      verify() {
+        if (read().some((item, index) => item.updatedAt !== selected[index]?.updatedAt))
+          throw new AppError(ErrorCode.AssistantTransferChanged, 'Selected record changed during preparation');
+      },
+    };
+  }
+  return { links, prepare };
+}
+
 // 原文只进入本次模型请求。历史记录保留用户选择的位置，不能把刷新后的标题或其他会话的摘录当作授权。
-export function resolveWorkReferences(work: Reader, id: string, refs: WorkReference[]) {
+function readRelated(work: Reader, id: string, refs: Exclude<WorkReference, PersonalRef>[]) {
+  if (!refs.length) return [];
   const items = new Map(work.list(work.visibleFamily(id)).map((item) => [`${item.kind}:${item.id}`, item]));
   const selected = refs.map((ref) => {
     const item = items.get(`${ref.kind}:${ref.id}`);

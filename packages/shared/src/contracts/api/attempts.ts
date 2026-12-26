@@ -68,7 +68,12 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
       workRefs: z.array(workReferenceSchema).optional(),
     }),
   }),
-  z.object({ ...part, kind: z.literal(TranscriptEntryKind.Text), data: piece }),
+  z.object({
+    ...part,
+    kind: z.literal(TranscriptEntryKind.Text),
+    sourceSeq: z.int().positive().optional(),
+    data: piece,
+  }),
   z.object({ ...part, kind: z.literal(TranscriptEntryKind.Reasoning), data: piece }),
   z.object({
     ...entry,

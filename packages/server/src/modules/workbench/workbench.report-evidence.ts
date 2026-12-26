@@ -69,12 +69,14 @@ export function hasNewEvidence(
   journals: WorkbenchJournalDTO[],
 ) {
   if (current.status === WorkbenchReportStatus.Finalized) return false;
-  // 历史手稿没有取证起点。仅提示时从上次人工修改算起，绝不据此允许定时重写。
-  const since = current.evidenceAt ?? (current.manuallyEdited ? current.updatedAt : null);
+  // 无取证起点的手稿只提示创建后的进展。安排待办也会改版本，不能用它清除提醒。
+  const since = current.evidenceAt ?? (current.manuallyEdited ? current.createdAt : null);
   if (since === null) return false;
   return (
     activity.items.some((item) => !item.excluded && item.at > since) ||
-    eligibleTodos(todos, journals).some((todo) => todo.updatedAt > since) ||
+    eligibleTodos(todos, journals).some(
+      (todo) => todo.date >= current.periodStart && todo.date <= current.periodEnd && todo.updatedAt > since,
+    ) ||
     journals.some((journal) => journal.updatedAt > since)
   );
 }
@@ -88,6 +90,44 @@ function eligibleTodos(todos: WorkbenchTodoDTO[], journals: WorkbenchJournalDTO[
   );
 }
 
+// 原报告已经关联的待办即使顺延到周期外，也要让模型看见它的实际 ID、日期和状态。
+function reportTodos(
+  repo: WorkbenchRepo,
+  { periodStart, periodEnd }: Pick<WorkbenchReportDTO, 'periodStart' | 'periodEnd'>,
+  current: WorkbenchReportDTO | null,
+  journals: WorkbenchJournalDTO[],
+  projectIds: string[] = [],
+) {
+  const inPeriod = repo.listTodos({ from: periodStart, to: periodEnd });
+  const linked = current?.tomorrowSuggestions.flatMap((item) => (item.todoId ? [item.todoId] : [])) ?? [];
+  const additional = linked.length
+    ? repo.listTodos({ ids: linked }).filter((todo) => todo.date < periodStart || todo.date > periodEnd)
+    : [];
+  return eligibleTodos([...inPeriod, ...additional], journals, projectIds);
+}
+
+function checkSuggestionIds(
+  suggestions: WorkbenchReportDTO['tomorrowSuggestions'],
+  todos: WorkbenchTodoDTO[],
+  code: typeof ErrorCode.WorkbenchReportInvalid | typeof ErrorCode.ValidationFailed,
+) {
+  const ids = new Set(todos.map((todo) => todo.id));
+  for (const { todoId } of suggestions)
+    if (todoId && !ids.has(todoId))
+      throw new AppError(code, 'Suggestion must refer to a todo in the report evidence', { todoId });
+}
+
+export function checkManualSuggestions(
+  repo: WorkbenchRepo,
+  target: Pick<WorkbenchReportDTO, 'periodStart' | 'periodEnd'>,
+  current: WorkbenchReportDTO | null,
+  suggestions: WorkbenchReportDTO['tomorrowSuggestions'] | undefined,
+) {
+  if (!suggestions?.some((item) => item.todoId)) return;
+  const journals = repo.listJournalsInRange(target.periodStart, target.periodEnd);
+  checkSuggestionIds(suggestions, reportTodos(repo, target, current, journals), ErrorCode.ValidationFailed);
+}
+
 export function reportFacts(
   repo: WorkbenchRepo,
   input: GenerateWorkbenchReport,
@@ -97,7 +137,7 @@ export function reportFacts(
 ): WorkbenchReportFacts {
   const { kind, periodStart, periodEnd, projectIds = [] } = input;
   const journals = repo.listJournalsInRange(periodStart, periodEnd);
-  const todos = eligibleTodos(repo.listTodos({ from: periodStart, to: periodEnd }), journals, projectIds);
+  const todos = reportTodos(repo, input, current, journals, projectIds);
   return {
     kind,
     periodStart,
@@ -139,6 +179,7 @@ function references({ items, report }: ReportEvidence, keys: string[]) {
 
 export function prepareReport(evidence: ReportEvidence, output: WorkbenchReportResult): ReportWrite {
   const { kind, periodStart, periodEnd, current, template, evidenceAt } = evidence.report;
+  checkSuggestionIds(output.tomorrowSuggestions, evidence.report.todos, ErrorCode.WorkbenchReportInvalid);
   return {
     kind,
     periodStart,
@@ -174,9 +215,12 @@ export function prepareAssistantDraft(
       title: input.title,
       content: input.content,
       evidenceKeys: input.evidenceKeys,
-      tomorrowSuggestions: input.tomorrowSuggestions ?? report.current?.tomorrowSuggestions ?? [],
+      tomorrowSuggestions: input.tomorrowSuggestions ?? [],
     },
   );
+  // 只改正文时原样保存旧关联，已删除的原事项也不能因此变成未关联的新建议。
+  if (input.tomorrowSuggestions === undefined && report.current)
+    write.tomorrowSuggestions = report.current.tomorrowSuggestions;
   // 原稿标题随确认卡一起保留。写入时 confirmedReport 只取持久化字段，不把展示名称当目标。
   return report.current ? { originalTitle: report.current.title, ...write } : write;
 }

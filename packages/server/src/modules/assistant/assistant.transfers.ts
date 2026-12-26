@@ -40,12 +40,10 @@ export function selectedMessages(conversations: AssistantService, { id, seq }: P
   let before: number | undefined;
   do {
     const page = conversations.history(id, before);
-    if (
-      page.entries.some(
-        (e) => e.seq === seq && (e.kind === TranscriptEntryKind.UserMessage || e.kind === TranscriptEntryKind.Text),
-      )
-    )
-      return;
+    const entry = page.entries.find((e) => e.seq === seq);
+    if (entry?.kind === TranscriptEntryKind.UserMessage) return entry.seq;
+    // 转交仍定位原回复。只有回复明确记载了发起者时，才可沿用那条用户发言的待办。
+    if (entry?.kind === TranscriptEntryKind.Text) return entry.sourceSeq;
     before = page.before ?? undefined;
   } while (before !== undefined);
   throw changed();
@@ -135,18 +133,21 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
       const prior = repo.find(id, requestId);
       if (prior) return tasks.detail(prior);
       const target = { ...source, projectId: task.projectId, workflowId: task.workflowId };
-      selectedMessages(conversations, source);
+      const userSeq = selectedMessages(conversations, source);
       const { attachmentIds } = await prepareAssistantMessage(conversations, deps, {
         id,
         workspaceFiles,
         attachmentIds: task.attachmentIds,
       });
       const { ref, commit } = await baseline(target);
-      return tasks.create(
+      // 并发重放可返回另一请求已经创建的任务。仅真实创建者的回调能确定原消息。
+      let createdFrom: number | undefined;
+      const created = await tasks.create(
         { ...task, attachmentIds },
         (taskId) => {
           repo.add({ taskId, conversationId: id, seq: seq ?? conversations.nextTranscriptSeq(id), requestId });
           followups.insert(taskId, id, deps.clock.now());
+          createdFrom = userSeq;
           deps.unit.afterCommit(() => conversations.recordTransfer(id, taskId, repo.title(taskId), seq));
         },
         () => {
@@ -158,6 +159,8 @@ export function createTransferOperations(deps: Dependencies, conversations: Assi
           return { baseCommit: commit, skills: mergeSkills(bound, selected) };
         },
       );
+      conversations.linkTask(id, created, createdFrom);
+      return created;
     }),
   ];
 }

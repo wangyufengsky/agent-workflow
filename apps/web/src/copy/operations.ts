@@ -300,6 +300,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.workbench.deleteTemplate': '删除模板',
   'op.workbench.saveJournal': '保存工作志',
   'op.workbench.carryOverTodos': '顺延待办',
+  'op.workbench.arrangeTomorrow': '安排到明天',
   'op.workbench.updateReport': '编辑报告',
   'op.workbench.reopenReport': '退回草稿',
   'op.workbench.deleteReport': '删除报告',

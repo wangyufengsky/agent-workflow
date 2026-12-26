@@ -1,5 +1,6 @@
 import { type WorkbenchReportDTO, WorkbenchReportKind, WorkbenchTemplateKind } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -16,15 +17,23 @@ import { TodayView } from './today-view.tsx';
 import styles from './workbench.module.css';
 import { useSaveNote, workbenchTemplatesQuery } from './workbench.queries.ts';
 import { localTodayDate } from './workbench-date.ts';
+import { prepareMemory, prepareTemplate } from './workbench-handoff.tsx';
+import type { WorkbenchLocation } from './workbench-link.tsx';
 
 type Tab = 'today' | 'reports' | 'notes';
 
 export function WorkbenchPage() {
-  const [tab, setTab] = useState<Tab>('today');
-  const [date, setDate] = useState(localTodayDate);
+  const target = useRouterState({ select: (s) => s.location.state.workbenchRecord });
+  const visit = useRouterState({ select: (s) => s.location.state.assistantReturn });
+  return <Workbench key={visit} target={target} />;
+}
+
+function Workbench({ target }: { target: WorkbenchLocation | undefined }) {
+  const [tab, setTab] = useState<Tab>(target?.kind === 'note' ? 'notes' : 'today');
+  const [date, setDate] = useState(() => (target?.kind === 'todo' ? target.date : localTodayDate()));
   const [timelineOpen, setTimelineOpen] = useState(true);
   const [selection, setSelection] = useState<ReportSelection>({ kind: undefined, id: null });
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(target?.kind === 'note' ? target.id : null);
   const [dailyId, setDailyId] = useState<string | null>();
   const [captureOpen, setCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -42,12 +51,6 @@ export function WorkbenchPage() {
   }, []);
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
-
-  function openAssistantWithPrompt(prompt: string) {
-    void navigator.clipboard?.writeText(prompt);
-    useUiStore.setState({ assistantOpen: true });
-    showToast('已打开主 Agent 并复制指令，粘贴发送即可');
-  }
 
   function selectReport(kind: WorkbenchReportKind | undefined, report?: WorkbenchReportDTO) {
     setSelection({ kind, id: report?.id ?? null });
@@ -130,7 +133,10 @@ export function WorkbenchPage() {
           className="icon-btn"
           aria-label={C.openAssistant}
           title={C.openAssistant}
-          onClick={() => useUiStore.setState((s) => ({ assistantOpen: !s.assistantOpen }))}
+          onClick={() => {
+            const ui = useUiStore.getState();
+            ui.setAssistantOpen(!ui.assistantOpen);
+          }}
         >
           <Icon name="message" />
         </button>
@@ -168,6 +174,7 @@ export function WorkbenchPage() {
         {tab === 'today' && (
           <TodayView
             date={date}
+            targetTodoId={target?.kind === 'todo' ? target.id : null}
             onDateChange={changeDate}
             timelineOpen={timelineOpen}
             dailyId={dailyId}
@@ -183,7 +190,6 @@ export function WorkbenchPage() {
               generation.leave();
               openReport(report);
             }}
-            onSendTodoToAgent={(title) => openAssistantWithPrompt(`帮我跟进这条待办：${title}`)}
             onToast={showToast}
           />
         )}
@@ -221,12 +227,7 @@ export function WorkbenchPage() {
               setSelection({ kind: undefined, id });
               changeTab('reports');
             }}
-            onExtractMemory={({ title, content }) => {
-              showToast(C.toastMemorySent);
-              openAssistantWithPrompt(
-                `请帮我把下面这条个人工作台笔记提炼为一条简洁的助手长期记忆（请走 memory_create 确认）：\n\n标题：${title}\n内容：${content.slice(0, 600)}`,
-              );
-            }}
+            onExtractMemory={prepareMemory}
           />
         )}
       </div>
@@ -244,11 +245,7 @@ export function WorkbenchPage() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         templates={templates}
-        onAskAiForTemplate={(p) =>
-          openAssistantWithPrompt(
-            `请使用个人工作台的模板接口（workbench_upsertTemplate）按以下要求创建或更新一个自定义报告模板：\n${p}`,
-          )
-        }
+        onAskAiForTemplate={prepareTemplate}
         onToast={showToast}
       />
       <ExportMarkdownDialog open={exportOpen} onOpenChange={setExportOpen} onToast={showToast} />

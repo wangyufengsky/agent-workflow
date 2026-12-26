@@ -54,7 +54,32 @@ for (const charts of [0, 6]) {
     await stream.getByTestId('assistant-user-message').scrollIntoViewIfNeeded();
     await expect(latest).not.toBeInViewport();
     expect(await checkLayout(stream, input)).toBe(bottom);
-    await stream.getByRole('button', { name: /回到最新/ }).click();
+    if (charts) await page.setViewportSize({ width: 1024, height: 700 });
+    const back = stream.getByRole('button', { name: /回到最新/ });
+    await expect(back).toBeVisible();
+    const feed = stream.locator('[data-away]');
+    await expect(feed).toBeVisible();
+    const edge = await feed.evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(await back.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(edge);
+    if (previews) await page.screenshot({ path: join(previews, `review-${theme}.png`), animations: 'disabled' });
+    await back.click();
+    await expect(latest).toBeInViewport();
+
+    // 手动滚回末尾和接近末尾时，按钮消失不能把指针下的内容推开。
+    await stream.getByTestId('assistant-user-message').scrollIntoViewIfNeeded();
+    await expect(back).toBeVisible();
+    const reading = await latest.evaluate(
+      (item, gap) => {
+        const box = item.closest('[data-away]');
+        if (!box) throw new Error('Missing scrollable history');
+        box.scrollTop = box.scrollHeight - box.clientHeight - gap;
+        return item.getBoundingClientRect().top;
+      },
+      charts ? 24 : 0,
+    );
+    await expect(back).toHaveCount(0);
+    const restored = await latest.evaluate((item) => item.getBoundingClientRect().top);
+    expect(Math.abs(restored - reading)).toBeLessThan(2);
     await expect(latest).toBeInViewport();
     expect(await checkLayout(stream, input)).toBe(bottom);
   });

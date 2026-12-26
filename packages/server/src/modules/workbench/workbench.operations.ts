@@ -1,5 +1,6 @@
 import {
   appendWorkbenchJournalOp,
+  arrangeWorkbenchTomorrowOp,
   carryOverWorkbenchTodosOp,
   deleteWorkbenchNoteOp,
   deleteWorkbenchReportOp,
@@ -37,7 +38,9 @@ export function workbenchOperations(service: WorkbenchService): OperationImpl[] 
         ...(projectIds && { projectIds: projectIds.split(',').filter(Boolean) }),
       }),
     ),
-    implement(listWorkbenchTodosOp, (filter) => ({ items: service.listTodos(filter) })),
+    implement(listWorkbenchTodosOp, ({ ids, ...filter }) => ({
+      items: service.listTodos({ ...filter, ...(ids && { ids: ids.split(',') }) }),
+    })),
     implement(listWorkbenchNotesOp, (filter) => ({ items: service.listNotes(filter) })),
     implement(listWorkbenchReportsOp, (filter) => ({ items: service.listReports(filter) })),
     implement(getWorkbenchReportOp, ({ id }) => service.getReport(id)),
@@ -60,6 +63,7 @@ export function workbenchOperations(service: WorkbenchService): OperationImpl[] 
     }),
     implement(saveWorkbenchJournalOp, (input) => service.saveJournal(input)),
     implement(carryOverWorkbenchTodosOp, (input) => ({ items: service.carryOverTodos(input) })),
+    implement(arrangeWorkbenchTomorrowOp, (input) => service.arrangeTomorrow(input)),
     implement(updateWorkbenchReportOp, (input) => service.updateReport(input)),
     implement(reopenWorkbenchReportOp, ({ id }) => service.reopenReport(id)),
     implement(deleteWorkbenchReportOp, ({ id }) => {

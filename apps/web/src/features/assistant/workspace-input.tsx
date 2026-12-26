@@ -61,17 +61,18 @@ export function useWorkspaceInput(
   const changeAgent = useUpdateConversation();
   const [dialog, show] = useState<'plan' | 'collaboration'>();
   const close = () => show(undefined);
+  const draftId = assistantDraftId(c, projectId);
   useEffect(() => {
     const attach = () => {
       const recipient = useUiStore.getState().assistantRecipient;
-      if (recipient && recipient.id !== c?.id && !input.current?.matches(':focus')) return;
-      if (recipient && recipient.id === c?.id && document.activeElement?.closest('main textarea')) return;
+      if (recipient && recipient.id !== draftId && !input.current?.matches(':focus')) return;
+      if (recipient && recipient.id === draftId && document.activeElement?.closest('main textarea')) return;
       if (input.current && !input.current.closest('[inert],[aria-hidden="true"]') && !input.current.disabled)
         pickFile();
     };
     window.addEventListener('aw:attach', attach);
     return () => window.removeEventListener('aw:attach', attach);
-  }, [input, pickFile, c?.id]);
+  }, [input, pickFile, draftId]);
   const items: AddMenuItem[] = [
     { icon: 'sparkle', label: SESSION_COPY.skill, onSelect: () => slash.openSkills() },
     {
@@ -90,7 +91,6 @@ export function useWorkspaceInput(
   const history = useRef<{ run(action: 'fork' | 'undo' | 'redo'): void }>(null);
   const compact = useCompact();
   const [notice, say] = useState('');
-  const draftId = assistantDraftId(c, projectId);
   const view = useWorkbench(draftId);
   useLayoutEffect(() => {
     if (view.composerSelection && input.current) {

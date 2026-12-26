@@ -53,7 +53,7 @@ function valueText(field: string, value: unknown): string | undefined {
   }
   if (field === 'tomorrowSuggestions') {
     const items = workbenchReportSchema.shape.tomorrowSuggestions.safeParse(value);
-    if (items.success) return items.data.join('\n');
+    if (items.success) return items.data.map((item) => item.text).join('\n');
   }
   // A schedule's frequency in words (22 §2); the model's input is checked like any boundary.
   const frequency = field === 'frequency' ? scheduleFrequencySchema.safeParse(value) : undefined;

@@ -23,6 +23,7 @@ import {
   saveWorkbenchReportDraftOp,
   startGitReviewOp,
   transition,
+  upsertWorkbenchTodoOp,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
@@ -126,6 +127,12 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       const message = 'Use append: true to add to an existing note. Omit id to create a new note.';
       throw new AppError(ErrorCode.ValidationFailed, message, { issues: [{ path: ['append'], message }] });
     }
+    // 升级前未完成的确认卡也不能替代真实的接收会话和任务回执。
+    if (
+      impl.contract.id === upsertWorkbenchTodoOp.id &&
+      (input.linkedConversationId !== undefined || input.linkedTaskId !== undefined)
+    )
+      throw new AppError(ErrorCode.ValidationFailed, 'Todo links come from accepted messages and created tasks');
     // 追问按原线程启动研究员，包含原来的命令审批档位。读取历史无需启动专员。
     if (impl.contract.id === followUpKnowledgeOp.id) {
       const thread = deps.knowledge.get(followUpKnowledgeOp.input.parse(input).id);

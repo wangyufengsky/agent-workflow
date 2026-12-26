@@ -14,10 +14,12 @@ import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
+import { useSourceAnchor } from '../assistant/source-location.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { EditFailure } from './edit-failure.tsx';
 import type { Redraft } from './report-generation.tsx';
+import { TomorrowPlan } from './tomorrow-plan.tsx';
 import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import {
@@ -31,9 +33,12 @@ import {
   workbenchDayQuery,
 } from './workbench.queries.ts';
 import { formatChineseDateTitle, localTodayDate, shiftLocalDate, stripMarkdownToPlain } from './workbench-date.ts';
+import { useTodoHandoff } from './workbench-handoff.tsx';
+import { recordAnchor } from './workbench-link.tsx';
 
 type Props = {
   date: string;
+  targetTodoId: string | null;
   onDateChange(date: string): void;
   timelineOpen: boolean;
   /** undefined 跟随当天的唯一报告，null 表示用户已收起卡片。 */
@@ -44,7 +49,6 @@ type Props = {
   onRedraft: Redraft;
   onCloseDraft(): void;
   onOpenReport(report: WorkbenchReportDTO): void;
-  onSendTodoToAgent(title: string): void;
   onToast(msg: string): void;
 };
 
@@ -52,6 +56,7 @@ const useJournalEditor = createWorkbenchEditor<WorkbenchJournalDTO, string>();
 
 export function TodayView({
   date,
+  targetTodoId,
   onDateChange,
   timelineOpen,
   dailyId,
@@ -61,7 +66,6 @@ export function TodayView({
   onRedraft,
   onCloseDraft,
   onOpenReport,
-  onSendTodoToAgent,
   onToast,
 }: Props) {
   const dayQuery = useQuery(workbenchDayQuery(date));
@@ -71,6 +75,8 @@ export function TodayView({
   const { report, error: reportError } = useWorkbenchReport(id, latest);
   const finalized = report?.status === WorkbenchReportStatus.Finalized;
   const { data: projects = [] } = useQuery(projectsQuery);
+  const handoff = useTodoHandoff();
+  const anchor = useSourceAnchor(recordAnchor('todo', targetTodoId ?? ''));
   const saveJournal = useSaveJournal();
   const appendJournal = useAppendJournal();
   const upsertTodo = useUpsertTodo();
@@ -81,7 +87,6 @@ export function TodayView({
   const [carryDismissed, setCarryDismissed] = useState(false);
   const [projectFilter, setProjectFilter] = useState('all');
   const [slashOpen, setSlashOpen] = useState(false);
-  const [syncTomorrow, setSyncTomorrow] = useState(true);
   const setActivity = useSaveJournal();
   const editor = useJournalEditor(date, day?.journal, (content, updatedAt) =>
     saveJournal.mutateAsync({ date, content, updatedAt }),
@@ -181,78 +186,54 @@ export function TodayView({
                 <span className={styles.newEvidence}>{C.newEvidence}</span>
               )}
               <Markdown source={report.content} />
+              <TomorrowPlan key={report.id} report={report} disabled={generating} />
               <div className={styles.aiDraftFoot}>
-                {!finalized && report.tomorrowSuggestions.length > 0 ? (
-                  <label className={styles.quietCheck}>
-                    <input type="checkbox" checked={syncTomorrow} onChange={(e) => setSyncTomorrow(e.target.checked)} />
-                    <span>{C.syncTomorrow(report.tomorrowSuggestions.length)}</span>
-                  </label>
-                ) : (
-                  <span />
-                )}
-                <div className="row">
-                  <button
-                    type="button"
-                    className="btn secondary sm"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(stripMarkdownToPlain(report.content));
-                      onToast(C.toastCopiedChat);
-                    }}
-                  >
-                    {C.copyForChat}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary sm"
-                    onClick={() => {
-                      if (!finalized && syncTomorrow) {
-                        const tomorrow = shiftLocalDate(date, 1);
-                        for (const title of report.tomorrowSuggestions) {
-                          upsertTodo.mutate({
-                            date: tomorrow,
-                            title,
-                            sourceLabel: '明日计划',
-                          });
-                        }
-                      }
-                      onOpenReport(report);
-                    }}
-                  >
-                    {finalized ? C.openReport : C.saveDraftAsReport}
-                  </button>
-                  <ActionMenu
-                    label={C.moreActions}
-                    items={[
-                      ...(finalized ? [] : dailyTemplates).map((tpl) => ({
-                        kind: 'item' as const,
-                        label: `${C.redraftWithTemplate} · ${tpl.name}`,
-                        disabled: generating,
-                        onSelect: () => onRedraft(report, tpl.id),
-                      })),
-                      { kind: 'separator' },
-                      {
-                        kind: 'item',
-                        label: C.appendToJournal,
-                        onSelect: () => {
-                          appendJournal.mutate(
-                            { date, content: report.content },
-                            {
-                              onSuccess: () => {
-                                onCloseDraft();
-                                onToast(C.toastSaved);
-                              },
+                <button
+                  type="button"
+                  className="btn secondary sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(stripMarkdownToPlain(report.content));
+                    onToast(C.toastCopiedChat);
+                  }}
+                >
+                  {C.copyForChat}
+                </button>
+                <button type="button" className="btn primary sm" onClick={() => onOpenReport(report)}>
+                  {C.openReport}
+                </button>
+                <ActionMenu
+                  label={C.moreActions}
+                  items={[
+                    ...(finalized ? [] : dailyTemplates).map((tpl) => ({
+                      kind: 'item' as const,
+                      label: `${C.redraftWithTemplate} · ${tpl.name}`,
+                      disabled: generating,
+                      onSelect: () => onRedraft(report, tpl.id),
+                    })),
+                    { kind: 'separator' },
+                    {
+                      kind: 'item',
+                      label: C.appendToJournal,
+                      onSelect: () => {
+                        appendJournal.mutate(
+                          { date, content: report.content },
+                          {
+                            onSuccess: () => {
+                              onCloseDraft();
+                              onToast(C.toastSaved);
                             },
-                          );
-                        },
+                          },
+                        );
                       },
-                      { kind: 'item', label: C.closeDraft, onSelect: onCloseDraft },
-                    ]}
-                  />
-                </div>
+                    },
+                    { kind: 'item', label: C.closeDraft, onSelect: onCloseDraft },
+                  ]}
+                />
               </div>
             </section>
           )}
 
+          {handoff.notice}
           <section>
             <div className={styles.secLabel}>
               <span>{C.todosTitle}</span>
@@ -291,9 +272,15 @@ export function TodayView({
                     </div>
                     <ActionMenu
                       label={C.todoMore}
+                      triggerRef={t.id === targetTodoId ? anchor : undefined}
                       triggerClassName={`icon-btn ${styles.rowMore}`}
                       items={[
-                        { kind: 'item', label: C.sendToAgent, onSelect: () => onSendTodoToAgent(t.title) },
+                        {
+                          kind: 'item',
+                          label: C.sendToAgent,
+                          disabled: !!t.linkedConversationId && !handoff.ready,
+                          onSelect: () => handoff.open(t),
+                        },
                         {
                           kind: 'item',
                           label: t.priority === WorkbenchTodoPriority.High ? C.markNormal : C.markHigh,

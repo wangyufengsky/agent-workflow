@@ -2,6 +2,7 @@ import type { DeckDTO, KnowledgeConversationDTO, TaskDetailDTO, WorkReference } 
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../../api/query-keys.ts';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { WorkbenchLink } from '../workbench/workbench-link.tsx';
 import { allCollaborationsQuery } from './collaboration.queries.ts';
 import { useOpenWork, type Work, workSelection } from './work-navigation.ts';
 
@@ -34,12 +35,13 @@ export function WorkLinks({ refs }: { refs: WorkReference[] }) {
   const client = useQueryClient();
   const all = useQuery({ ...allCollaborationsQuery, enabled: false });
   const open = useOpenWork();
-  if (!all.data) return null;
   return (
     <div className="row wrap" data-testid="work-links">
       {refs.map((ref) => {
-        const item = all.data.items.find((item) => item.kind === ref.kind && item.id === ref.id);
         const key = `${ref.kind}:${ref.id}`;
+        if (ref.kind === 'todo' || ref.kind === 'note') return <WorkbenchLink key={key} record={ref} />;
+        if (!all.data) return null;
+        const item = all.data.items.find((item) => item.kind === ref.kind && item.id === ref.id);
         if (!item || item.kind === 'specialist')
           return (
             <span key={key} className="hint">

@@ -17,7 +17,7 @@ test('01 · 主会话确认卡给出具体原稿、模板、正文和依据，�
   ).toBeOK();
   const response = await request.post(`${base}/reports/draft`, {
     headers: AUTH,
-    data: { ...period, title, content: '联调中，未上线，请勿发群', tomorrowSuggestions: ['提交验收材料'] },
+    data: { ...period, title, content: '联调中，未上线，请勿发群', tomorrowSuggestions: [{ text: '提交验收材料' }] },
   });
   await expect(response).toBeOK();
   const before = workbenchReportSchema.parse(await response.json());

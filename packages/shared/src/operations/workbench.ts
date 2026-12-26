@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   appendWorkbenchJournalInputSchema,
+  arrangeWorkbenchTomorrowInputSchema,
   carryOverTodosInputSchema,
   generateWorkbenchReportInputSchema,
   listWorkbenchNotesQuerySchema,
@@ -74,7 +75,7 @@ export const listWorkbenchTodosOp = defineOperationContract({
   ...assistantRead,
   id: 'workbench.listTodos',
   title: 'op.workbench.listTodos',
-  description: 'List personal workbench todos filtered by date, range, project, or status',
+  description: 'List personal workbench todos filtered by comma-separated ids, date, range, project, or status',
   input: listWorkbenchTodosQuerySchema,
   output: z.object({ items: z.array(workbenchTodoSchema) }),
   http: { method: 'GET', path: '/workbench/todos' },
@@ -145,6 +146,7 @@ export const upsertWorkbenchTodoOp = defineOperationContract({
   id: 'workbench.upsertTodo',
   title: 'op.workbench.upsertTodo',
   description: 'Create or update a personal workbench todo item',
+  assistantOmit: ['linkedConversationId', 'linkedTaskId'],
   input: upsertWorkbenchTodoInputSchema,
   output: workbenchTodoSchema,
   http: { method: 'POST', path: '/workbench/todos/upsert' },
@@ -166,7 +168,7 @@ export const saveWorkbenchReportDraftOp = defineOperationContract({
   id: 'workbench.saveReportDraft',
   title: 'op.workbench.saveReportDraft',
   description:
-    'Save a report from workbench_activity with reportKind in this turn. Use report.current.id for updates and report.template.id as templateId. Copy report.projectIds if comparing scopes. Cite evidenceKeys from items, journal:YYYY-MM-DD or todo:<id>. Preserve corrections and restrictions. For report.current.manuallyEdited, call this tool once to show the user the proposed edit for confirmation before writing. Do not ask for a second confirmation in chat',
+    'Save a report from workbench_activity with reportKind in this turn. Use report.current.id for updates and report.template.id as templateId. Copy report.projectIds if comparing scopes. Cite evidenceKeys from items, journal:YYYY-MM-DD or todo:<id>. Preserve corrections and restrictions. In tomorrowSuggestions use {text, todoId} with the exact report.todos id for existing items and {text} only for new suggestions. Keep internal IDs out of report prose. For report.current.manuallyEdited, call this tool once to show the user the proposed edit for confirmation before writing. Do not ask for a second confirmation in chat',
   assistantOmit: ['updatedAt'],
   input: saveWorkbenchReportDraftInputSchema,
   output: workbenchReportSchema,
@@ -245,6 +247,17 @@ export const carryOverWorkbenchTodosOp = defineOperationContract({
   output: z.object({ items: z.array(workbenchTodoSchema) }),
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/workbench/todos/carry-over' },
+});
+
+export const arrangeWorkbenchTomorrowOp = defineOperationContract({
+  ...uiOnly,
+  id: 'workbench.arrangeTomorrow',
+  title: 'op.workbench.arrangeTomorrow',
+  description: 'Arrange selected daily report suggestions for the following day',
+  input: arrangeWorkbenchTomorrowInputSchema,
+  output: workbenchReportSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/workbench/reports/:id/arrange' },
 });
 
 export const updateWorkbenchReportOp = defineOperationContract({
@@ -333,6 +346,7 @@ export const workbenchOperationsContracts = [
   deleteWorkbenchTemplateOp,
   saveWorkbenchJournalOp,
   carryOverWorkbenchTodosOp,
+  arrangeWorkbenchTomorrowOp,
   updateWorkbenchReportOp,
   reopenWorkbenchReportOp,
   deleteWorkbenchReportOp,

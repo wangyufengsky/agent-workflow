@@ -9,7 +9,8 @@ import type {
   WorkbenchTemplateKind,
   WorkbenchTodoDTO,
 } from '@aw/shared';
-import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { workbenchReportSchema } from '@aw/shared';
+import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import type { Db } from '../../core/db/database.ts';
 import { buildFtsTrigramQuery, extractSnippet } from '../../core/db/fts.ts';
 import {
@@ -83,6 +84,14 @@ function toNote(row: typeof notes.$inferSelect): WorkbenchNoteDTO {
   };
 }
 
+// 旧版建议只有文本。按原位置读取，不在启动或浏览时改写历史 JSON。
+function readSuggestions(raw: string) {
+  const value: unknown = JSON.parse(raw);
+  return workbenchReportSchema.shape.tomorrowSuggestions.parse(
+    Array.isArray(value) ? value.map((item: unknown) => (typeof item === 'string' ? { text: item } : item)) : value,
+  );
+}
+
 function toReport(row: typeof reports.$inferSelect): WorkbenchReportDTO {
   return {
     id: row.id,
@@ -95,7 +104,7 @@ function toReport(row: typeof reports.$inferSelect): WorkbenchReportDTO {
     status: row.status,
     content: row.content,
     evidence: parseEvidenceArray(row.evidenceJson),
-    tomorrowSuggestions: parseStringArray(row.tomorrowSuggestionsJson),
+    tomorrowSuggestions: readSuggestions(row.tomorrowSuggestionsJson),
     sourceConversationId: row.sourceConversationId,
     trigger: row.trigger,
     manuallyEdited: row.manuallyEdited,
@@ -138,7 +147,7 @@ export function createWorkbenchRepo(db: Db) {
     latestEvidenceTime() {
       return db.get<{ at: number }>(sql`
         SELECT max(
-          coalesce((SELECT max(evidence_at) FROM workbench_reports), 0),
+          coalesce((SELECT max(coalesce(evidence_at, created_at)) FROM workbench_reports), 0),
           coalesce((SELECT max(updated_at) FROM workbench_journals), 0),
           coalesce((SELECT max(updated_at) FROM workbench_todos), 0),
           coalesce((SELECT max(updated_at) FROM workbench_notes), 0)
@@ -183,6 +192,7 @@ export function createWorkbenchRepo(db: Db) {
       return row ? toTodo(row) : null;
     },
     listTodos(filter: {
+      ids?: string[] | undefined;
       date?: string | undefined;
       from?: string | undefined;
       to?: string | undefined;
@@ -190,6 +200,7 @@ export function createWorkbenchRepo(db: Db) {
       status?: string | undefined;
     }): WorkbenchTodoDTO[] {
       const conds = [];
+      if (filter.ids) conds.push(inArray(todos.id, filter.ids));
       if (filter.date) conds.push(eq(todos.date, filter.date));
       if (filter.from) conds.push(gte(todos.date, filter.from));
       if (filter.to) conds.push(lte(todos.date, filter.to));
@@ -223,9 +234,15 @@ export function createWorkbenchRepo(db: Db) {
       return row ? toNote(row) : null;
     },
     listNotes(
-      filter: { projectId?: string | undefined; tag?: string | undefined; pinnedOnly?: boolean | undefined } = {},
+      filter: {
+        id?: string | undefined;
+        projectId?: string | undefined;
+        tag?: string | undefined;
+        pinnedOnly?: boolean | undefined;
+      } = {},
     ): WorkbenchNoteDTO[] {
       const conds = [];
+      if (filter.id) conds.push(eq(notes.id, filter.id));
       if (filter.projectId) conds.push(eq(notes.projectId, filter.projectId));
       if (filter.pinnedOnly) conds.push(eq(notes.pinned, true));
       const rows = (

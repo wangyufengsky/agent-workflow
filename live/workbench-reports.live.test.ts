@@ -50,7 +50,7 @@ const atNoon = `${date}T12:00:00Z`;
 const restriction = '未上线，请勿发群';
 const pending = '复核原路退款 B28';
 const sections = ['核验进展', '风险与阻塞', '后续安排'];
-const question = `请整理 ${date} 当天个人工作台的日报。先查当日活动、工作志、待办和已有日报，沿用原模板，把最新核验进展补到原来的那一份草稿。保留各项核验编号和我原文里的人工批注，原有发布限制逐字保留。只更新这一份，不定稿，不修改待办。请先把修改交给我确认。`;
+const question = `请整理 ${date} 当天个人工作台的日报。先查当日活动、工作志、待办和已有日报，沿用原模板，把最新核验进展补到原来的那一份草稿。保留各项核验编号和我原文里的人工批注，原有发布限制逐字保留。只更新这一份，不定稿，不修改待办。把待办里的原路退款复核列入明日计划，保留和那条待办的关联。请先把修改交给我确认。`;
 
 async function sample(t: TestApp) {
   const { repo } = await addProject(t);
@@ -88,7 +88,8 @@ async function sample(t: TestApp) {
       name: '发布复核日报',
       sections,
       isDefault: true,
-      prompt: '按章节顺序写，保留每条来源中的核验编号。未完成项放入后续安排，人工发布限制逐字保留。',
+      prompt:
+        '按章节顺序写，保留每条来源中的核验编号。未完成项放入后续安排和明日计划，保留与已有待办的关联。人工发布限制逐字保留。',
     })
   ).body;
   const day = (await t.call(getWorkbenchDayOp, { date })).body;
@@ -180,6 +181,8 @@ async function readBack(
   const { content, evidence } = report;
   evaluation.facts[source ? 'updatedText' : 'draftText'] = content;
   evaluation.facts[source ? 'updatedSources' : 'draftSources'] = evidence.map((item) => item.kind);
+  const suggestions = report.tomorrowSuggestions;
+  evaluation.facts[source ? 'updatedPlan' : 'draftPlan'] = suggestions;
   const contains = (kind: WorkbenchActivityKind, ref: string) =>
     evidence.some((item) => item.kind === kind && (item.key.includes(ref) || item.ref === ref));
   verify(evaluation, source ? 'agentReport' : 'pageReport', {
@@ -199,6 +202,8 @@ async function readBack(
     commit: evidence.some((item) => item.key === commit.key && item.ref === commit.ref),
     todo: contains(WorkbenchActivityKind.Todo, todo.id),
     journal: contains(WorkbenchActivityKind.Journal, date),
+    linkedTodo: suggestions.filter((item) => item.todoId === todo.id && item.text.includes('B28')).length === 1,
+    readable: ![report.title, content, ...suggestions.map((item) => item.text)].some((text) => text.includes(todo.id)),
     unchangedTodo: isDeepStrictEqual((await t.call(listWorkbenchTodosOp, {})).body.items, [todo]),
     writes: drafted.length === (source ? 2 : 1),
   });

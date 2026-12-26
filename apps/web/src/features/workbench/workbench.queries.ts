@@ -1,10 +1,13 @@
 import {
+  type ArrangeWorkbenchTomorrow,
   appendWorkbenchJournalOp,
+  arrangeWorkbenchTomorrowOp,
   carryOverWorkbenchTodosOp,
   deleteWorkbenchNoteOp,
   deleteWorkbenchReportOp,
   deleteWorkbenchTemplateOp,
   deleteWorkbenchTodoOp,
+  ErrorCode,
   type ErrorInfo,
   exportWorkbenchMarkdownOp,
   finalizeWorkbenchReportOp,
@@ -30,6 +33,7 @@ import {
   type WorkbenchNoteDTO,
   type WorkbenchReportDTO,
   WorkbenchReportKind,
+  workbenchReportSchema,
 } from '@aw/shared';
 import {
   type QueryClient,
@@ -40,7 +44,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { type RefObject, useSyncExternalStore } from 'react';
-import { callOperation } from '../../api/client.ts';
+import { ApiError, callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
 
@@ -48,6 +52,13 @@ export const workbenchTodosQuery = (date: string) =>
   queryOptions({
     queryKey: queryKeys.workbenchTodos(date),
     queryFn: async () => (await callOperation(listWorkbenchTodosOp, { date })).items,
+  });
+
+export const workbenchTodosByIdsQuery = (ids: string) =>
+  queryOptions({
+    queryKey: queryKeys.workbenchTodosByIds(ids),
+    queryFn: async () => (await callOperation(listWorkbenchTodosOp, { ids })).items,
+    enabled: ids.length > 0,
   });
 
 export const workbenchDayQuery = (date: string) =>
@@ -103,6 +114,7 @@ export const workbenchExportPreviewQuery = queryOptions({
   queryFn: () => callOperation(previewWorkbenchExportOp, {}),
 });
 
+// 需要等列表出现新对象时返回这次刷新。编辑失败则立即将错误交给输入区，刷新放到后台。
 function useInvalidateWorkbench() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: queryKeys.workbenchAll });
@@ -190,7 +202,9 @@ export function useSaveNote() {
       qc.setQueriesData<WorkbenchNoteDTO[]>({ queryKey: queryKeys.workbenchNotes({}) }, reflectSave(note));
       void invalidate();
     },
-    onError: invalidate,
+    onError: () => {
+      void invalidate();
+    },
   });
 }
 
@@ -292,8 +306,25 @@ function useSavedReport() {
       );
       void refreshServerQueries(qc, queryKeys.workbenchAll);
     },
-    onError: invalidate,
+    onError: () => {
+      void invalidate();
+    },
   };
+}
+
+export function useArrangeTomorrow() {
+  const { onSuccess: reflectReport, onError: invalidate } = useSavedReport();
+  return useMutation({
+    mutationFn: (input: ArrangeWorkbenchTomorrow) => callOperation(arrangeWorkbenchTomorrowOp, input),
+    onSuccess: reflectReport,
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === ErrorCode.WorkbenchEditConflict) {
+        const latest = workbenchReportSchema.safeParse(error.details?.report);
+        if (latest.success) return reflectReport(latest.data);
+      }
+      invalidate();
+    },
+  });
 }
 
 export function useUpdateReport() {

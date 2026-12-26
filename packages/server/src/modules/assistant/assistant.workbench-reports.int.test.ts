@@ -8,6 +8,7 @@ import {
   ErrorCode,
   getWorkbenchReportOp,
   listWorkbenchReportsOp,
+  listWorkbenchTodosOp,
   OPENCODE_DOCUMENT_AGENT,
   OperationRisk,
   PermissionMode,
@@ -281,14 +282,14 @@ it('主会话调整正文时没有另提建议，仍保留原报告中已核对�
   const { body: before } = await t.call(saveWorkbenchReportDraftOp, {
     ...input,
     evidenceKeys: undefined,
-    tomorrowSuggestions: ['重测退款回调'],
+    tomorrowSuggestions: [{ text: '重测退款回调' }],
   });
   await draft(before.id, limitation);
   const approval = await onlyApproval();
   expect((await t.call(confirmAssistantCallOp, { id: approval.id })).body.result?.ok).toBe(true);
   expect(await read(before.id)).toMatchObject({
     content: limitation,
-    tomorrowSuggestions: ['重测退款回调'],
+    tomorrowSuggestions: [{ text: '重测退款回调' }],
     evidence: [{ key: input.evidenceKeys[0] }],
   });
 });
@@ -318,4 +319,29 @@ it('同一轮查过单项目与全部项目时，不用另一范围的时间和�
   expect(await reports()).toMatchObject([
     { evidenceAt: null, evidence: [{ projectId: project.id, ref: todo.id }], content: scoped.content },
   ]);
+});
+
+it('08 · 主会话明日计划只能引用所选项目返回的真实 ID，确认前后均不创建同名待办', async () => {
+  const { project } = await addProject(t);
+  const text = '业务验收';
+  const { body: own } = await t.call(upsertWorkbenchTodoOp, { date, title: text, projectId: project.id });
+  const { body: other } = await t.call(upsertWorkbenchTodoOp, { date, title: text });
+  const scoped = { ...input, evidenceKeys: ['todo:' + own.id] };
+  const [evidence, invalid, accepted] = await runAssistantTurn(
+    t,
+    id,
+    script()
+      .callDeferredTool(activity, { ...period, projectIds: project.id })
+      .callDeferredTool(save, { ...scoped, tomorrowSuggestions: [{ text, todoId: other.id }] })
+      .callDeferredTool(save, { ...scoped, tomorrowSuggestions: [{ text, todoId: own.id }] }),
+  );
+  expect(evidence?.result).toMatchObject({ report: { todos: [{ id: own.id }] } });
+  expect(invalid).toMatchObject({ isError: true, result: { code: ErrorCode.WorkbenchReportInvalid } });
+  expect(accepted?.isError).toBe(false);
+  const approval = await onlyApproval();
+  expect(approval.input.tomorrowSuggestions).toEqual([{ text, todoId: own.id }]);
+  expect((await t.call(listWorkbenchTodosOp, {})).body.items).toHaveLength(2);
+  expect((await t.call(confirmAssistantCallOp, { id: approval.id })).body.result?.ok).toBe(true);
+  expect(await reports()).toMatchObject([{ tomorrowSuggestions: [{ text, todoId: own.id }] }]);
+  expect((await t.call(listWorkbenchTodosOp, {})).body.items).toHaveLength(2);
 });

@@ -147,7 +147,10 @@ export function useAsk(
       onAccepted?.(newId);
       if (!follow) return;
       followReply(target.id);
-      if (recipient) return;
+      if (recipient) {
+        if (newId) useUiStore.setState({ assistantRecipient: { id: newId } });
+        return;
+      }
       useUiStore.setState({ activeConversationId: target.id });
       if (onHome && !conversation)
         void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, ...originalSession(target) }) });
