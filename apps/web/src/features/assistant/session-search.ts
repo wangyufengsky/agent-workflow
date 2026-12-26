@@ -8,9 +8,12 @@ import { ASSISTANT_COPY as A, MEMORY_COPY } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { PALETTE_COPY } from '../../copy/palette.ts';
+import { PERSONAL_WORKBENCH_COPY as W } from '../../copy/personal-workbench.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { workbenchSearchQuery } from '../workbench/workbench.queries.ts';
+import { useOpenWorkbenchRecord } from '../workbench/workbench-link.tsx';
 import { conversationsQuery } from './assistant.queries.ts';
 import { collaborationSearchQuery, delegationsQuery } from './collaboration.queries.ts';
 import { kindOf } from './collaboration-status.ts';
@@ -62,6 +65,8 @@ export function useSessionSearch(query: string) {
     getNextPageParam: (page) => page.nextOffset,
   });
   const work = useQuery(collaborationSearchQuery(q));
+  const records = useQuery(workbenchSearchQuery(q));
+  const openRecord = useOpenWorkbenchRecord();
   const unified = useQuery({
     queryKey: ['search', 'unified', q],
     enabled: q !== '',
@@ -139,6 +144,39 @@ export function useSessionSearch(query: string) {
       run: () => void work.refetch(),
     });
 
+  for (const hit of unified.data?.slides ?? []) {
+    items.push({
+      id: 'slide-' + hit.slideId,
+      group: PALETTE_COPY.groupSlides,
+      label: hit.title,
+      hint: hit.deckTitle + ' · ' + hit.seq,
+      keywords: q,
+      run: () => open({ kind: 'deck', id: hit.deckId, slideId: hit.slideId }),
+    });
+  }
+  for (const hit of unified.data?.nodes ?? []) {
+    items.push({
+      id: 'node-' + hit.nodeId,
+      group: PALETTE_COPY.groupSteps,
+      label: hit.title,
+      hint: hit.taskKey + ' · ' + hit.taskTitle,
+      keywords: q,
+      run: () => open({ kind: 'task', id: hit.taskId, nodeId: hit.nodeId }),
+    });
+  }
+  for (const hit of records.data ?? []) {
+    items.push({
+      id: 'record-' + hit.kind + '-' + hit.id,
+      group: PALETTE_COPY.groupWorkbench,
+      label: hit.title || hit.snippet,
+      hint: [W.recordKind[hit.kind], hit.date, hit.title && hit.snippet !== hit.title && hit.snippet]
+        .filter(Boolean)
+        .join(' · '),
+      keywords: q,
+      run: () => void openRecord(hit),
+    });
+  }
+
   for (const hit of unified.data?.memories ?? []) {
     const scope = hit.projectId === null ? MEMORY_COPY.personal : (owners.get(hit.projectId) ?? MEMORY_COPY.project);
     items.push({
@@ -158,12 +196,7 @@ export function useSessionSearch(query: string) {
       label: hit.snippet,
       hint: [hit.turnId !== null && hit.title, owner].filter(Boolean).join(' · '),
       keywords: q,
-      run: () =>
-        void navigate({
-          to: ROUTES.knowledgeConversation,
-          params: { conversationId: hit.conversationId },
-          search: hit.turnId === null ? {} : { turn: hit.turnId },
-        }),
+      run: () => open({ kind: 'knowledge_conversation', id: hit.conversationId, turnId: hit.turnId ?? undefined }),
     });
   }
   for (const hit of unified.data?.designs ?? []) {

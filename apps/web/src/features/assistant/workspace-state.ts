@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { create } from 'zustand';
 import { callOperation } from '../../api/client.ts';
 
+import type { NodeTab } from '../task-detail/node-tab.ts';
 import { type FileRoot, parents, type RepositoryRoot, rootKey, treeKey } from './file-scope.ts';
 
 type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools' | 'terminal' | 'tasks' | 'inbox' | 'collaboration';
@@ -27,13 +28,19 @@ export type WorkspaceTab = (
   | { kind: 'terminal'; id?: string; font?: number }
   | { kind: 'browser'; id?: string }
   | { kind: 'preview'; id: string }
-  | { kind: 'task'; id: string; title?: string | undefined; inboxId?: string | undefined }
+  | {
+      kind: 'task';
+      id: string;
+      title?: string | undefined;
+      inboxId?: string | undefined;
+      node?: { id: string; tab: NodeTab } | undefined;
+    }
   | { kind: 'delegation'; id: string; title?: string | undefined }
   | {
       kind: 'knowledge' | 'deck';
       id: string;
       title?: string | undefined;
-      citation?: { turnId: string; index: number } | undefined;
+      citation?: { turn: string; cite?: number | undefined } | undefined;
     }
   | { kind: 'replay'; taskId: string; id: string; frame?: number | null }
   | { kind: 'test'; taskId: string; id: string }
@@ -168,7 +175,8 @@ export function openWorkspaceTab(id: string, tab: WorkspaceTab) {
   const previous = next[index];
   if (previous?.kind === 'diff' && item.kind === 'diff' && (previous.side !== item.side || previous.turn !== item.turn))
     delete item.scroll;
-  if (tab.kind === 'task' && tab.inboxId) delete item.scroll;
+  if ((tab.kind === 'task' && (tab.inboxId || tab.node)) || (tab.kind === 'knowledge' && tab.citation))
+    delete item.scroll;
   if (index >= 0) next[index] = item;
   if (start >= 0 && index !== start && tab.kind !== 'start') next.splice(start, 1, ...(index < 0 ? [item] : []));
   else if (index < 0) next.push(item);

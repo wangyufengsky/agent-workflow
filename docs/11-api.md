@@ -999,6 +999,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 确认响应与事件中，`executing` 只在当前服务执行该确认且尚无结果时出现。已批准、结果为空、没有执行标志时，按 `producedId` 与操作类型或委派请求 ID 查找本次成果。没有可靠依据时提示结果未知，不自动重试。
 
+新建知识问答、PPT 或设计时，已选项目的代码来源沿用 `workspaceId` 或 `main: true`。直接开发会话可持有主目录的登记 ID，工作区列表的顶层记录主目录，`items` 只列隔离目录。查看变更和终端时按工作区 ID 及实际持有会话定位，同一目录允许多个会话分别占用。
+
 从讨论新建知识问答、PPT 时，对象、材料、首轮、执行和来源一起提交。追加来源记录失败返回 `ASSISTANT_SOURCE_WRITE_FAILED`。追加后数据库提交失败返回 `INTERNAL_ERROR`，撤回本次追加的引用，后续消息沿用原序号继续编号。两种失败均回滚本次创建，不派发、不自动重试。提交前删除来源不创建，提交后删除仍返回已创建的 ID。模型建稿获批后来源消失，确认接口按原 result 返回执行成败，已删除会话不再接收回送。
 
 `CollaborationDTO` 是按 kind 区分的联合，公共字段为 id、title、conversationId、seq、updatedAt、status、problem 和 inboxIds。没有可信序号时 seq 为 null。problem 仅为错误码或 null，界面按错误码显示中文原因与恢复办法。委派记录只有诊断文本时 problem 为 null，按委派状态给出提示。只返回对象当前进度和可用请求，详情继续按原业务接口读取。
@@ -1014,7 +1016,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 | 路径 | 操作 ID | 输入与结果 | 风险 |
 | --- | --- | --- | --- |
-| `GET /search` | `search.unified` | `q`、`limit?`（默认 8，最大 20）；基于 FTS5 `trigram`（1–2 字回退子串）返回 `{ memories, knowledge, designs }` 命中摘录，供 `⌘K` 统一跳转 | 读 |
+| `GET /search` | `search.unified` | `q`、`limit?`（每类默认 8，最大 20）。返回 `{ memories, knowledge, designs, slides, nodes }`。正文使用 FTS5 `trigram`，短词回退子串。同一问答中每个命中轮次保留 `turnId`。按标题命中的 PPT 页和未归档任务节点分别带 `deckId/slideId` 和 `taskId/nodeId`，供 `⌘K` 直接打开 | 读 |
 | `GET /assistant/memory-candidates` | `memory.listCandidates` | 可按 `projectId`、`sourceId`、`status` 筛选，返回待确认/已处理的项目经验候选列表 | 读 |
 | `POST /assistant/memory-candidates/:id/accept` | `memory.acceptCandidate` | 可传编辑后的 `content`，在同一事务中写入项目记忆并标记候选已采纳，返回 `{ candidate, memory }` | 写 |
 | `POST /assistant/memory-candidates/:id/dismiss` | `memory.dismissCandidate` | 忽略该候选条目，返回更新后的候选记录 | 写 |

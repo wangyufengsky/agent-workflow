@@ -612,7 +612,10 @@ export function createFakeOpencode(clock = systemClock) {
         async currentDirectory() {
           return undefined;
         },
-        write() {},
+        write(data) {
+          // Ctrl+D on an empty shell exits the process but keeps its tab until the user closes it.
+          if (data === '\x04') onExit(0);
+        },
         async update() {},
         async close() {
           onExit(null);

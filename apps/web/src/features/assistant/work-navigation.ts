@@ -3,7 +3,7 @@ import { useNavigate, useRouter } from '@tanstack/react-router';
 import { ROUTES } from '../../app/routes.ts';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { openCollaboration } from './collaboration-status.ts';
-import { deckPages, knowledgePositions, taskSteps } from './work-position.ts';
+import { knowledgePositions, taskSteps, useDeckPages } from './work-position.ts';
 import { revealConversation } from './workspace-state.ts';
 
 export type Work = Exclude<CollaborationDTO, { kind: 'specialist' }>;
@@ -36,20 +36,23 @@ export function useOpenWork() {
   const navigate = useNavigate();
   const visit = useVisitWorkOwner();
   return (
-    item: CollaborationDTO,
+    item: CollaborationDTO | Extract<WorkReference, { kind: 'deck' | 'task' | 'knowledge_conversation' }>,
     {
       beside,
       source,
       position,
       inboxId,
-    }: { beside?: boolean; source?: HTMLElement; position?: WorkReference; inboxId?: string } = {},
+    }: { beside?: boolean; source?: HTMLElement; position?: WorkReference | undefined; inboxId?: string } = {},
   ) => {
-    const { id, conversationId } = item;
-    if (beside || inboxId || item.kind === 'specialist' || (item.kind === 'delegation' && item.removed)) {
+    const { id } = item;
+    if (!('conversationId' in item)) position = item;
+    else if (beside || inboxId || item.kind === 'specialist' || (item.kind === 'delegation' && item.removed)) {
+      const { conversationId } = item;
       if (item.kind === 'specialist') revealConversation(conversationId, source ?? null);
       openCollaboration(
         item,
         item.kind === 'task' ? (inboxId ?? item.questions[0]?.id ?? item.inboxIds[0]) : undefined,
+        position,
       );
       visit(conversationId);
       return;
@@ -61,17 +64,20 @@ export function useOpenWork() {
         return void navigate({
           to: ROUTES.pptDeck,
           params: { deckId: id },
-          search: { slide: (position?.kind === 'deck' && position.slideId) || deckPages.get(id) },
+          search: { slide: (position?.kind === 'deck' && position.slideId) || useDeckPages.getState()[id]?.slideId },
         });
-      case 'knowledge_conversation':
+      case 'knowledge_conversation': {
+        const target =
+          position?.kind === 'knowledge_conversation' && position.turnId
+            ? { turn: position.turnId, cite: position.cite }
+            : undefined;
         return void navigate({
           to: ROUTES.knowledgeConversation,
           params: { conversationId: id },
-          search:
-            position?.kind === 'knowledge_conversation' && position.turnId
-              ? { turn: position.turnId, cite: position.cite }
-              : (knowledgePositions.get(id) ?? {}),
+          search: target ?? knowledgePositions.get(id) ?? {},
+          ...(target && { state: { workVisit: crypto.randomUUID() } }),
         });
+      }
       case 'task':
         if (position?.kind === 'task' && position.nodeId)
           return void navigate({ to: ROUTES.node, params: { taskId: id, nodeId: position.nodeId } });

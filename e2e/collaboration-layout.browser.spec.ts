@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { ThemeId } from '@aw/shared';
+import { getTaskOp, ThemeId } from '@aw/shared';
 import { expect, type Locator } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { openBeside } from './collaboration-samples.ts';
@@ -14,7 +14,10 @@ import {
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 
-test('已批准的工作从协作打开，窄窗能处理长标题的问题并返回原讨论', async ({ page, request }, info) => {
+test('5A · 已批准的工作从协作打开，窄窗处理长问题，搜索和历史引用直达步骤并返回讨论', async ({
+  page,
+  request,
+}, info) => {
   const project = await createProject(request, null);
   const setting = await request.get(`${API_BASE}/settings`, { headers: AUTH });
   await expect(setting).toBeOK();
@@ -108,10 +111,47 @@ test('已批准的工作从协作打开，窄窗能处理长标题的问题并�
       await page.keyboard.press('Escape');
       await shot(`task-${width}`);
     }
+    const path = await full.getAttribute('href');
+    if (!path) throw new Error('Missing task location');
+    const taskPath = new URL(path, page.url()).pathname;
+    const actual = getTaskOp.output.parse(await (await request.get(API_BASE + taskPath, { headers: AUTH })).json());
+    const selected = actual.nodes.find((n) => n.title === '定位根因');
+    if (!selected) throw new Error('Missing investigation node');
     await source.click();
     await expect(stream.getByTestId('assistant-user-message')).toBeInViewport();
     await expect(input).toHaveValue(note);
     await inside(input, 1024);
+    await page.keyboard.press('ControlOrMeta+k');
+    const palette = page.getByRole('dialog', { name: '命令面板' });
+    await palette.getByRole('combobox').fill(selected.title);
+    const hit = palette.getByRole('option', { name: /定位根因/ }).filter({ hasText: actual.key });
+    await expect(hit).toBeVisible();
+    await hit.click();
+    const nodePath = taskPath + '/nodes/' + selected.id;
+    await expect(page).toHaveURL(nodePath);
+    await expect(page.getByRole('heading', { name: selected.title, exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 820 });
+    await page.getByRole('button', { name: '问主助手', exact: true }).click();
+    const sidebar = page.getByRole('complementary', { name: '应用助手' });
+    const message = sidebar.getByLabel('发给助手的消息');
+    await expect(message).toHaveValue(note);
+    await message.fill('核对这个步骤');
+    await queueAssistantTurn(request, [{ type: 'text', text: '请补充入账金额。' }]);
+    await message.press('Enter');
+    await expect(sidebar).toContainText('请补充入账金额。');
+    await sidebar.getByRole('button', { name: '收起助手' }).click();
+    await page.getByRole('link', { name: '返回原讨论' }).click();
+    const refs = stream.getByTestId('work-links');
+    await expect(refs).toBeVisible();
+    await openBeside(refs);
+    await expect(page.getByRole('dialog', { name: selected.title })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await refs.getByRole('button', { name: new RegExp(actual.key) }).click();
+    await expect(page).toHaveURL(nodePath);
+    await page.goto(`${nodePath}-removed`);
+    await expect(page.getByRole('alert')).toContainText('找不到这个任务步骤');
+    await page.getByRole('link', { name: '返回原讨论' }).click();
+    await expect(stream.getByText('帮我修复重复入账的问题，保留跨日退款的记录。')).toBeInViewport();
   } finally {
     await patchSettings(request, {
       'ui.theme': saved['ui.theme'],

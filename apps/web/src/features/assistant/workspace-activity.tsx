@@ -32,7 +32,7 @@ import { WorkspaceDialog } from './development-workspaces.tsx';
 import { locateMessage, originalSession, waitingFor } from './reading-position.ts';
 import { transfersQuery } from './task-transfer.queries.ts';
 import s from './workspace-activity.module.css';
-import { openPanel } from './workspace-state.ts';
+import { WorkspacePanelLink } from './workspace-panel-link.tsx';
 
 export function workspaceActivityQuery(id: string | null | undefined, chats: readonly AssistantConversationDTO[]) {
   return queryOptions({
@@ -80,26 +80,12 @@ function WorkspaceLine({
           <span className="hint">{D.missing}</span>
         ) : conversation ? (
           <>
-            <Link
-              to={ROUTES.home}
-              search={originalSession(conversation)}
-              onClick={() => {
-                openPanel(conversation.id, 'changes');
-                visit();
-              }}
-            >
+            <WorkspacePanelLink conversation={conversation} panel="changes" visit={visit}>
               {C.changes(item.changes)}
-            </Link>
-            <Link
-              to={ROUTES.home}
-              search={originalSession(conversation)}
-              onClick={() => {
-                openPanel(conversation.id, 'terminal');
-                visit();
-              }}
-            >
+            </WorkspacePanelLink>
+            <WorkspacePanelLink conversation={conversation} panel="terminal" visit={visit}>
               {C.terminals(item.terminalOwners.filter((id) => id === conversation.id).length)}
-            </Link>
+            </WorkspacePanelLink>
           </>
         ) : (
           <span className="hint">

@@ -352,6 +352,10 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 明日计划见 `workbench.tomorrow.int.test.ts` 与 `workbench-tomorrow.browser.spec.ts`。选择已有待办和新建议后检查 ID、项目、状态和原关联。覆盖同名事项、报告换版、删除、回滚、定稿、重开、重排、重复安排及合法历史字符串。
 
+原处打开见 `collaboration-materials.browser.spec.ts`、`specialist-source.browser.spec.ts` 与 `ppt-source.browser.spec.ts`。在主目录、隔离目录写入同名不同内容的文件，核对选择项、请求、绑定和实际回答。项目读取中、失效或请求失败时，提交快捷键也要保留明确的来源。用 `assistant-workspace-activity.browser.spec.ts` 查验工作区、分支、变更和运行中的终端所属会话，普通历史链接仍能看父会话里的委派过程。
+
+`unified-navigation.browser.spec.ts`、`workspace-results.browser.spec.ts` 和 `collaboration-layout.browser.spec.ts` 检查打开具体页、问题、步骤、待办、工作志、笔记和报告。重复点同一命中也要核对可见位置与重新引用的实际 ID。覆盖旧缓存缺少新轮次、同屏多轮、分屏手动滚动与往返。挂起 PPT 删页请求或回执，分别回到分屏、改选和重开失效页。延迟原讨论历史时核对编辑光标，也核对正常键盘返回的消息焦点。命令面板搜索后，待确认对话按主页规则跟到侧栏，显式返回原记录时收起。延迟不同来源的搜索响应，回车只能打开当前高亮项。回归 `workbench-reports.browser.spec.ts` 验证日报筛选下整理周报。
+
 会话栏待办计数用 `personal-workbench-badge.browser.spec.ts` 固定浏览器本地日期，从接口写入不同日期和状态的待办，断言另一入口更新后实时增减及清零。进入会话不请求完整工作日或活动，打开工作台后核对昨日未完与完成记录。
 
 个人工作台用已选择项目的主会话实际追加并读取临时工作志。用同一父级发出的隔离 Build 委派依次搜索、描述、按已知名称读写。核对无越界结果、无审批卡、工作志不变。57D 同时与工作台公开操作和委派规则逐项对照。子会话结束后验证详情、列表与手选权限一致，受限方法在发出新消息前被拒，已授权方法仍可手选。助手笔记校验缺失追加标记时的错误、明确追加前后的正文、确认次数和页面编辑。

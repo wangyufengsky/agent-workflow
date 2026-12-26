@@ -13,7 +13,14 @@ import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { holdReply } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, deferredAppTool, MIN_WINDOW, patchSettings, queueAssistantTurn } from './helpers.ts';
+import {
+  createProject,
+  deferredAppTool,
+  MIN_WINDOW,
+  patchSettings,
+  queueAssistantTurn,
+  queueResearchTurn,
+} from './helpers.ts';
 
 const date = '2034-04-03';
 const workbench = `${API_BASE}/workbench`;
@@ -610,3 +617,65 @@ test('06 · 连点历史中的两条引用，先返回的待办不能抢走后�
     await request.delete(`${workbench}/notes/${note.id}`, { headers: AUTH });
   }
 });
+
+for (const kind of ['问答轮次', '待办']) {
+  test(`5A · 在命令面板打开${kind}时，待确认的主页会话跟到侧栏，返回历史原文则收起`, async ({
+    page,
+    request,
+    ownConversation,
+  }) => {
+    const project = await createProject(request, null);
+    const conversation = await chat(request, ownConversation, project.id, '复核报销单记忆');
+    const item = await todo(request, { projectId: project.id, date, title: '核对报销单 K903' });
+    const panel = page.getByRole('complementary', { name: '应用助手' });
+    const pending = page.getByRole('region', { name: '需要你确认：保存助手记忆' });
+    try {
+      if (kind === '问答轮次') {
+        await queueResearchTurn(request, project, [
+          {
+            type: 'callTool',
+            name: 'submit_answer',
+            args: {
+              answer: '单据编号 P537 必填 [1]',
+              citations: [{ type: 'file', path: 'package.json', start_line: 1, end_line: 1 }],
+            },
+          },
+        ]);
+        await page.goto('/knowledge?projectId=' + project.id);
+        const box = page.getByLabel('向项目提问');
+        await box.fill('报销要填哪些字段？');
+        await button(page, '发送').click();
+        await expect(page.getByTestId('knowledge-turn')).toContainText('P537');
+      }
+      await queueAssistantTurn(request, [
+        deferredAppTool('memory_create', { scope: 'project', content: '复核前保留原始报销凭证' }),
+        { type: 'text', text: '请确认报销凭证要求。' },
+      ]);
+      await post(request, `${conversations}/${conversation.id}/messages`, {
+        text: '记下复核要求',
+        workRefs: [{ kind: 'todo', id: item.id }],
+        context: { page: 'home', params: {} },
+      });
+      await page.goto('/?conversation=' + conversation.id);
+      await expect(pending).toContainText('复核前保留原始报销凭证');
+      await home(page).fill('再看看附件');
+      await page.keyboard.press('ControlOrMeta+k');
+      const palette = page.getByRole('dialog', { name: '命令面板' });
+      const keyword = kind === '问答轮次' ? 'P537' : 'K903';
+      await palette.getByRole('combobox').fill(keyword);
+      await palette.getByRole('option', { name: new RegExp(keyword) }).click();
+      if (kind === '问答轮次') await expect(page.getByTestId('knowledge-turn')).toContainText('P537');
+      else await expect(page).toHaveURL(new RegExp('#workbench-todo-' + item.id + '$'));
+      await expect(panel).toContainText('复核前保留原始报销凭证');
+      await expect(editor(page)).toHaveValue('再看看附件');
+      await panel.getByTestId('work-links').getByRole('button', { name: /待办/ }).click();
+      await expect(page).toHaveURL(new RegExp('#workbench-todo-' + item.id + '$'));
+      await expect(panel).toBeHidden();
+      await page.keyboard.press('ControlOrMeta+j');
+      await expect(pending).toBeVisible();
+      await expect(editor(page)).toHaveValue('再看看附件');
+    } finally {
+      await request.delete(`${workbench}/todos/${item.id}`, { headers: AUTH });
+    }
+  });
+}

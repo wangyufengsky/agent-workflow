@@ -5,6 +5,7 @@ export const queryKeys = {
   managedMcpServers: ['mcp-servers'],
   environment: ['system', 'environment'],
   projects: ['projects'],
+  developmentWorkspaces: (projectId: string) => ['development', 'workspaces', projectId],
   designs: ['designs'],
   design: (id: string) => ['designs', 'detail', id],
   designPages: (filter: Record<string, string | undefined>) => ['designs', 'list', filter],

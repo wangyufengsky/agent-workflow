@@ -2,6 +2,10 @@ import { AssistantTurnStatus } from '@aw/shared';
 export const COLLABORATION_COPY = {
   exchanges: '会话往来',
   peer: (outgoing: boolean, project: string, title: string) => `${outgoing ? '发给' : '来自'} · ${project} / ${title}`,
+  missingSlide: '这一页已删除，请重新选择要查看的页面。',
+  missingTurn: '找不到这轮问答，请返回原讨论核对引用。',
+  missingCitation: '找不到这条引用，请返回原讨论核对来源。',
+  missingStep: '找不到这个任务步骤，请返回原讨论核对引用。',
   sourceRemoved: '原讨论已删除，仍可在这里继续。',
   launchHelp: '选择一项工作，再核对要带上的资料。',
   develop: '进入开发对话',

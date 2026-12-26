@@ -86,8 +86,9 @@ export function useReadingPosition(
           }
         }
         item.scrollIntoView({ block: 'center' });
-        // 待处理与窄屏会话栏在抽屉中打开，退场时焦点仍由抽屉管理。
-        if (!item.closest('[aria-hidden="true"]')) item.focus({ preventScroll: true });
+        // 抽屉退场时由抽屉交还焦点。历史晚到时仍滚到原消息，保留用户在分屏中继续编辑的光标。
+        const editing = document.activeElement?.matches('main aside :read-write');
+        if (!editing && !item.closest('[aria-hidden="true"]')) item.focus({ preventScroll: true });
       } else
         feed.scrollTop +=
           (outermostFolded ?? item).getBoundingClientRect().top - feed.getBoundingClientRect().top - position.offset;

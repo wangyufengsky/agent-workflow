@@ -1,5 +1,5 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { PALETTE_COPY } from '../copy/palette.ts';
 import { useSessionSearch } from '../features/assistant/session-rail.tsx';
 import styles from './command-palette.module.css';
@@ -29,15 +29,22 @@ type CommandPaletteProps = { open: boolean; onOpenChange: (open: boolean) => voi
 export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const pending = useRef<PaletteItem | null>(null);
-  const [active, setActive] = useState(0);
+  const [activeId, setActiveId] = useState<string>();
   const results = useSessionSearch(query);
   const visible: PaletteItem[] = [...items.filter((item) => matches(item, query)), ...results];
-  const current = Math.min(active, Math.max(visible.length - 1, 0));
+  // 默认高亮也按 ID 保留，晚到的搜索结果不能替换已经显示的回车目标。
+  const first = visible[0];
+  if (query && activeId === undefined && first && !first.disabled) setActiveId(first.id);
+  const current = activeId === undefined ? 0 : visible.findIndex((item) => item.id === activeId);
+
+  useLayoutEffect(() => {
+    if (activeId && current >= 0) document.getElementById(`palette-${activeId}`)?.scrollIntoView({ block: 'nearest' });
+  }, [activeId, current]);
 
   const close = (next: boolean) => {
     if (!next) {
       setQuery('');
-      setActive(0);
+      setActiveId(undefined);
     }
     onOpenChange(next);
   };
@@ -55,10 +62,9 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
-      const next = (current + step + visible.length) % Math.max(visible.length, 1);
-      setActive(next);
-      const item = visible[next];
-      if (item) document.getElementById(`palette-${item.id}`)?.scrollIntoView({ block: 'nearest' });
+      const start = current < 0 && step < 0 ? 0 : current;
+      const next = (start + step + visible.length) % Math.max(visible.length, 1);
+      setActiveId(visible[next]?.id);
     } else if (e.key === 'Enter') {
       const item = visible[current];
       if (item !== undefined) run(item);
@@ -91,7 +97,7 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
-                setActive(0);
+                setActiveId(undefined);
               }}
               onKeyDown={onKeyDown}
               role="combobox"
@@ -115,7 +121,8 @@ export function CommandPalette({ open, onOpenChange, items }: CommandPaletteProp
                     aria-selected={index === current}
                     disabled={item.disabled}
                     className={styles.item}
-                    onMouseEnter={() => setActive(index)}
+                    // 异步插入结果也会触发 mouseenter。只有用户实际移动指针才改变高亮。
+                    onMouseMove={() => setActiveId(item.id)}
                     onClick={() => run(item)}
                   >
                     <span className={styles.itemIcon} aria-hidden="true">

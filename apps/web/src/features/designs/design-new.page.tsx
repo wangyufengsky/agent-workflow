@@ -9,7 +9,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { DESIGNS_COPY as C, DESIGN_DEPTH_COPY, DESIGN_LAYOUT_LABEL } from '../../copy/designs.ts';
 import { ModelPicker } from '../knowledge/model-picker.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
-import { type CodeChoice, CodeSourcePicker, codeSource } from '../projects/code-source.tsx';
+import { type CodeChoice, CodeSourcePicker, useCodeSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import styles from './designs.module.css';
@@ -33,23 +33,26 @@ function NewDesignForm({ initialProject, initialTemplate }: { initialProject: st
 
   const validProject = projects.data?.some((project) => project.id === projectId) === true;
   const [choice, setChoice] = useState<CodeChoice>();
-  const location = codeSource(projectId, choice);
+  const codeSource = useCodeSource(validProject ? projectId : undefined, choice);
   const templates = useQuery(designTemplatesQuery());
-  const projectPreview = useQuery({ ...designTemplatesQuery(projectId, location.workspaceId), enabled: validProject });
+  const projectPreview = useQuery({
+    ...designTemplatesQuery(projectId, codeSource.location.workspaceId),
+    enabled: validProject && !codeSource.problem,
+  });
   const suggested = validProject ? projectPreview.data?.suggested : null;
   const selected =
     templates.data?.items.find((t) => t.key === explicitTemplate) ??
     templates.data?.items.find((t) => t.key === suggested?.recommendedTemplateKey) ??
     templates.data?.items.find((t) => t.key === GENERAL_DESIGN_TEMPLATE_KEY);
   const review = reviewOverride ?? depth === DesignDepth.Deep;
-  const canScan = validProject && selected !== undefined && !templates.isPending;
+  const canScan = validProject && !codeSource.problem && selected !== undefined && !templates.isPending;
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canScan || create.isPending) return;
     create.mutate(
       {
         projectId,
-        ...location,
+        ...codeSource.location,
         templateKey: selected.key,
         depth,
         layoutStyle,
@@ -100,9 +103,8 @@ function NewDesignForm({ initialProject, initialTemplate }: { initialProject: st
             ))}
           </select>
         </label>
-        {validProject && (
-          <CodeSourcePicker projectId={projectId} workspaceId={location.workspaceId} onChange={setChoice} />
-        )}
+        <CodeSourcePicker source={codeSource} onChange={setChoice} />
+        {codeSource.problem && <span className="hint">{codeSource.problem}</span>}
         <section className={styles.setupSection}>
           <div className="row wrap">
             <h2 className={`grow ${styles.setupTitle}`}>{C.template}</h2>
@@ -117,7 +119,7 @@ function NewDesignForm({ initialProject, initialTemplate }: { initialProject: st
           <p className={`hint ${styles.recommendation}`} aria-live="polite">
             {suggested
               ? C.detected(suggested.techStack.join(' · ') || C.genericStack)
-              : validProject && projectPreview.isPending
+              : validProject && !codeSource.problem && projectPreview.isPending
                 ? C.detectingStack
                 : C.chooseProjectForStack}
           </p>

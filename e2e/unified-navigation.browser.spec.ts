@@ -1,7 +1,17 @@
-import { API_PREFIX, OPENCODE_VERSION, RuntimeStatus } from '@aw/shared';
-import { expect } from '@playwright/test';
+import {
+  API_PREFIX,
+  OPENCODE_VERSION,
+  RuntimeStatus,
+  ThemeId,
+  workbenchNoteSchema,
+  workbenchReportSchema,
+  workbenchTodoSchema,
+} from '@aw/shared';
+import { type APIRequestContext, expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
-import { createProject } from './helpers.ts';
+import { holdReply } from './collaboration-samples.ts';
+import { API_BASE, AUTH } from './env.ts';
+import { createProject, MIN_WINDOW, patchSettings } from './helpers.ts';
 
 test.beforeAll(async ({ request }) => {
   await createProject(request, null);
@@ -143,4 +153,237 @@ test('运行状态：六种 runtime 响应去往相应详情，查看不调用�
     await page.unroute(runtime);
   }
   expect(changes).toEqual([]);
+});
+
+const wb = API_BASE + '/workbench';
+async function record(request: APIRequestContext, path: string, data: Record<string, unknown>) {
+  const response = await request.post(wb + path, { headers: AUTH, data });
+  await expect(response).toBeOK();
+  return response.json();
+}
+
+test('5A · 工作台搜索逐条打开工作志与周报，后退仍可选择同词的其他记录', async ({ page, request }, info) => {
+  await patchSettings(request, { 'ui.theme': ThemeId.Codex });
+  await page.setViewportSize(MIN_WINDOW);
+  const from = '2033-10-17';
+  const next = '2033-10-18';
+  const keyword = '票据核验P61';
+  await record(request, '/journals/' + from + '/append', { content: keyword + ' 初版追溯' });
+  await record(request, '/journals/' + next + '/append', { content: keyword + ' 最终确认' });
+  const weekly = workbenchReportSchema.parse(
+    await record(request, '/reports/draft', {
+      kind: 'weekly',
+      periodStart: from,
+      periodEnd: '2033-10-23',
+      title: keyword + ' 周进展',
+      content: '按渠道核对数据 P61',
+    }),
+  );
+  const daily = workbenchReportSchema.parse(
+    await record(request, '/reports/draft', {
+      kind: 'daily',
+      periodStart: next,
+      periodEnd: next,
+      title: keyword + ' 当日结果',
+      content: '当日抽样 P61',
+    }),
+  );
+  try {
+    await page.goto('/workbench');
+    await page.getByRole('button', { name: '笔记', exact: true }).click();
+    const query = page.getByPlaceholder('搜索全部');
+    await query.fill(keyword);
+    const hit = page.getByRole('button', { name: /票据核验P61 周进展/ });
+    await expect(hit).toBeInViewport();
+    await expect(page.getByRole('button', { name: /票据核验P61 当日结果/ })).toBeVisible();
+    await page.screenshot({ path: info.outputPath('workbench-results.png'), animations: 'disabled' });
+    await hit.press('Enter');
+    await expect(page.getByRole('button', { name: /票据核验P61 周进展/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText(weekly.content, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /票据核验P61 周进展/ })).toBeFocused();
+    await expect(page.getByText(daily.content, { exact: true })).toHaveCount(0);
+    await page.goBack();
+    await expect(query).toHaveValue(keyword);
+    await page.getByRole('button', { name: /2033-10-17 工作志/ }).click();
+    const journal = page.getByPlaceholder('随手记下今天的进展');
+    await expect(journal).toHaveValue(/初版追溯/);
+    await expect(journal).toBeFocused();
+    await page.goBack();
+    await expect(query).toHaveValue(keyword);
+    await page.getByRole('button', { name: /2033-10-18 工作志/ }).click();
+    await expect(journal).toHaveValue(/最终确认/);
+    await page.goBack();
+    await expect(query).toHaveValue(keyword);
+    await hit.click();
+    await expect(page.getByText(weekly.content, { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(query).toHaveValue(keyword);
+    await expect(await request.delete(wb + '/reports/' + weekly.id, { headers: AUTH })).toBeOK();
+    await page.goForward();
+    await expect(page.getByRole('alert')).toContainText('这份报告不存在或已删除');
+    await expect(page.getByRole('button', { name: '复制发群' })).toHaveCount(0);
+    await expect(page.getByText(daily.content, { exact: true })).toHaveCount(0);
+    await page.goBack();
+    await expect(query).toHaveValue(keyword);
+  } finally {
+    await request.delete(wb + '/reports/' + weekly.id, { headers: AUTH });
+    await expect(await request.delete(wb + '/reports/' + daily.id, { headers: AUTH })).toBeOK();
+  }
+});
+
+test('5A · 全局搜索打开指定待办，前进时再次按 ID 找顺延日期，删除后不选同名记录', async ({ page, request }, info) => {
+  await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+  await page.setViewportSize(MIN_WINDOW);
+  const keyword = '费用核验S92';
+  const first = workbenchTodoSchema.parse(
+    await record(request, '/todos/upsert', { title: keyword + ' 华南', date: '2033-11-08' }),
+  );
+  const other = workbenchTodoSchema.parse(
+    await record(request, '/todos/upsert', { title: keyword + ' 华北', date: '2033-11-08' }),
+  );
+  try {
+    await page.goto('/?assistant=true');
+    const composer = page.getByLabel('告诉助手，或开始任务');
+    await composer.fill('保留我写的说明 S92');
+    await page.keyboard.press('ControlOrMeta+k');
+    const panel = page.getByRole('dialog', { name: '命令面板' });
+    await panel.getByRole('combobox').fill(keyword);
+    await expect(panel.getByRole('option', { name: /费用核验S92 华北/ })).toBeVisible();
+    await panel.getByRole('option', { name: /费用核验S92 华南/ }).click();
+    await expect(page.getByText(first.title, { exact: true })).toBeVisible();
+    await expect(page.getByRole('complementary', { name: '应用助手' })).toBeHidden();
+    await page.goBack();
+    await expect(composer).toHaveValue('保留我写的说明 S92');
+    await record(request, '/todos/upsert', { id: first.id, title: '顺延核验 S92', date: '2033-11-19' });
+    await page.goForward();
+    await expect(page.getByRole('heading', { name: /11 月 19 日/ })).toBeVisible();
+    await expect(page.getByText('顺延核验 S92', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '待办操作' })).toBeFocused();
+    await page.screenshot({ path: info.outputPath('todo-moved.png'), animations: 'disabled' });
+    await page.goBack();
+    await expect(composer).toHaveValue('保留我写的说明 S92');
+    await expect(await request.delete(wb + '/todos/' + first.id, { headers: AUTH })).toBeOK();
+    await page.goForward();
+    await expect(page.getByText('待办已删除')).toBeVisible();
+    await expect(page.getByText(other.title, { exact: true })).toHaveCount(0);
+    await page.goBack();
+    await expect(composer).toHaveValue('保留我写的说明 S92');
+  } finally {
+    for (const id of [first.id, other.id]) await request.delete(wb + '/todos/' + id, { headers: AUTH });
+  }
+});
+
+test('5A · 笔记打开后删除，前进不转到同词的另一篇', async ({ page, request }) => {
+  const save = async (title: string, content: string) =>
+    workbenchNoteSchema.parse(await record(request, '/notes/save', { title, content }));
+  const note = await save('账户核对 V84', '汇总收单渠道');
+  const other = await save('账户核对 V85', '本周暂缓');
+  try {
+    await page.goto('/?assistant=true');
+    await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+k');
+    const command = page.getByRole('dialog', { name: '命令面板' });
+    // 较慢的会话搜索完成后，加载项消失。已用键盘选中的结果不能换成下一条。
+    const held = await holdReply(page, `${API_BASE}/assistant/search?*`);
+    const option = command.getByRole('option', { name: /账户核对 V8/ }).first();
+    try {
+      const input = command.getByRole('combobox');
+      await input.fill('账户核对');
+      await expect(option).toBeVisible();
+      await expect(command.getByText('正在加载…')).toBeVisible();
+      await held.received;
+      await input.press('ArrowDown');
+      await expect(option).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      held.release();
+    }
+    await expect(command.getByText('正在加载…')).toHaveCount(0);
+    await expect(option).toHaveAttribute('aria-selected', 'true');
+    const picked = (await option.textContent())?.includes(note.title) ? note : other;
+    await page.keyboard.press('Enter');
+    await expect(page.getByPlaceholder('写下排查记录')).toHaveValue(picked.content);
+    await expect(page.getByPlaceholder('写下排查记录')).toBeFocused();
+    await page.goBack();
+    await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
+    await expect(await request.delete(wb + '/notes/' + picked.id, { headers: AUTH })).toBeOK();
+    await page.goForward();
+    await expect(page.getByText('笔记已删除')).toBeVisible();
+    await expect(page.getByPlaceholder('写下排查记录')).toHaveCount(0);
+  } finally {
+    for (const id of [note.id, other.id]) await request.delete(wb + '/notes/' + id, { headers: AUTH });
+  }
+});
+
+test('5A · 原地再次搜索同一待办会重读顺延日期，后台更新不改变当前输入', async ({ page, request }) => {
+  const title = '重新核对渠道 A808';
+  const todo = workbenchTodoSchema.parse(await record(request, '/todos/upsert', { title, date: '2033-11-21' }));
+  try {
+    await page.goto('/workbench');
+    const input = page.getByPlaceholder('随手记下今天的进展');
+    await expect(input).toBeVisible();
+    const open = async () => {
+      await page.keyboard.press('ControlOrMeta+k');
+      const panel = page.getByRole('dialog', { name: '命令面板' });
+      await panel.getByRole('combobox').fill('A808');
+      await panel.getByRole('option', { name: new RegExp(title) }).click();
+    };
+    await open();
+    await expect(page.getByRole('heading', { name: /11 月 21 日/ })).toBeVisible();
+    await expect(page.getByText(title, { exact: true })).toBeVisible();
+    await input.fill('仍在编辑二十一日工作志');
+    await record(request, '/todos/upsert', { id: todo.id, date: '2033-11-22' });
+    await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('仍在编辑二十一日工作志');
+    await open();
+    await expect(page.getByRole('heading', { name: /11 月 22 日/ })).toBeVisible();
+    await expect(page.getByText(title, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '待办操作' })).toBeFocused();
+  } finally {
+    await request.delete(`${wb}/todos/${todo.id}`, { headers: AUTH });
+  }
+});
+
+test('5A · 窄窗里大量会话结果到达，光标下的笔记保持高亮且可见，回车打开原笔记', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  await page.setViewportSize(MIN_WINDOW);
+  const keyword = '清单 R725';
+  for (let i = 0; i < 12; i++) {
+    const reply = await request.post(`${API_BASE}/assistant/conversations`, {
+      headers: AUTH,
+      data: { title: `渠道${i} ${keyword}` },
+    });
+    await expect(reply).toBeOK();
+    ownConversation((await reply.json()).id);
+  }
+  const note = workbenchNoteSchema.parse(
+    await record(request, '/notes/save', { title: '检查' + keyword, content: '核对被选中的渠道' }),
+  );
+  try {
+    await page.goto('/?assistant=true');
+    await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+k');
+    const panel = page.getByRole('dialog', { name: '命令面板' });
+    const hit = panel.getByRole('option', { name: /检查清单 R725/ });
+    const held = await holdReply(page, `${API_BASE}/assistant/search?*`);
+    try {
+      await panel.getByRole('combobox').fill(keyword);
+      await hit.hover();
+      await expect(hit).toHaveAttribute('aria-selected', 'true');
+      await held.received;
+    } finally {
+      held.release();
+    }
+    await expect(panel.getByRole('option', { name: /渠道\d+ 清单 R725/ })).toHaveCount(12);
+    await expect(hit).toBeInViewport({ ratio: 1 });
+    await expect(hit).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page.getByPlaceholder('写下排查记录')).toHaveValue(note.content);
+    await expect(page.getByPlaceholder('写下排查记录')).toBeFocused();
+  } finally {
+    await request.delete(`${wb}/notes/${note.id}`, { headers: AUTH });
+  }
 });

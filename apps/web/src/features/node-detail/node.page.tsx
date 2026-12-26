@@ -5,10 +5,11 @@ import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { Tabs } from '../../components/tabs.tsx';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { NODE_PAGE_COPY as C, NODE_COPY, TASK_COPY } from '../../copy/tasks.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { TaskOrigin } from '../assistant/collaboration-origin.tsx';
+import { CollaborationOrigin, TaskOrigin } from '../assistant/collaboration-origin.tsx';
 import { NodeSourceQuestion } from '../assistant/node-source-question.tsx';
 import { rememberOpenStep, taskSteps } from '../assistant/work-position.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
@@ -40,17 +41,24 @@ const INSTRUCTION_LINES = 9;
  */
 export function NodePage() {
   const { taskId, nodeId } = route.useParams();
-  useEffect(() => {
-    taskSteps.set(taskId, { node: nodeId });
-  }, [taskId, nodeId]);
   const { attempt: attemptId, question, details } = route.useSearch();
   const navigate = route.useNavigate();
   const expanded = details ?? attemptId !== undefined;
   const task = useQuery(taskQuery(taskId));
   const node = useQuery(nodeQuery(taskId, nodeId));
+  useEffect(() => {
+    if (node.data?.id === nodeId) taskSteps.set(taskId, { node: nodeId });
+  }, [taskId, nodeId, node.data]);
   useOpenAttempt(node.data === undefined || !expanded ? undefined : attemptId);
   if (task.isPending || node.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   if (task.isError) return <ErrorState error={task.error} onRetry={() => void task.refetch()} />;
+  if (node.isError && !task.data.nodes.some((n) => n.id === nodeId))
+    return (
+      <div className="page">
+        <p role="alert">{COLLABORATION_COPY.missingStep}</p>
+        <CollaborationOrigin kind="task" id={taskId} />
+      </div>
+    );
   if (node.isError) return <ErrorState error={node.error} onRetry={() => void node.refetch()} />;
   const n = node.data;
   const summary = task.data.nodes.find((s) => s.id === n.id);

@@ -17,6 +17,6 @@ export const MATERIALS_COPY = {
   save: '保存本页',
   summary: '摘要',
   bullets: '摘要（每行一条）',
-  missingSlide: '原页面已删除，请从大纲选择其他页面。',
+  missingSlide: '这一页已删除，请从大纲选择其他页面。',
   step: (index: number, count: number) => `第 ${index} 页，共 ${count} 页`,
 } as const;

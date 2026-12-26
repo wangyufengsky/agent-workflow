@@ -3,7 +3,6 @@ import {
   DevelopmentRole,
   type DevelopmentWorkspaceInfo,
   DevelopmentWorkspaceKind as Kind,
-  listDevelopmentWorkspacesOp,
   openDevelopmentConversationOp,
   releaseDevelopmentWorkspaceOp,
   DevelopmentWorkspaceStatus as Status,
@@ -13,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
+import { queryKeys } from '../../api/query-keys.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
@@ -24,11 +24,13 @@ import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
 import { ACTIVITY_COPY } from '../../copy/workspace-activity.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { environmentQuery } from '../onboarding/environment.queries.ts';
-import { projectsQuery } from '../projects/projects.queries.ts';
+import { developmentWorkspacesQuery, projectsQuery } from '../projects/projects.queries.ts';
 import { conversationsQuery, updateConversation } from './assistant.queries.ts';
 import s from './development.module.css';
 import { useDevelopmentOptions } from './development-options.tsx';
-import { openPanel, updateWorkbench } from './workspace-state.ts';
+import { originalSession } from './reading-position.ts';
+import { WorkspacePanelLink } from './workspace-panel-link.tsx';
+import { updateWorkbench } from './workspace-state.ts';
 
 function Changes({ files }: { files: string[] }) {
   return files.length ? (
@@ -42,6 +44,7 @@ function Changes({ files }: { files: string[] }) {
 }
 function Existing({
   item,
+  conversations,
   selected,
   name,
   choose,
@@ -49,6 +52,7 @@ function Existing({
   refresh,
 }: {
   item: DevelopmentWorkspaceInfo;
+  conversations: ReadonlyMap<string, AssistantConversationDTO>;
   selected: boolean;
   name: string;
   choose: (id: string) => void;
@@ -61,7 +65,7 @@ function Existing({
     mutationFn: () =>
       callOperation(releaseDevelopmentWorkspaceOp, { id: item.id, outputsRevision: item.outputsRevision }),
     onSuccess: refresh,
-    onError: () => client.invalidateQueries({ queryKey: ['development', 'workspaces', item.projectId] }),
+    onError: () => client.invalidateQueries({ queryKey: queryKeys.developmentWorkspaces(item.projectId) }),
   });
   const occupied = item.terminals > 0 || item.conversations.some((c) => c.busy);
   const reason = item.locked
@@ -75,7 +79,6 @@ function Existing({
           : item.ignored.length
             ? C.ignored
             : undefined;
-  const owner = item.conversations[0];
   const bridge = window.aw;
   const ready = item.status === Status.Ready;
   return (
@@ -87,44 +90,32 @@ function Existing({
       <code>{item.directory}</code>
       <span className="hint">{C.owners(item.conversations.length, item.terminals, item.commits)}</span>
       {item.conversations.map((c) => {
+        const owner = conversations.get(c.id);
+        const title = c.title || ASSISTANT_COPY.untitled;
+        if (owner?.workspace?.id !== item.id) return <span key={c.id}>{title}</span>;
         const count = item.terminalOwners.filter((id) => id === c.id).length;
         return (
-          <div className={s.row} key={c.id}>
-            <Link to={ROUTES.home} search={{ conversation: c.id }} onClick={close}>
-              {c.title || ASSISTANT_COPY.untitled}
+          <nav className={s.row} key={c.id} aria-label={title}>
+            <Link to={ROUTES.home} search={originalSession(owner)} onClick={close}>
+              {title}
               {c.busy && C.running}
             </Link>
-            {count > 0 && (
-              <Link
-                to={ROUTES.home}
-                search={{ conversation: c.id }}
-                onClick={() => {
-                  openPanel(c.id, 'terminal');
-                  close();
-                }}
-              >
-                {ACTIVITY_COPY.terminals(count)}
-              </Link>
+            {ready && item.changes.length > 0 && (
+              <WorkspacePanelLink conversation={owner} panel="changes" visit={close}>
+                {DEV_COPY.showDiff}
+              </WorkspacePanelLink>
             )}
-          </div>
+            {count > 0 && (
+              <WorkspacePanelLink conversation={owner} panel="terminal" visit={close}>
+                {ACTIVITY_COPY.terminals(count)}
+              </WorkspacePanelLink>
+            )}
+          </nav>
         );
       })}
       {ready ? (
         <>
           <Changes files={item.changes} />
-          {item.changes.length > 0 && owner && (
-            <Link
-              to={ROUTES.home}
-              search={{ conversation: owner.id }}
-              onClick={() => {
-                updateWorkbench(owner.id, { turn: false });
-                openPanel(owner.id, 'changes');
-                close();
-              }}
-            >
-              {DEV_COPY.showDiff}
-            </Link>
-          )}
           {item.ignored.length > 0 && (
             <details open>
               <summary>{C.localFiles}</summary>
@@ -217,17 +208,14 @@ export function WorkspaceDialog({
     !source.continuation &&
     !source.busy;
   const options = useDevelopmentOptions(projectId, source, changeDraft, agentId);
-  const queryKey = ['development', 'workspaces', projectId, sourceId ?? null];
-  const list = useQuery({
-    queryKey,
-    queryFn: () => callOperation(listDevelopmentWorkspacesOp, { projectId, sourceId }),
-    enabled: !!projectId,
-  });
+  const list = useQuery(developmentWorkspacesQuery(projectId, sourceId));
   const data = list.data;
+  const conversations = useQuery(conversationsQuery);
+  const owners = new Map(conversations.data?.map((c) => [c.id, c]));
   const existing = data?.items.find((item) => item.id === choice);
   const refresh = async () => {
     await Promise.all([
-      client.invalidateQueries({ queryKey: ['development', 'workspaces', projectId] }),
+      client.invalidateQueries({ queryKey: queryKeys.developmentWorkspaces(projectId) }),
       client.invalidateQueries({ queryKey: conversationsQuery.queryKey }),
       client.invalidateQueries({ queryKey: ['workspace-activity'] }),
     ]);
@@ -291,6 +279,9 @@ export function WorkspaceDialog({
     >
       <div className={s.options}>
         <div className={s.content}>
+          {conversations.isError && (
+            <ErrorState error={conversations.error} onRetry={() => void conversations.refetch()} />
+          )}
           {projects.isError && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
           {projects.data?.length === 0 && (
             <Link to={ROUTES.projects} onClick={close}>
@@ -397,6 +388,7 @@ export function WorkspaceDialog({
               .toSorted((a, b) => Number(b.id === initialWorkspaceId) - Number(a.id === initialWorkspaceId))
               .map((item) => (
                 <Existing
+                  conversations={owners}
                   key={item.id}
                   name={name}
                   item={item}

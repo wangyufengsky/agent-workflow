@@ -45,7 +45,7 @@ import { ResultDetails } from './result-details.tsx';
 import { rememberOpenStep, taskSteps } from './work-position.ts';
 import diffStyles from './workspace-changes.module.css';
 import { DiffMeter, filterChangeRows, splitFilePath, summarizeDiffStats } from './workspace-changes.tsx';
-import type { WorkspaceTab } from './workspace-state.ts';
+import { openWorkspaceTab, type WorkspaceTab } from './workspace-state.ts';
 
 type Props = { conversationId: string; tab: Extract<WorkspaceTab, { kind: 'task' }> };
 type NodeVisualState = 'done' | 'skipped' | 'running' | 'waiting' | 'failed' | 'idle';
@@ -129,6 +129,13 @@ export function TaskDetail({ conversationId, tab }: Props) {
   const query = useQuery(taskQuery(tab.id));
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (query.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
+  if (tab.node && !query.data.nodes.some((node) => node.id === tab.node?.id))
+    return (
+      <>
+        <p role="alert">{C.missingStep}</p>
+        <CollaborationOrigin kind="task" id={tab.id} conversationId={conversationId} />
+      </>
+    );
   return <Details conversationId={conversationId} tab={tab} task={query.data} />;
 }
 
@@ -442,13 +449,14 @@ function TaskInlineDiff({
 
 function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO }) {
   const navigate = useNavigate();
-  const [node, select] = useState<{ id: string; tab: NodeTab }>();
+  const { node } = tab;
   const [diffDialog, showDiffDialog] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'diff'>('overview');
-  const open = (id: string, tab: NodeTab = NodeTab.Process) => {
-    rememberOpenStep(task.id, id, tab);
-    select({ id, tab });
-  };
+  const open = (id: string, section: NodeTab = NodeTab.Process) =>
+    openWorkspaceTab(conversationId, { ...tab, node: { id, tab: section } });
+  useLayoutEffect(() => {
+    if (node) rememberOpenStep(task.id, node.id, node.tab);
+  }, [node, task.id]);
   const pending = task.openInbox
     .filter((i) => i.kind !== InboxKind.Failure && i.kind !== InboxKind.Plan)
     .sort((a, b) => Number(b.id === tab.inboxId) - Number(a.id === tab.inboxId));
@@ -602,7 +610,14 @@ function Details({ conversationId, tab, task }: Props & { task: TaskDetailDTO })
           </div>
         </>
       )}
-      {node && <NodeDrawer taskId={task.id} nodeId={node.id} tab={node.tab} onClose={() => select(undefined)} />}
+      {node && (
+        <NodeDrawer
+          taskId={task.id}
+          nodeId={node.id}
+          tab={node.tab}
+          onClose={() => openWorkspaceTab(conversationId, { ...tab, node: undefined })}
+        />
+      )}
       {working && diffDialog && (
         <DiffDialog
           open

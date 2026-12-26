@@ -36,6 +36,12 @@ export const unifiedDesignHitSchema = z.object({
 export type UnifiedDesignHitDTO = z.infer<typeof unifiedDesignHitSchema>;
 
 export const unifiedSearchResponseSchema = z.object({
+  slides: z.array(
+    z.object({ deckId: z.string(), slideId: z.string(), deckTitle: z.string(), seq: z.number(), title: z.string() }),
+  ),
+  nodes: z.array(
+    z.object({ taskId: z.string(), nodeId: z.string(), taskKey: z.string(), taskTitle: z.string(), title: z.string() }),
+  ),
   memories: z.array(unifiedMemoryHitSchema),
   knowledge: z.array(unifiedKnowledgeHitSchema),
   designs: z.array(unifiedDesignHitSchema),

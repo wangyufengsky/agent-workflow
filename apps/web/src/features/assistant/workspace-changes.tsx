@@ -15,6 +15,7 @@ import { Icon } from '../../components/icon.tsx';
 import { toast } from '../../components/toast.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { workspaceKindLabel } from '../../copy/development.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
 import s from './workspace-changes.module.css';
 import {
@@ -240,7 +241,7 @@ function AllChanges({
   const citePath = useCiteToDraft(c.id);
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const { flashKey, trigger } = useFlashKey();
-  const isDirect = inWorkspace(c);
+  const hasWorkspace = inWorkspace(c);
 
   const sorted = useMemo(() => (data.data ? groupChanges(data.data.files) : undefined), [data.data]);
   const allRows: ChangeRow[] = useMemo(
@@ -313,10 +314,10 @@ function AllChanges({
             <Icon name="branch" size="sm" />
             <span>{branchLabel}</span>
           </span>
-          <span className={s.sourceBadge} data-kind={isDirect ? 'workspace' : 'project'}>
-            {isDirect ? C.diffSourceWorkspace : C.diffSourceProject}
+          <span className={s.sourceBadge} data-kind={hasWorkspace ? 'workspace' : 'project'}>
+            {hasWorkspace ? workspaceKindLabel(c.workspace.kind) : C.diffSourceProject}
           </span>
-          {isDirect && (
+          {hasWorkspace && (
             <button
               type="button"
               className={s.autoOpenBtn}
@@ -472,7 +473,7 @@ function AllChanges({
                               {C.showFile}
                             </button>
                           )}
-                          {isDirect && (
+                          {hasWorkspace && (
                             <button type="button" className={s.cardActionBtn} onClick={() => citePath(row.path)}>
                               {C.diffCitePath}
                             </button>
@@ -573,7 +574,7 @@ function TurnChanges({
         <div className={s.summaryTop}>
           {turnId !== null && <span className={s.branchPill}>{C.turnId(turnId)}</span>}
           <span className={s.sourceBadge} data-kind="workspace">
-            {C.diffSourceWorkspace}
+            {workspaceKindLabel(c.workspace.kind)}
           </span>
         </div>
         <div className={s.statsRow}>
@@ -707,8 +708,8 @@ function TurnChanges({
 export function WorkspaceChangesPane({ conversation: c }: Props) {
   const view = useWorkbench(c.id);
   const tab = currentTab(view);
-  const isDirect = inWorkspace(c);
-  const turn = isDirect && (tab?.kind === 'diff' ? Boolean(tab.turn) : Boolean(view.turn));
+  const hasWorkspace = inWorkspace(c);
+  const turn = hasWorkspace && (tab?.kind === 'diff' ? Boolean(tab.turn) : Boolean(view.turn));
   const autoOpen = useDiffAutoOpen();
   const [layout, setLayout] = useState<DiffLayout>('stream');
   const [mode, setMode] = useState<DiffMode>('unified');
@@ -732,9 +733,9 @@ export function WorkspaceChangesPane({ conversation: c }: Props) {
 
   const changesForAll = useQuery({ ...changesQuery(c), enabled: !turn });
   const turnForAll = useQuery({
-    queryKey: isDirect ? [...workspaceKey(c), 'turn', c.usage.latest?.id] : ['workspace', c.id, 'no-turn'],
+    queryKey: hasWorkspace ? [...workspaceKey(c), 'turn', c.usage.latest?.id] : ['workspace', c.id, 'no-turn'],
     queryFn: () => callOperation(getAssistantTurnDiffOp, { id: c.id }),
-    enabled: isDirect && turn,
+    enabled: hasWorkspace && turn,
   });
 
   const allCardKeys = useMemo(() => {
@@ -757,7 +758,7 @@ export function WorkspaceChangesPane({ conversation: c }: Props) {
     setFoldState(next);
   };
 
-  const scopeButtons = isDirect ? (
+  const scopeButtons = hasWorkspace ? (
     // biome-ignore lint/a11y/useSemanticElements: segmented scope control
     <div className={s.segmented} role="group" aria-label={C.diffScopeLabel}>
       <button type="button" className={s.segBtn} aria-pressed={!turn} onClick={() => selectScope(false)}>
@@ -834,7 +835,7 @@ export function WorkspaceChangesPane({ conversation: c }: Props) {
     </div>
   );
 
-  if (turn && isDirect) {
+  if (turn && hasWorkspace) {
     return (
       <TurnChanges
         conversation={c}

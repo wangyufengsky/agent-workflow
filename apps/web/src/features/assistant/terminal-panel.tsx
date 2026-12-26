@@ -56,6 +56,13 @@ export function TerminalPanel(props: Props) {
       await client.invalidateQueries({ queryKey: key(id) });
     },
   });
+  // 从目录打开时没有标签 ID。仅在本工作区有唯一运行中的终端时直接接回。
+  const workspaceId = props.conversation.workspace?.id;
+  useEffect(() => {
+    if (current?.kind !== 'terminal' || current.id || list.isFetching || !list.isSuccess || start.isPending) return;
+    const running = list.data.filter((t) => t.running && t.workspaceId === workspaceId);
+    if (running.length === 1 && running[0]) openWorkspaceTab(id, { kind: 'terminal', id: running[0].id });
+  }, [current, id, list.data, list.isFetching, list.isSuccess, start.isPending, workspaceId]);
   const active = current?.kind === 'terminal' ? list.data?.find((t) => t.id === current.id) : undefined;
   const add = (
     <Button size="sm" pending={start.isPending} onClick={() => start.mutate()}>
