@@ -1,7 +1,9 @@
 import { join } from 'node:path';
-import { AssistantToolName as Tool } from '@aw/shared';
+import { assistantConversationSchema, listSessionTimersOp, AssistantToolName as Tool } from '@aw/shared';
 import { expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { holdReply } from './collaboration-samples.ts';
+import { API_BASE, AUTH } from './env.ts';
 import { appTool, createProject, deferredAppTool, patchSettings, queueAssistantTurn } from './helpers.ts';
 
 async function editInDrawer(page: Page) {
@@ -70,4 +72,50 @@ test('取消等待，抽屉修改计划，跨全局分区恢复、跳转与删�
   await expect(card).toHaveCount(0);
   await page.reload();
   await expect(list).toContainText('还没有会话定时任务。');
+});
+
+test('6A · 会话初次读取期间安排等待，迟到的空列表不遮掉等待条或打断下一条输入', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  await createProject(request, null);
+  const created = await request.post(`${API_BASE}/assistant/conversations`, {
+    headers: AUTH,
+    data: { title: '批次回执 T42' },
+  });
+  const { id } = assistantConversationSchema.parse(await created.json());
+  ownConversation(id);
+  const url = `${API_BASE}/assistant/timers?conversationId=${id}`;
+  await page.goto('/settings');
+  const visit = page.getByRole('button', { name: '批次回执 T42', exact: true });
+  await expect(visit).toBeVisible();
+  const held = await holdReply(page, url);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const reason = '等待渠道回执 T42';
+  const draft = '等渠道确认后再补充退款清单。';
+  const timers = async () => listSessionTimersOp.output.parse(await (await request.get(url, { headers: AUTH })).json());
+  try {
+    await visit.click();
+    await held.received;
+    await queueAssistantTurn(request, [
+      appTool(Tool.SessionWait, { delaySeconds: 600, reason }),
+      { type: 'text', text: '已登记，请稍后核对。' },
+    ]);
+    await input.fill('稍后提醒我检查回执。');
+    await input.press('Enter');
+    await expect(page.getByTestId('home-messages')).toContainText('已登记，请稍后核对。');
+    expect((await timers()).waits).toMatchObject([{ conversationId: id, reason }]);
+    await input.fill(draft);
+  } finally {
+    held.release();
+  }
+  const bar = page.getByRole('status').filter({ hasText: reason });
+  await expect(bar).toContainText(/预计 .* 唤醒/);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(draft);
+  await bar.getByRole('button', { name: '取消等待' }).click();
+  await expect(bar).not.toBeVisible();
+  expect((await timers()).waits).toEqual([]);
+  await expect(input).toHaveValue(draft);
 });
