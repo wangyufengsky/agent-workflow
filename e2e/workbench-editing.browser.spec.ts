@@ -846,3 +846,65 @@ test('6A · 窄窗长菜单可用键盘到达末项，鼠标能修改归属并�
     await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   }
 });
+
+test('2A · 随手记快捷键与菜单共用原稿，打开后能直接输入，取消回到入口', async ({ page, request }, info) => {
+  const project = await createProject(request, null);
+  const projectUrl = `${API_BASE}/projects/${project.id}`;
+  const name = '退款联调工作区 T85';
+  await expect(await request.patch(projectUrl, { headers: AUTH, data: { name } })).toBeOK();
+  await page.setViewportSize({ width: 700, height: 520 });
+  await page.goto('/workbench');
+  const trigger = button(page, '工作台操作');
+  const capture = page.getByRole('dialog', { name: '随手记' });
+  const input = capture.getByRole('textbox');
+  await trigger.press('Enter');
+  await page.getByRole('menuitem', { name: '随手记' }).press('Enter');
+  await expect(capture).toBeInViewport({ ratio: 1 });
+  await expect(input).toBeFocused();
+  await page.keyboard.type('T85');
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('只在测试环境核对');
+  await capture.getByRole('button', { name: '笔记' }).click();
+  await expect(input).toHaveValue('T85\n只在测试环境核对');
+  const chooser = capture.getByRole('combobox');
+  await chooser.selectOption(project.id);
+  await capture.getByRole('button', { name: '工作志' }).click();
+  await expect(chooser).toHaveCount(0);
+  await capture.getByRole('button', { name: '笔记' }).click();
+  await expect(chooser).toHaveValue(project.id);
+  const save = capture.getByRole('button', { name: '保存' });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('capture-menu.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(capture).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Alt+n');
+  await expect(input).toHaveValue('T85\n只在测试环境核对');
+  await expect(input).toBeFocused();
+  await expect(capture.getByRole('button', { name: '笔记' })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ControlOrMeta+Alt+n');
+  await expect(capture).toHaveCount(1);
+  await expect(chooser).toHaveValue(project.id);
+  await page.keyboard.press('Escape');
+  await expect(capture).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(await request.delete(projectUrl, { headers: AUTH })).toBeOK();
+  await page.keyboard.press('ControlOrMeta+Alt+n');
+  await expect(chooser.getByRole('option', { name: /原项目不可用/ })).toHaveCount(1);
+  await expect(save).toBeDisabled();
+  await expect(input).toHaveValue('T85\n只在测试环境核对');
+  await chooser.selectOption('');
+  const created = page.waitForResponse(`${base}/notes/save`);
+  await input.press('ControlOrMeta+Enter');
+  const note = workbenchNoteSchema.parse(await (await created).json());
+  try {
+    await expect(capture).toBeHidden();
+    await expect(trigger).toBeFocused();
+    const res = await request.get(`${base}/notes`, { headers: AUTH });
+    expect((await res.json()).items).toContainEqual(
+      expect.objectContaining({ id: note.id, projectId: null, title: 'T85', content: '只在测试环境核对' }),
+    );
+  } finally {
+    await expect(await request.delete(`${base}/notes/${note.id}`, { headers: AUTH })).toBeOK();
+  }
+});

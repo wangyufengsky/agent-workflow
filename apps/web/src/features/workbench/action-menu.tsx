@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../components/icon.tsx';
 import styles from './workbench.module.css';
@@ -13,6 +13,26 @@ type Props = {
   triggerRef?: ((el: HTMLButtonElement | null) => void) | undefined;
   items: readonly ActionMenuItem[];
 };
+
+// 工作台菜单选中后会卸载菜单项。弹窗没有 Radix Trigger，按实际入口归还焦点。
+export function useMenuDialogFocus(input?: RefObject<HTMLElement | null>) {
+  const source = useRef<Element | null>(null);
+  return {
+    onOpenAutoFocus(event: Event) {
+      source.current = document.activeElement;
+      if (input?.current) {
+        event.preventDefault();
+        input.current.focus();
+      }
+    },
+    onCloseAutoFocus() {
+      // 已经转交给助手或选中别处时，不把焦点移回来。
+      if (document.activeElement === document.body && source.current instanceof HTMLElement) {
+        source.current.focus({ preventScroll: true });
+      }
+    },
+  };
+}
 
 /** Lightweight popover menu with zero external dependencies, matching the V2 minimal workbench design. */
 export function ActionMenu({ label, triggerClassName = 'icon-btn', triggerRef, items }: Props) {

@@ -13,9 +13,10 @@ export function useSettings() {
   return useSuspenseQuery(settingsQuery).data;
 }
 
-export function useUpdateSettings() {
+export function useUpdateSettings(scope?: { id: string }) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...(scope && { scope }),
     mutationFn: (patch: SettingsPatch) => callOperation(updateSettingsOp, patch),
     onSuccess: (settings) => queryClient.setQueryData(queryKeys.settings, settings),
   });

@@ -1,37 +1,52 @@
 import { WorkbenchNoteSource } from '@aw/shared';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { createContext, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { DEVELOPMENT_COPY } from '../../copy/development.ts';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { useMenuDialogFocus } from './action-menu.tsx';
 import { useAppendJournal, useSaveNote, useUpsertTodo } from './workbench.queries.ts';
 import { localTodayDate } from './workbench-date.ts';
 
-type Props = {
-  open: boolean;
-  onOpenChange(open: boolean): void;
-  onSaved?(kind: 'todo' | 'journal' | 'note', showResult: boolean): void;
+type CaptureKind = 'todo' | 'journal' | 'note';
+export type CaptureRequest = {
+  onSaved?(kind: CaptureKind, showResult: boolean): void;
 };
 
-export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
-  const [kind, setKind] = useState<'todo' | 'journal' | 'note'>('todo');
-  const [text, setText] = useState('');
-  const [projectId, setProjectId] = useState('');
+// 菜单与快捷键共用应用外壳里的这一份输入。打开工作台菜单时另带保存后的页面去向。
+export const OpenQuickCapture = createContext<((request: CaptureRequest) => void) | null>(null);
 
-  const { data: projects = [] } = useQuery(projectsQuery);
+export function QuickCaptureDialog({ request, onClose }: { request: CaptureRequest | null; onClose(): void }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const focus = useMenuDialogFocus(input);
+  const [draft, setDraft] = useState<{ kind: CaptureKind; text: string; projectId: string }>({
+    kind: 'todo',
+    text: '',
+    projectId: '',
+  });
+  const { kind, text, projectId } = draft;
+  const scoped = kind !== 'journal';
+  const { data: projects = [], error: projectError } = useQuery({
+    ...projectsQuery,
+    enabled: request !== null && scoped,
+  });
+  const project = projects.find((p) => p.id === projectId);
+  const unavailable = scoped && projectId !== '' && !project;
   const upsertTodo = useUpsertTodo();
   const appendJournal = useAppendJournal();
   const saveNote = useSaveNote();
   const saving = upsertTodo.isPending || appendJournal.isPending || saveNote.isPending;
   const error = kind === 'todo' ? upsertTodo.error : kind === 'journal' ? appendJournal.error : saveNote.error;
-  const latest = useRef({ kind, text, projectId, open });
-  latest.current = { kind, text, projectId, open };
+  const canSave = !saving && !unavailable && !!text.trim();
+  const latest = useRef({ draft, request });
+  latest.current = { draft, request };
 
   function submit() {
     const trimmed = text.trim();
-    if (saving || !trimmed) return;
+    if (!canSave) return;
     const today = localTodayDate();
     const pid = projectId || null;
     if (kind === 'todo') {
@@ -56,20 +71,20 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
   }
 
   function done() {
-    const now = latest.current;
-    const unchanged = now.kind === kind && now.text === text && now.projectId === projectId;
-    if (unchanged) {
-      setText('');
-      onOpenChange(false);
+    const sameDraft = latest.current.draft === draft;
+    const sameDialog = latest.current.request === request;
+    if (sameDraft) {
+      setDraft({ ...draft, text: '' });
+      if (sameDialog) onClose();
     }
-    onSaved?.(kind, unchanged && now.open);
+    request?.onSaved?.(kind, sameDraft && sameDialog);
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={request !== null} onOpenChange={onClose}>
       <Dialog.Portal>
-        <Dialog.Overlay className="modal-bg" />
-        <Dialog.Content className="modal" style={{ maxWidth: 520, padding: 0, overflow: 'hidden' }}>
+        <Dialog.Overlay className="scrim" />
+        <Dialog.Content {...focus} className="dialog" data-wide style={{ maxWidth: 520 }}>
           <div
             className="row"
             style={{
@@ -91,23 +106,29 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
                   key={k}
                   type="button"
                   className={kind === k ? 'btn secondary sm' : 'btn ghost sm'}
-                  onClick={() => setKind(k)}
+                  aria-pressed={kind === k}
+                  onClick={() => {
+                    if (kind !== k) setDraft({ ...draft, kind: k });
+                  }}
                 >
                   {label}
                 </button>
               ))}
             </div>
-            <IconButton icon="x" label={C.cancel} onClick={() => onOpenChange(false)} />
+            <IconButton icon="x" label={C.cancel} onClick={onClose} />
           </div>
+          {scoped && projectError && <ErrorState error={projectError} />}
           {error && <ErrorState error={error} />}
           <textarea
+            ref={input}
+            aria-label={C.quickCapture}
             className="textarea"
             style={{ border: 0, borderRadius: 0, minHeight: 110, padding: '14px 16px' }}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
             placeholder={C.capturePlaceholder}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 submit();
               }
@@ -116,27 +137,43 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
           <div
             className="row"
             style={{
-              justifyContent: 'space-between',
+              justifyContent: 'flex-end',
               padding: '10px 16px',
               borderTop: '1px solid var(--line)',
               background: 'var(--fill-1)',
             }}
           >
-            <select
-              className="select"
-              style={{ width: 'auto', height: 30, fontSize: 12.5, padding: '0 28px 0 10px' }}
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-            >
-              <option value="">{C.noProject}</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="btn primary sm" disabled={saving || !text.trim()} onClick={submit}>
-              {C.save}
+            {scoped && (
+              <select
+                className="select ellipsis"
+                aria-label={C.captureProject}
+                title={unavailable ? DEVELOPMENT_COPY.unavailableProject : (project?.name ?? C.noProject)}
+                style={{
+                  width: 'auto',
+                  marginRight: 'auto',
+                  minWidth: 0,
+                  height: 30,
+                  fontSize: 12.5,
+                  padding: '0 28px 0 10px',
+                }}
+                value={projectId}
+                onChange={(e) => setDraft({ ...draft, projectId: e.target.value })}
+              >
+                {unavailable && (
+                  <option disabled value={projectId}>
+                    {DEVELOPMENT_COPY.unavailableProject}
+                  </option>
+                )}
+                <option value="">{C.noProject}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button type="button" className="btn primary sm" disabled={!canSave} onClick={submit}>
+              {saving ? C.saving : C.save}
             </button>
           </div>
         </Dialog.Content>

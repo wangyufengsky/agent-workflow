@@ -44,6 +44,8 @@
 
 ## 12、6A · 操作反馈与桌面旅程
 
+- 在 700 × 520 窗口下，菜单键盘打开[随手记](capture-menu.png)，切到笔记后取消，用快捷键重新打开。确认文字、项目和焦点仍在，工作志只按日期追加。再用 Tab 和回车进入[定时整理](schedule-dark.png)，按 Esc 返回工作台操作按钮。
+- [定时写入失败](schedule-rejected.png)时开关保持原值。改时间期间连续输入和跨页往返，分别核对请求与设置读回。[长模板提交失败](template-rejected.png)保留输入。恢复网络后提交 R85，写完前改为 R86。列表和数据库保存 R85，原输入框保留 R86 和焦点。首读失败可以重试，保存后刷新失败仍显示刚保存的版本。
 - 在今日卡用键盘复制，对照[等待写入](today-pending-light.png)和[已写入](today-copied-light.png)，再读浏览器剪贴板。工作台遇到复制失败时，原有操作错误仍可见，分别核对[亮色](report-errors-light.png)和[暗色](report-errors-dark.png)。[后台变化](background-dark.png)不会清掉正在编辑的内容。
 - 「工作台操作」「报告操作」「笔记操作」分别指向不同菜单。使用键盘从今日卡打开报告后，操作焦点回到报告菜单按钮。核对[空标题笔记](note-preview.png)的首行只显示一次，下一行作摘要。
 - 键盘可以直接到达[笔记长菜单末项](menu-end-light.png)。切到[700 × 520 暗色窗口](menu-end-dark.png)，项目名、自动保存和菜单仍可用。[模板名很长](report-long-template.png)时，复制失败提示和正文同时可读。[待办菜单向上展开](todo-menu-bottom.png)，滚走原待办后按回车不会误删。

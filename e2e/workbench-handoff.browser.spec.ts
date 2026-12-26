@@ -332,6 +332,7 @@ test('4A · 模板要求进入可编辑输入，关闭不新建会话、不发�
   await page.getByPlaceholder('用自然语言定制模板').fill('加一节回滚风险提醒');
   await button(page, 'AI 生成').click();
   await expect(editor(page)).toHaveValue(/加一节回滚风险提醒/);
+  await expect(editor(page)).toBeFocused();
   await editor(page).fill('改成只提本周阻塞');
   await editor(page).press('Escape');
   await expect(editor(page)).toBeHidden();
@@ -761,5 +762,34 @@ test('6A · 视口下沿的待办菜单向上展开，滚离原记录后不再�
     expect(remaining.map((item) => item.id)).toEqual(expect.arrayContaining(ids));
   } finally {
     for (const id of ids) await request.delete(`${workbench}/todos/${id}`, { headers: AUTH });
+  }
+});
+
+test('4A · 窄窗从工作台打开模板与定时，键盘切换和返回都留在原处', async ({ page, request }, info) => {
+  await createProject(request, null);
+  try {
+    await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+    await page.setViewportSize({ width: 700, height: 520 });
+    await page.goto('/workbench');
+    const trigger = button(page, '工作台操作');
+    const dialog = page.getByRole('dialog', { name: '模板与定时' });
+    await trigger.press('Enter');
+    await page.getByRole('menuitem', { name: '模板与定时' }).press('Enter');
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByPlaceholder('用自然语言定制模板')).toBeInViewport({ ratio: 1 });
+    await expect(button(page, '报告模板')).toBeFocused();
+    await page.screenshot({ path: info.outputPath('templates-open.png'), animations: 'disabled' });
+    await page.keyboard.press('Tab');
+    await expect(button(page, '定时整理')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('switch', { name: '自动草拟周报' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('switch', { name: '自动草拟日报' })).toBeInViewport({ ratio: 1 });
+    await expect(button(page, '完成')).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('schedule-dark.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  } finally {
+    await patchSettings(request, { 'ui.theme': ThemeId.Codex });
   }
 });

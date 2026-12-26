@@ -1,3 +1,6 @@
+import { Platform } from '@aw/shared';
+import { MOD_KEY, UI_PLATFORM } from '../app/platform.ts';
+
 export const PERSONAL_WORKBENCH_COPY = {
   title: '今日工作台',
   tabToday: '今日',
@@ -143,6 +146,10 @@ export const PERSONAL_WORKBENCH_COPY = {
   aiTplHint: '也可在主 Agent 中直接用自然语言新增或修改模板',
   aiGenerate: 'AI 生成',
   blankTemplate: '空白新建',
+  newTemplateName: '新自定义模板',
+  newTemplateSections: ['本周核心产出', '下周计划'],
+  newTemplatePrompt: '简洁清晰、去重归类。',
+  templateCopyName: (name: string) => `${name}（副本）`,
   builtinLabel: '内置',
   customLabel: '自定义',
   defaultLabel: '默认',
@@ -154,6 +161,8 @@ export const PERSONAL_WORKBENCH_COPY = {
   schedHint: '默认手动一键整理，以下定时开关默认关闭。开启后按本机时区在后台生成草稿，绝不自动发出或覆盖手写正文。',
   schedDailyTitle: '自动草拟日报',
   schedWeeklyTitle: '自动草拟周报',
+  scheduleTime: (title: string) => `${title}时间`,
+  scheduleTemplate: (title: string) => `${title}模板`,
   schedDailyDesc: (time: string) => `工作日 ${time} · 生成草稿待审阅`,
   schedWeeklyDesc: (time: string) => `每周五 ${time} · 生成草稿待审阅`,
   done: '完成',
@@ -171,7 +180,9 @@ export const PERSONAL_WORKBENCH_COPY = {
   exportToDir: '导出到目录',
   downloadMd: '下载 .md',
   copyContent: '复制当前内容',
-  capturePlaceholder: '记一句话，回车或点保存…',
+  captureProject: '随手记所属项目',
+  captureShortcut: UI_PLATFORM === Platform.Darwin ? '⌘⌥N' : 'Ctrl+Alt+N',
+  capturePlaceholder: `记一句话，回车换行，${MOD_KEY}Enter 保存…`,
   captureTodo: '待办',
   captureJournal: '工作志',
   captureNote: '笔记',

@@ -23,7 +23,11 @@ import { openPanel, useWorkspaceOpen } from '../../features/assistant/workspace-
 import { PersonalBrowserGuard } from '../../features/browser/personal-access.tsx';
 import { WebsitePrompts } from '../../features/preview/website-prompt.tsx';
 import { tasksQuery } from '../../features/tasks/tasks.queries.ts';
-import { QuickCaptureDialog } from '../../features/workbench/quick-capture-dialog.tsx';
+import {
+  type CaptureRequest,
+  OpenQuickCapture,
+  QuickCaptureDialog,
+} from '../../features/workbench/quick-capture-dialog.tsx';
 import { workbenchTodosQuery } from '../../features/workbench/workbench.queries.ts';
 import { localTodayDate } from '../../features/workbench/workbench-date.ts';
 import { useUiStore } from '../../state/ui.store.ts';
@@ -77,7 +81,7 @@ export function AppShell() {
   const [drawer, setDrawer] = useState(false);
   const [more, setMore] = useState(false);
   const [panel, setPanel] = useState<'tasks' | 'inbox'>();
-  const [captureOpen, setCaptureOpen] = useState(false);
+  const [capture, setCapture] = useState<CaptureRequest | null>(null);
   const open = wide ? expanded : drawer;
   useEffect(() => {
     if (wide) setDrawer(false);
@@ -148,9 +152,13 @@ export function AppShell() {
       if (e.defaultPrevented || e.isComposing || e.repeat || e.shiftKey) return;
       if (e.target instanceof Element && e.target.closest('.xterm,.monaco-editor,.cm-editor,[contenteditable="true"]'))
         return;
-      if (e.altKey && (UI_PLATFORM === Platform.Darwin ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'n') {
+      if (
+        e.altKey &&
+        (UI_PLATFORM === Platform.Darwin ? e.metaKey : e.ctrlKey) &&
+        (e.code === 'KeyN' || e.key.toLowerCase() === 'n')
+      ) {
         e.preventDefault();
-        setCaptureOpen(true);
+        if (!capture) setCapture({});
         return;
       }
       if (e.altKey) return;
@@ -345,7 +353,9 @@ export function AppShell() {
             <main className="content">
               <PreviewBinding />
               <Suspense fallback={null}>
-                <Outlet />
+                <OpenQuickCapture.Provider value={setCapture}>
+                  <Outlet />
+                </OpenQuickCapture.Provider>
               </Suspense>
             </main>
           </div>
@@ -368,7 +378,7 @@ export function AppShell() {
           )}
         </Drawer>
         <WebsitePrompts />
-        <QuickCaptureDialog open={captureOpen} onOpenChange={setCaptureOpen} />
+        <QuickCaptureDialog request={capture} onClose={() => setCapture(null)} />
       </div>
     </SidebarContext.Provider>
   );
