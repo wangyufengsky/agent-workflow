@@ -1,5 +1,13 @@
-import { assistantConversationSchema, attachmentSchema, builtinSkillId, developmentAgentSchema } from '@aw/shared';
+import {
+  assistantConversationSchema,
+  attachmentSchema,
+  builtinSkillId,
+  developmentAgentSchema,
+  initiativeDetailSchema,
+  taskDetailSchema,
+} from '@aw/shared';
 import { expect, type Page } from '@playwright/test';
+import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts';
 import { test } from './assistant-fixtures.ts';
 import { holdReply } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
@@ -86,7 +94,11 @@ async function attach(page: Page, name: string) {
   const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('ControlOrMeta+u');
   const upload = page.waitForResponse((r) => r.url() === `${API_BASE}/attachments` && r.request().method() === 'POST');
-  await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+  await (await chooser).setFiles(
+    name.endsWith('.png')
+      ? { name, mimeType: 'image/png', buffer: Buffer.from(WHITE_PNG_BASE64, 'base64') }
+      : { name, mimeType: 'text/plain', buffer: Buffer.from(name) },
+  );
   return attachmentSchema.parse(await (await upload).json()).id;
 }
 
@@ -334,3 +346,223 @@ test('预填任务改为问助手后，后续输入与附件能跟随首条消�
   await expect(input).toBeFocused();
   await expect(page.getByRole('button', { name: '查看 折扣表.txt' })).toBeVisible();
 });
+
+for (const [action, workflow, endpoint] of [
+  ['保存开发任务', '修 Bug', '/tasks'],
+  ['开始组合计划', '让 AI 拆解', '/initiatives'],
+] as const) {
+  test(`1A · 主页${action}时改为问助手，旧回执不清新附件或跳走`, async ({ page, request }, info) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await patchSettings(request, { 'ui.theme': endpoint === '/tasks' ? 'codex' : 'dracula' });
+    const project = await createProject(request, null);
+    await page.goto(`/?projectId=${project.id}&assistantProjectId=${project.id}`);
+    await pickWorkflow(page, workflow);
+    await page.getByRole('textbox', { name: '需求', exact: true }).fill('核对支付异常 T38');
+    const before = [await attach(page, '支付清单.txt')];
+    if (endpoint === '/initiatives') before.push(await attach(page, '支付截图.png'));
+    const reply = await holdReply(page, API_BASE + endpoint);
+    const created = page.waitForResponse((r) => r.request().method() === 'POST' && r.url() === API_BASE + endpoint);
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    let after: string;
+    try {
+      await page.getByRole('button', { name: endpoint === '/tasks' ? '保存草稿' : /^开始/, exact: true }).click();
+      await reply.received;
+      await page.getByRole('button', { name: '改为问助手' }).click();
+      await input.fill('还要核对退款吗？');
+      after = await attach(page, '仅供问答.txt');
+      await input.focus();
+      await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
+      const cards = page.getByRole('list', { name: '附加的资料' }).getByRole('listitem');
+      await expect(cards.filter({ hasText: '支付清单.txt' })).toContainText('正在提交资料…');
+      await expect(cards.filter({ hasText: '仅供问答.txt' })).not.toContainText('正在提交资料…');
+      if (endpoint === '/initiatives')
+        await expect(page.getByRole('button', { name: '查看 支付截图.png' })).toHaveAttribute('aria-busy', 'true');
+      await page.screenshot({ path: info.outputPath(`pending${endpoint.slice(1)}.png`), animations: 'disabled' });
+    } finally {
+      reply.release();
+    }
+    const saved = await created;
+    expect(saved.ok()).toBeTruthy();
+    const detail = endpoint === '/tasks' ? taskDetailSchema : initiativeDetailSchema;
+    const { id } = detail.parse(await saved.json());
+    const actual = await request.get(`${API_BASE}${endpoint}/${id}`, { headers: AUTH });
+    expect(detail.parse(await actual.json()).attachments.map((a) => a.id)).toEqual(before);
+    expect(saved.request().postDataJSON()).toMatchObject({ requirement: '核对支付异常 T38', attachmentIds: before });
+    await expect(page.getByRole('button', { name: '移除 支付清单.txt' })).toHaveCount(0);
+    await expect(input).toHaveValue('还要核对退款吗？');
+    await expect(input).toBeFocused();
+    await expect(page.getByRole('button', { name: '查看 仅供问答.txt' })).toBeVisible();
+    await queueAssistantTurn(request, [{ type: 'text', text: '再核对一笔。' }]);
+    const sent = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/messages'));
+    await input.press('Enter');
+    expect((await sent).request().postDataJSON()).toMatchObject({ text: '还要核对退款吗？', attachmentIds: [after] });
+    await expect(page.getByTestId('home-messages')).toContainText('再核对一笔。');
+  });
+}
+
+for (const timing of ['请求在途', '提交后立即']) {
+  test(`1A · ${timing}移除已交附件不删除原件，回执不打断新需求`, async ({ page, request }) => {
+    const project = await createProject(request, null);
+    await page.goto(`/?projectId=${project.id}`);
+    await pickWorkflow(page, '修 Bug');
+    const requirement = page.getByRole('textbox', { name: '需求', exact: true });
+    await requirement.fill('修正付款金额 K41');
+    const before = await attach(page, '原始订单.txt');
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const url = `${API_BASE}/tasks`;
+    await page.route(url, async (route) => {
+      if (route.request().method() === 'POST') {
+        requested.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+    const removed: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'DELETE' && r.url().endsWith(before)) removed.push(r.url());
+    });
+    const saved = page.waitForResponse((r) => r.url() === url && r.request().method() === 'POST');
+    const save = page.getByRole('button', { name: '保存草稿', exact: true });
+    try {
+      const remove = page.getByRole('button', { name: '移除 原始订单.txt' });
+      if (timing === '提交后立即') {
+        // 两次操作之间不给等待状态绘制的机会。
+        await expect(save).toBeEnabled();
+        await save.evaluate(
+          (button, remove) => {
+            if (!(button instanceof HTMLButtonElement) || !(remove instanceof HTMLButtonElement))
+              throw new Error('Missing button');
+            button.click();
+            remove.click();
+          },
+          await remove.elementHandle(),
+        );
+        await requested.promise;
+      } else {
+        await save.click();
+        await requested.promise;
+        await remove.click();
+      }
+      await requirement.fill('再看优惠券 K42');
+      await attach(page, '优惠券.txt');
+      await requirement.focus();
+    } finally {
+      release.resolve();
+    }
+    const task = await saved;
+    expect(removed).toEqual([]);
+    expect(task.ok()).toBeTruthy();
+    expect(taskDetailSchema.parse(await task.json()).attachments.map((a) => a.id)).toEqual([before]);
+    expect(task.request().postDataJSON()).toMatchObject({ requirement: '修正付款金额 K41', attachmentIds: [before] });
+    await expect(save).toBeEnabled();
+    await expect(requirement).toHaveValue('再看优惠券 K42');
+    await expect(requirement).toBeFocused();
+    await expect(page.getByRole('button', { name: '查看 优惠券.txt' })).toBeVisible();
+  });
+}
+
+for (const [workflow, endpoint] of [
+  ['修 Bug', '/tasks'],
+  ['让 AI 拆解', '/initiatives'],
+] as const) {
+  test(`1A · ${workflow} 的回执在离开主页后到达，返回不再夹带已受理的附件`, async ({ page, request }) => {
+    const project = await createProject(request, null);
+    await page.goto(`/?projectId=${project.id}&assistantProjectId=${project.id}`);
+    await pickWorkflow(page, workflow);
+    await page.getByRole('textbox', { name: '需求', exact: true }).fill('确认已退款订单 F61');
+    const file = await attach(page, '退款订单.txt');
+    const url = API_BASE + endpoint;
+    const reply = await holdReply(page, url);
+    const response = page.waitForResponse((r) => r.url() === url && r.request().method() === 'POST');
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    try {
+      await page.getByRole('button', { name: endpoint === '/tasks' ? '保存草稿' : /^开始/, exact: true }).click();
+      await reply.received;
+      await page.getByRole('button', { name: '改为问助手' }).click();
+      await input.fill('改问下一笔 F62');
+      await attach(page, '下一笔.txt');
+      await page.getByRole('link', { name: /^今日工作台/ }).click();
+      await expect(input).toHaveCount(0);
+    } finally {
+      reply.release();
+    }
+    const result = await response;
+    expect(result.ok()).toBeTruthy();
+    expect(result.request().postDataJSON().attachmentIds).toEqual([file]);
+    await page.goBack();
+    await expect(input).toHaveValue('改问下一笔 F62');
+    await expect(page.getByRole('button', { name: '查看 下一笔.txt' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '查看 退款订单.txt' })).toHaveCount(0);
+  });
+}
+
+test('1A · 开发任务等待时只改验收条件也留在原处', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  await page.goto(`/?projectId=${project.id}`);
+  await pickWorkflow(page, '修 Bug');
+  await page.getByRole('textbox', { name: '需求', exact: true }).fill('核对验收项 G45');
+  await attach(page, '初始验收记录.txt');
+  const reply = await holdReply(page, `${API_BASE}/tasks`);
+  const criterion = page.getByLabel('要求 1');
+  try {
+    await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+    await reply.received;
+    await page.getByRole('button', { name: '验收要求' }).click();
+    await criterion.fill('支付失败不扣款');
+  } finally {
+    reply.release();
+  }
+  await expect(page.getByRole('button', { name: '查看 初始验收记录.txt' })).toHaveCount(0);
+  await expect(criterion).toHaveValue('支付失败不扣款');
+  await expect(criterion).toBeFocused();
+});
+
+for (const action of ['加入需求', '移除附件']) {
+  test(`1A · 转交任务等待时点击${action}，只提交原始材料并保留表单`, async ({ page, request }) => {
+    const project = await createProject(request, null);
+    await queueAssistantTurn(request, [{ type: 'text', text: '按退款单号再核对一次。' }]);
+    await page.goto(`/?assistantProjectId=${project.id}`);
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    await input.fill('修复重复扣款 T87');
+    const attachment = await attach(page, '扣款单.txt');
+    await input.press('Enter');
+    await expect(page.getByTestId('home-messages')).toContainText('按退款单号再核对一次。');
+    await page.getByRole('region', { name: '对话工具' }).getByRole('button', { name: /^协作/ }).click();
+    await page.getByRole('button', { name: '更多协作操作' }).click();
+    await page.getByRole('button', { name: '转为任务', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '转为任务' });
+    const requirement = dialog.getByLabel('需求', { exact: true });
+    const remove = dialog.getByRole('button', { name: '移除附件 扣款单.txt' });
+    const save = dialog.getByRole('button', { name: '保存草稿' });
+    await expect(requirement).toHaveValue('修复重复扣款 T87');
+    await expect(remove).toBeVisible();
+    const url = `${API_BASE}/assistant/task-transfers`;
+    const reply = await holdReply(page, url);
+    const response = page.waitForResponse((r) => r.url() === url && r.request().method() === 'POST');
+    try {
+      await save.click();
+      await reply.received;
+      if (action === '加入需求') {
+        await dialog.getByText('从讨论中添加').click();
+        await dialog.getByRole('button', { name: action }).last().click();
+        await expect(requirement).toHaveValue(/按退款单号再核对一次/);
+      } else {
+        await remove.click();
+        await expect(remove).toHaveCount(0);
+      }
+    } finally {
+      reply.release();
+    }
+    const result = await response;
+    expect(result.status()).toBe(201);
+    expect(result.request().postDataJSON().task).toMatchObject({
+      requirement: '修复重复扣款 T87',
+      attachmentIds: [attachment],
+    });
+    await expect(save).toBeEnabled();
+    if (action === '加入需求') await expect(requirement).toHaveValue(/按退款单号再核对一次/);
+    else await expect(remove).toHaveCount(0);
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  });
+}

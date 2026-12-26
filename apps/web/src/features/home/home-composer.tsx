@@ -17,8 +17,19 @@ import {
   SYSTEM_COMPARE_WORKFLOW_KEY,
 } from '@aw/shared';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { type FormEvent, type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { MOD_KEY } from '../../app/platform.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { SidebarToggle } from '../../app/shell/sidebar-toggle.tsx';
@@ -264,11 +275,28 @@ export function HomeComposer({
   const functionalApproved = approvedFunctionalScope === functionalApprovalKey;
   const [taskMode, setTaskMode] = useState<PermissionMode>(PermissionMode.Ask);
   const workflow = workflows.data?.find((w) => w.key === workflowKey);
-  const handoff = useTransferFields(transfer, projectId, workflow?.id, (addition) =>
-    setText([text, addition].filter(Boolean).join('\n\n')),
-  );
+  // 创建请求发出后，用户可能在等待状态绘制前继续修改表单。记录主动编辑，不依赖按钮的等待状态。
+  const [edit, markEdited] = useReducer((n: number) => n + 1, 0);
+  const handoff = useTransferFields(transfer, projectId, workflow?.id, (addition) => {
+    markEdited();
+    setText([text, addition].filter(Boolean).join('\n\n'));
+  });
   const overLimit = attachmentIds.length + (handoff.fileCount ?? 0) > ATTACHMENTS_PER_INPUT_MAX;
   const omitted = transfer?.attachments.filter((item) => !attachmentIds.includes(item.id));
+  // 直接开始与问助手共用输入框。回执只处理已提交的附件，只有原表单仍在时才跟随任务。
+  const navigate = useNavigate();
+  const attachments = files.items.length ? files.items : undefined;
+  const form = useMemo(
+    () => ({ projectId, draftId, workflowKey, templateKey, breakdown, edit, attachments, prefillIds, checklist }),
+    [projectId, draftId, workflowKey, templateKey, breakdown, edit, attachments, prefillIds, checklist],
+  );
+  const activeForm = useRef<typeof form | null>(form);
+  useLayoutEffect(() => {
+    activeForm.current = form;
+    return () => {
+      activeForm.current = null;
+    };
+  }, [form]);
   const task = useStartTask({
     transfer: handoff.selection,
     checkingTarget: !!transfer && !handoff.selection,
@@ -319,9 +347,11 @@ export function HomeComposer({
       (browserTesting && (!testApproved || !testScope.success)) ||
       (functionalTesting && (!functionalApproved || !validModuleScope || !functionalScope.success)),
     onStarted: (task) => {
+      files.accepted();
+      if (activeForm.current !== form) return;
       if (transfer?.draftKey) clearDraft();
-      transfer?.started(task);
-      files.clear();
+      if (transfer) transfer.started(task);
+      else void navigate({ to: ROUTES.task, params: { taskId: task.id } });
       setChecklist([]);
       setOptimization(undefined);
       setReplay(undefined);
@@ -339,7 +369,11 @@ export function HomeComposer({
     requirement: text,
     attachmentIds: files.ids,
     attachmentsBlocked: files.blocked,
-    onStarted: () => files.clear(),
+    onStarted: (initiative) => {
+      files.accepted();
+      if (activeForm.current === form)
+        void navigate({ to: ROUTES.initiative, params: { initiativeId: initiative.id } });
+    },
   });
   const selectedAssistantId = conversation === undefined ? assistantProjectId : conversation.projectId;
   const attachmentProject =
@@ -371,6 +405,7 @@ export function HomeComposer({
   const template = templates.data?.find((t) => t.key === templateKey);
   // An initiative is started from a template or by the AI's breakdown.
   const initiativeMode = template !== undefined || breakdown;
+  const startBlocked = files.submitting ? undefined : initiativeMode ? initiative.blocked : task.blocked;
   // What the box starts besides asking: a task with a workflow, or an initiative.
   const mode =
     workflow !== undefined
@@ -481,6 +516,7 @@ export function HomeComposer({
         className={styles.box}
         data-mode={mode === undefined ? 'ask' : 'task'}
         onSubmit={submit}
+        onChangeCapture={mode ? markEdited : undefined}
         {...dropFilesInto(files)}
       >
         {mode !== undefined && (
@@ -910,9 +946,9 @@ export function HomeComposer({
                 </label>
               )}
               <span className="grow" />
-              {initiative.blocked !== undefined && (
+              {startBlocked !== undefined && (
                 <span id="start-blocked" className={styles.hint}>
-                  {initiative.blocked}
+                  {startBlocked}
                 </span>
               )}
             </>
@@ -950,9 +986,9 @@ export function HomeComposer({
                 </>
               )}
               <span className="grow" />
-              {task.blocked !== undefined && (
+              {startBlocked !== undefined && (
                 <span id="start-blocked" className={styles.hint}>
-                  {task.blocked}
+                  {startBlocked}
                 </span>
               )}
               <Button
@@ -973,7 +1009,7 @@ export function HomeComposer({
               icon="sparkle"
               pending={initiative.create.isPending}
               disabled={!initiative.canStart}
-              aria-describedby={initiative.blocked === undefined ? undefined : 'start-blocked'}
+              aria-describedby={startBlocked === undefined ? undefined : 'start-blocked'}
             >
               {HOME_TASK_COPY.start}
               <span className="kbd">
@@ -989,7 +1025,7 @@ export function HomeComposer({
               icon="sparkle"
               pending={task.create.isPending}
               disabled={!task.canStart}
-              aria-describedby={task.blocked === undefined ? undefined : 'start-blocked'}
+              aria-describedby={startBlocked === undefined ? undefined : 'start-blocked'}
             >
               {HOME_TASK_COPY.start}
               <span className="kbd">

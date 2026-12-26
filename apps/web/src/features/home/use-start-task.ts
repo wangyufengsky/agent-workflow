@@ -1,7 +1,5 @@
 import type { BrowserTestScope, CreateTaskRequest, FunctionalTestScope } from '@aw/shared';
-import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
-import { ROUTES } from '../../app/routes.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { REQUIREMENTS_COPY } from '../../copy/requirements.ts';
 import { TRANSFER_COPY } from '../../copy/task-transfer.ts';
@@ -57,7 +55,6 @@ export function useStartTask({
   const [confirmPlan, setConfirmPlan] = useState(false);
   const [options, setOptions] = useState<MoreOptions>(NO_OPTIONS);
   const create = useCreateTask(transfer);
-  const navigate = useNavigate();
   const submitting = useRef(false);
   const checklistReady = isComplete(requirements);
   const canStart =
@@ -100,8 +97,12 @@ export function useStartTask({
       ...(options.acceptEachNode === null ? {} : { accept_each_node: options.acceptEachNode }),
       ...(options.askOnUncertainty === null ? {} : { ask_on_uncertainty: options.askOnUncertainty }),
     };
-    create.mutate(
-      {
+    // 离开主页后也要结清原草稿。失败由表单的 create.error 显示，允许编辑后重试。
+    const finished = () => {
+      submitting.current = false;
+    };
+    void create
+      .mutateAsync({
         projectId,
         permissionMode,
         workflowId,
@@ -122,17 +123,11 @@ export function useStartTask({
         ...(asDraft ? { start: false } : {}),
         ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
         ...(requirements.length === 0 ? {} : { requirements: toInputs(requirements) }),
-      },
-      {
-        onSettled: () => {
-          submitting.current = false;
-        },
-        onSuccess: (task) => {
-          onStarted(task);
-          if (!transfer) void navigate({ to: ROUTES.task, params: { taskId: task.id } });
-        },
-      },
-    );
+      })
+      .then((result) => {
+        finished();
+        onStarted(result);
+      }, finished);
   };
   return { confirmPlan, setConfirmPlan, options, setOptions, canStart, blocked, start, create };
 }

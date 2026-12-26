@@ -1,7 +1,5 @@
 import type { InitiativeTemplateDTO, WorkflowSummaryDTO } from '@aw/shared';
-import { useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
-import { ROUTES } from '../../app/routes.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { INITIATIVES_COPY as C } from '../../copy/initiatives.ts';
 import { HOME_TASK_COPY } from '../../copy/tasks.ts';
@@ -42,12 +40,11 @@ export function useStartInitiative({
   requirement: string;
   attachmentIds: readonly string[];
   attachmentsBlocked: boolean;
-  onStarted: () => void;
+  onStarted: (initiative: { id: string }) => void;
 }) {
   const [confirmItemPlans, setConfirmItemPlans] = useState(false);
   const [review, setReview] = useState(false);
   const create = useCreateInitiative();
-  const navigate = useNavigate();
   const submitting = useRef(false);
   const noWorkflow = breakdown && allowedWorkflows?.length === 0;
   const canStart =
@@ -68,8 +65,12 @@ export function useStartInitiative({
   const start = () => {
     if (!canStart || submitting.current) return;
     submitting.current = true;
-    create.mutate(
-      {
+    // 离开主页后也要结清原草稿。失败由表单的 create.error 显示，允许编辑后重试。
+    const finished = () => {
+      submitting.current = false;
+    };
+    void create
+      .mutateAsync({
         projectId,
         ...(templateKey === undefined ? {} : { templateKey }),
         ...(breakdown && allowedWorkflows !== undefined ? { allowedWorkflows: [...allowedWorkflows] } : {}),
@@ -77,17 +78,11 @@ export function useStartInitiative({
         review,
         confirmItemPlans,
         ...(attachmentIds.length === 0 ? {} : { attachmentIds: [...attachmentIds] }),
-      },
-      {
-        onSettled: () => {
-          submitting.current = false;
-        },
-        onSuccess: (initiative) => {
-          onStarted();
-          void navigate({ to: ROUTES.initiative, params: { initiativeId: initiative.id } });
-        },
-      },
-    );
+      })
+      .then((result) => {
+        finished();
+        onStarted(result);
+      }, finished);
   };
   return { confirmItemPlans, setConfirmItemPlans, review, setReview, canStart, blocked, start, create };
 }
