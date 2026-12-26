@@ -1,11 +1,14 @@
+import { saveWorkbenchNoteInputSchema, type WorkbenchNoteDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ActionMenu } from './action-menu.tsx';
-import { createDebouncedSaver, reconcileRemoteText } from './debounced-save.ts';
+import { EditFailure } from './edit-failure.tsx';
+import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import { useDeleteNote, useSaveNote, workbenchNotesQuery, workbenchSearchQuery } from './workbench.queries.ts';
 
@@ -14,123 +17,37 @@ type Props = {
   onSelectNote(id: string | null): void;
   onJumpToday(date?: string): void;
   onJumpReport(reportId: string): void;
-  onExtractMemory(title: string, content: string): void;
+  onExtractMemory(note: WorkbenchNoteDTO): void;
 };
+
+type NoteInput = Pick<WorkbenchNoteDTO, 'title' | 'content'> &
+  Partial<Pick<WorkbenchNoteDTO, 'tags' | 'pinned' | 'projectId'>>;
+const useNoteEditor = createWorkbenchEditor<WorkbenchNoteDTO, NoteInput>();
 
 export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpReport, onExtractMemory }: Props) {
   const [query, setQuery] = useState('');
-  const [titleDraft, setTitleDraft] = useState('');
-  const [bodyDraft, setBodyDraft] = useState('');
-  const [tagInput, setTagInput] = useState('');
-  const [hasPendingSave, setHasPendingSave] = useState(false);
-  const [loadedNoteId, setLoadedNoteId] = useState('');
-  const loadedId = useRef('');
-  const lastSyncedNoteRef = useRef<{ id: string; updatedAt: number; title: string; content: string } | null>(null);
-  const submittedContentsRef = useRef<Set<string>>(new Set());
-  const titleDraftRef = useRef(titleDraft);
-  titleDraftRef.current = titleDraft;
-  const bodyDraftRef = useRef(bodyDraft);
-  bodyDraftRef.current = bodyDraft;
-
   const { data: notes = [] } = useQuery(workbenchNotesQuery());
   const { data: projects = [] } = useQuery(projectsQuery);
   const { data: searchRes } = useQuery(workbenchSearchQuery(query));
   const saveNote = useSaveNote();
   const deleteNote = useDeleteNote();
-  const mutateNoteRef = useRef(saveNote.mutate);
-  mutateNoteRef.current = saveNote.mutate;
-  const saverRef = useRef(
-    createDebouncedSaver<{ id: string; title: string; content: string }>((payload) => {
-      setHasPendingSave(false);
-      if (!payload.title.trim()) return;
-      submittedContentsRef.current.add(payload.content);
-      mutateNoteRef.current({ id: payload.id, title: payload.title.trim(), content: payload.content });
-    }, 450),
-  );
-
-  function flushNoteSave() {
-    if (saverRef.current.flush()) setHasPendingSave(false);
-  }
-
-  function selectNote(id: string | null) {
-    flushNoteSave();
-    onSelectNote(id);
-  }
-
-  function saveNoteNow(payload: Parameters<typeof saveNote.mutate>[0]) {
-    saverRef.current.cancel();
-    setHasPendingSave(false);
-    if (typeof payload.content === 'string') submittedContentsRef.current.add(payload.content);
-    saveNote.mutate(payload);
-  }
-
   const shownNotes =
     query.trim().length > 0 && searchRes ? notes.filter((n) => searchRes.notes.some((hit) => hit.id === n.id)) : notes;
 
   const current = notes.find((n) => n.id === selectedNoteId) ?? shownNotes[0] ?? null;
-  const noteReady = current !== null && loadedNoteId === current.id;
+  const editor = useNoteEditor(current?.id ?? '', current ?? undefined, (value, updatedAt) =>
+    saveNote.mutateAsync({ ...value, id: current?.id, updatedAt }),
+  );
+  const note = current ? { ...current, ...editor.value } : null;
 
   useEffect(() => {
+    if (current && current.id !== selectedNoteId) onSelectNote(current.id);
+  }, [current, selectedNoteId, onSelectNote]);
+
+  function edit(change: Partial<NoteInput>, immediate = false) {
     if (!current) return;
-    if (current.id !== loadedId.current) {
-      if (loadedId.current) saverRef.current.flush();
-      submittedContentsRef.current.clear();
-      setHasPendingSave(false);
-      loadedId.current = current.id;
-      setLoadedNoteId(current.id);
-      setTitleDraft(current.title);
-      setBodyDraft(current.content);
-      lastSyncedNoteRef.current = {
-        id: current.id,
-        updatedAt: current.updatedAt,
-        title: current.title,
-        content: current.content,
-      };
-      if (current.id !== selectedNoteId) onSelectNote(current.id);
-      return;
-    }
-    const prev = lastSyncedNoteRef.current;
-    if (prev && current.updatedAt !== prev.updatedAt) {
-      const hasLocalEdit = saverRef.current.isPending() || saveNote.isPending;
-      const isSelfEcho = submittedContentsRef.current.delete(current.content);
-      const bodyRes = reconcileRemoteText(
-        bodyDraftRef.current,
-        prev.content,
-        current.content,
-        hasLocalEdit,
-        isSelfEcho,
-      );
-      const nextTitle = !hasLocalEdit ? current.title : titleDraftRef.current;
-      lastSyncedNoteRef.current = {
-        id: current.id,
-        updatedAt: current.updatedAt,
-        title: current.title,
-        content: current.content,
-      };
-      if (!hasLocalEdit && nextTitle !== titleDraftRef.current) setTitleDraft(nextTitle);
-      if (bodyRes.nextDraft !== bodyDraftRef.current) {
-        setBodyDraft(bodyRes.nextDraft);
-        if (bodyRes.needsResave) {
-          setHasPendingSave(true);
-          saverRef.current.schedule({ id: current.id, title: nextTitle, content: bodyRes.nextDraft });
-        }
-      }
-    }
-  }, [current, selectedNoteId, onSelectNote, saveNote.isPending]);
-
-  useEffect(
-    () => () => {
-      saverRef.current.flush();
-    },
-    [],
-  );
-
-  function scheduleSave(nextTitle: string, nextBody: string) {
-    if (!noteReady || !current) return;
-    setTitleDraft(nextTitle);
-    setBodyDraft(nextBody);
-    setHasPendingSave(true);
-    saverRef.current.schedule({ id: current.id, title: nextTitle, content: nextBody });
+    editor.edit({ title: current.title, content: current.content, ...editor.value, ...change });
+    if (immediate) editor.flush();
   }
 
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
@@ -200,10 +117,10 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                 key={n.id}
                 type="button"
                 className={`${styles.listRow} ${current?.id === n.id ? styles.listRowActive : ''}`}
-                onClick={() => selectNote(n.id)}
+                onClick={() => onSelectNote(n.id)}
               >
                 <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <span className={styles.listRowTitle}>{n.title}</span>
+                  <span className={styles.listRowTitle}>{C.noteName(n.title, n.content)}</span>
                   {n.pinned && <span className={`${styles.badge} ${styles.badgeAccent}`}>{C.pinned}</span>}
                 </div>
                 <span className={styles.listRowSub}>{n.content.replace(/[#`*]/g, '').slice(0, 64)}</span>
@@ -214,12 +131,13 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
       </div>
 
       <div className={styles.detailCol}>
-        {current ? (
+        {deleteNote.isError && <ErrorState error={deleteNote.error} />}
+        {current && note ? (
           <>
             <div className={styles.detailBar}>
               <span className="hint">
-                {current.projectId ? (projectMap.get(current.projectId) ?? C.noProject) : C.noProject} ·{' '}
-                {saveNote.isPending || hasPendingSave ? C.saving : C.autoSaved}
+                {note.projectId ? (projectMap.get(note.projectId) ?? C.noProject) : C.noProject} ·{' '}
+                {!editor.error && (editor.saving ? C.saving : C.autoSaved)}
               </span>
               <ActionMenu
                 label={C.moreActions}
@@ -227,43 +145,28 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                   {
                     kind: 'item',
                     label: C.extractMemory,
-                    onSelect: () => onExtractMemory(titleDraft || current.title, bodyDraft || current.content),
+                    onSelect: () =>
+                      void editor.afterSave((saved, stillHere) => {
+                        if (stillHere) onExtractMemory(saved);
+                      }),
                   },
                   {
                     kind: 'item',
-                    label: current.pinned ? C.unpinNote : C.pinNote,
-                    onSelect: () =>
-                      saveNoteNow({
-                        id: current.id,
-                        title: titleDraft || current.title,
-                        content: bodyDraft,
-                        pinned: !current.pinned,
-                      }),
+                    label: note.pinned ? C.unpinNote : C.pinNote,
+                    onSelect: () => edit({ pinned: !note.pinned }, true),
                   },
                   { kind: 'separator' },
                   {
                     kind: 'item',
                     label: `${C.projectOwner}：${C.noProject}`,
-                    ...(current.projectId === null ? { hint: '✓' } : {}),
-                    onSelect: () =>
-                      saveNoteNow({
-                        id: current.id,
-                        title: titleDraft || current.title,
-                        content: bodyDraft,
-                        projectId: null,
-                      }),
+                    ...(note.projectId === null ? { hint: '✓' } : {}),
+                    onSelect: () => edit({ projectId: null }, true),
                   },
                   ...projects.map((p) => ({
                     kind: 'item' as const,
                     label: `${C.projectOwner}：${p.name}`,
-                    ...(current.projectId === p.id ? { hint: '✓' } : {}),
-                    onSelect: () =>
-                      saveNoteNow({
-                        id: current.id,
-                        title: titleDraft || current.title,
-                        content: bodyDraft,
-                        projectId: p.id,
-                      }),
+                    ...(note.projectId === p.id ? { hint: '✓' } : {}),
+                    onSelect: () => edit({ projectId: p.id }, true),
                   })),
                   { kind: 'separator' },
                   {
@@ -271,62 +174,37 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
                     label: C.deleteNote,
                     danger: true,
                     onSelect: () => {
-                      saverRef.current.cancel();
-                      setHasPendingSave(false);
-                      deleteNote.mutate(current.id);
-                      loadedId.current = '';
-                      setLoadedNoteId('');
-                      onSelectNote(null);
+                      deleteNote.mutate(current.id, {
+                        onSuccess: () => {
+                          editor.discard();
+                          onSelectNote(null);
+                        },
+                      });
                     },
                   },
                 ]}
               />
             </div>
+            <EditFailure
+              error={editor.error}
+              latest={[current.title, current.content].join('\n')}
+              retry={editor.retry}
+            />
             <div className={styles.detailScroll}>
               <div className={styles.docSheet}>
                 <input
                   className={styles.docTitleInput}
-                  value={noteReady ? titleDraft : ''}
-                  disabled={!noteReady}
-                  onBlur={flushNoteSave}
-                  onChange={(e) => scheduleSave(e.target.value, bodyDraft)}
+                  value={note.title}
+                  onBlur={editor.flush}
+                  onChange={(e) => edit({ title: e.target.value })}
                   placeholder={C.noteTitlePlaceholder}
                 />
-                <div className="row wrap">
-                  {current.tags.map((t) => (
-                    <span key={t} className={styles.badge}>
-                      # {t}
-                    </span>
-                  ))}
-                  <input
-                    className={styles.todoAddInput}
-                    style={{ maxWidth: 130, fontSize: 12 }}
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    placeholder={C.addTagPlaceholder}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && tagInput.trim()) {
-                        e.preventDefault();
-                        const next = tagInput.trim();
-                        setTagInput('');
-                        if (!current.tags.includes(next)) {
-                          saveNoteNow({
-                            id: current.id,
-                            title: titleDraft || current.title,
-                            content: bodyDraft,
-                            tags: [...current.tags, next],
-                          });
-                        }
-                      }
-                    }}
-                  />
-                </div>
+                <NoteTags key={current.id} tags={note.tags} onChange={(tags) => edit({ tags }, true)} />
                 <textarea
                   className={styles.docBodyInput}
-                  value={noteReady ? bodyDraft : ''}
-                  disabled={!noteReady}
-                  onBlur={flushNoteSave}
-                  onChange={(e) => scheduleSave(titleDraft, e.target.value)}
+                  value={note.content}
+                  onBlur={editor.flush}
+                  onChange={(e) => edit({ content: e.target.value })}
                   placeholder={C.noteBodyPlaceholder}
                 />
               </div>
@@ -338,6 +216,52 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// 只有按回车且通过保存契约的标签才加入笔记，输入框里的未完成内容不参与正文自动保存。
+function NoteTags({ tags, onChange }: { tags: string[]; onChange(tags: string[]): void }) {
+  const [error, setError] = useState<string>();
+  const errorId = useId();
+  return (
+    <div className={`${styles.noteTags} row wrap`}>
+      {tags.map((tag) => (
+        <span key={tag} className={styles.badge}>
+          # {tag}
+        </span>
+      ))}
+      <input
+        className={`${styles.todoAddInput} ${styles.tagInput}`}
+        placeholder={C.addTagPlaceholder}
+        aria-invalid={!!error}
+        aria-describedby={error ? errorId : undefined}
+        onChange={() => setError(undefined)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          if (e.key !== 'Enter' && e.key !== 'Escape') return;
+          e.preventDefault();
+          const raw = e.currentTarget.value;
+          if (e.key === 'Enter' && raw && !tags.includes(raw.trim())) {
+            const result = saveWorkbenchNoteInputSchema.shape.tags.unwrap().safeParse([...tags, raw]);
+            if (!result.success) {
+              const issue = result.error.issues[0];
+              if (issue?.code !== 'too_big') setError(C.tagBlank);
+              else if (issue.path.length) setError(C.tagTooLong(Number(issue.maximum)));
+              else setError(C.tagLimit(Number(issue.maximum)));
+              return;
+            }
+            onChange(result.data);
+          }
+          setError(undefined);
+          e.currentTarget.value = '';
+        }}
+      />
+      {error && (
+        <span className={styles.tagError} id={errorId} role="alert">
+          {error}
+        </span>
+      )}
     </div>
   );
 }

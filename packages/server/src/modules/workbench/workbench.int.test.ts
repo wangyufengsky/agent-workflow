@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,6 +15,9 @@ import {
   getSettingsOp,
   getWorkbenchActivityOp,
   getWorkbenchDayOp,
+  getWorkbenchReportOp,
+  listWorkbenchNotesOp,
+  listWorkbenchReportsOp,
   listWorkbenchTemplatesOp,
   previewWorkbenchExportOp,
   reopenWorkbenchReportOp,
@@ -23,6 +26,7 @@ import {
   saveWorkbenchReportDraftOp,
   searchWorkbenchOp,
   updateSettingsOp,
+  updateWorkbenchReportOp,
   upsertWorkbenchTemplateOp,
   upsertWorkbenchTodoOp,
   WorkbenchReportStatus,
@@ -32,7 +36,9 @@ import {
 import { afterEach, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { createFakeClock } from '../../../test/helpers/clock.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { DATABASE_FILE, openDatabase } from '../../core/db/database.ts';
 import { runGit } from '../git/index.ts';
 
 let app: TestApp | undefined;
@@ -56,7 +62,9 @@ it('覆盖工作志追加保护、待办状态机顺延、FTS5 与短词检索�
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
   // 1. Journal save + append never overwrites existing text
-  expect((await t.call(saveWorkbenchJournalOp, { date: today, content: '手写上午记录' })).status).toBe(200);
+  expect((await t.call(saveWorkbenchJournalOp, { date: today, updatedAt: 0, content: '手写上午记录' })).status).toBe(
+    200,
+  );
   const appended = (
     await t.call(appendWorkbenchJournalOp, { date: today, heading: '下午补充', content: '完成了退款核对' })
   ).body;
@@ -158,8 +166,7 @@ it('覆盖工作志追加保护、待办状态机顺延、FTS5 与短词检索�
   const ownCommitKey = ownCommit.key;
   await t.call(saveWorkbenchJournalOp, {
     date: today,
-    content: appended.content,
-    excludedActivityKeys: [ownCommitKey],
+    activity: { key: ownCommitKey, excluded: true },
   });
   const actAfterExclude = (await t.call(getWorkbenchActivityOp, { from: today, to: today, includeExcluded: false }))
     .body;
@@ -224,7 +231,7 @@ it('接入真实 AI runner 后按自定义模板 prompt 精炼报告，并拒绝
   const today = new Date().toISOString().slice(0, 10);
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 
-  await t.call(saveWorkbenchJournalOp, { date: today, content: '排查支付网关超时并完成压测复核。' });
+  await t.call(saveWorkbenchJournalOp, { date: today, updatedAt: 0, content: '排查支付网关超时并完成压测复核。' });
   await t.call(saveWorkbenchNoteOp, { title: '压测结论备忘', content: '网关超时已定位' });
   const customTpl = (
     await t.call(upsertWorkbenchTemplateOp, {
@@ -357,10 +364,10 @@ it('删除模板时回退定时配置引用，且报告生成同步排除已隐�
       status: WorkbenchTodoStatus.Done,
     })
   ).body;
+  await t.call(saveWorkbenchJournalOp, { date: today, updatedAt: 0, content: '今日工作记录' });
   await t.call(saveWorkbenchJournalOp, {
     date: today,
-    content: '今日工作记录',
-    excludedActivityKeys: [`todo:${excludedTodo.id}`],
+    activity: { key: `todo:${excludedTodo.id}`, excluded: true },
   });
 
   const detReport = (
@@ -711,4 +718,183 @@ it('导出 Markdown 的 YAML frontmatter 正确转义反斜杠、引号与冒号
   expect(noteFm.title).toBe('C:\\Users\\dev: "log"');
   expect(noteFm.tags).toEqual(['a\\tb']);
   expect(reportFm.template).toBe('模板: 研发\\周报');
+});
+
+it('空标题笔记仍可检索、导出，追加保留标题和标签，旧页面不能覆盖同毫秒的新内容', async () => {
+  app = await createTestApp({ clock: createFakeClock() });
+  const t = app;
+  const { body: note } = await t.call(saveWorkbenchNoteOp, { title: '原题', content: '原文' });
+  const content = '\n  \n收款差异 A94\n核查尾差';
+  const changed = await t.call(saveWorkbenchNoteOp, {
+    id: note.id,
+    updatedAt: note.updatedAt,
+    title: '  ',
+    content,
+    tags: ['核对'],
+  });
+  expect(changed.status).toBe(200);
+  expect(changed.body).toMatchObject({ title: '', content, tags: ['核对'] });
+  expect(changed.body.updatedAt).toBeGreaterThan(note.updatedAt);
+  expect((await t.call(searchWorkbenchOp, { q: 'A94' })).body.notes).toMatchObject([{ id: note.id }]);
+  expect((await t.call(searchWorkbenchOp, { q: '核对' })).body.notes).toMatchObject([{ id: note.id }]);
+  const file = (await t.call(previewWorkbenchExportOp, {})).body.files.find((f) =>
+    f.path.includes(note.id.slice(0, 6)),
+  );
+  expect(file?.content).toContain('title: ""');
+  expect(file?.content).toContain('收款差异 A94\n核查尾差');
+  const appended = (
+    await t.call(saveWorkbenchNoteOp, {
+      id: note.id,
+      append: true,
+      title: '过时的标题',
+      content: '已复核',
+      tags: [],
+    })
+  ).body;
+  expect(appended).toMatchObject({ title: '', content: `${content}\n\n已复核`, tags: ['核对'] });
+  const stale = await t.call(saveWorkbenchNoteOp, {
+    id: note.id,
+    updatedAt: changed.body.updatedAt,
+    title: '',
+    content: '旧版',
+  });
+  expect(stale.status).toBe(409);
+  expect(stale.body).toMatchObject({ error: { code: ErrorCode.WorkbenchEditConflict } });
+  expect((await t.call(listWorkbenchNotesOp, {})).body.items).toEqual([appended]);
+});
+
+it('工作志排除只修改指定活动，两次相同追加都保留，旧稿不得覆盖追加内容', async () => {
+  app = await createTestApp({ clock: createFakeClock() });
+  const t = app;
+  const date = '2031-05-14';
+  const { body: original } = await t.call(saveWorkbenchJournalOp, { date, updatedAt: 0, content: '草稿' });
+  const key = 'task:42';
+  const excluded = await t.call(saveWorkbenchJournalOp, { date, activity: { key, excluded: true } });
+  expect(excluded.status).toBe(200);
+  expect(excluded.body).toMatchObject({ content: original.content, excludedActivityKeys: [key] });
+  expect(excluded.body.updatedAt).toBeGreaterThan(original.updatedAt);
+  const first = await t.call(appendWorkbenchJournalOp, { date, content: '跟进' });
+  const second = await t.call(appendWorkbenchJournalOp, { date, content: '跟进' });
+  expect(second.body.updatedAt).toBeGreaterThan(first.body.updatedAt);
+  const stale = await t.call(saveWorkbenchJournalOp, { date, updatedAt: first.body.updatedAt, content: '过期' });
+  expect(stale.status).toBe(409);
+  expect(stale.body).toMatchObject({ error: { code: ErrorCode.WorkbenchEditConflict } });
+  const latest = (await t.call(getWorkbenchDayOp, { date })).body.journal;
+  expect(latest).toEqual({ ...second.body, content: '草稿\n\n跟进\n\n跟进', excludedActivityKeys: [key] });
+  const restored = await t.call(saveWorkbenchJournalOp, { date, activity: { key, excluded: false } });
+  expect(restored.body).toMatchObject({ content: latest.content, excludedActivityKeys: [] });
+});
+
+it('报告人工编辑和保护标记一起写入，定稿、旧版本和未确认的重排都不能覆盖原文', async () => {
+  app = await createTestApp({ clock: createFakeClock() });
+  const t = app;
+  const date = '2031-05-14';
+  const input = {
+    kind: 'daily',
+    periodStart: date,
+    periodEnd: date,
+    templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+  } as const;
+  const { body: draft } = await t.call(saveWorkbenchReportDraftOp, { ...input, title: '日报', content: '待核对' });
+  const { id } = draft;
+  const { body: edited } = await t.call(updateWorkbenchReportOp, {
+    id,
+    updatedAt: draft.updatedAt,
+    content: '未上线，请勿发群',
+  });
+  const stale = await t.call(updateWorkbenchReportOp, { id, updatedAt: draft.updatedAt, content: '旧内容' });
+  expect(stale.status).toBe(409);
+  expect(stale.body).toMatchObject({ error: { code: ErrorCode.WorkbenchEditConflict } });
+  expect(draft.manuallyEdited).toBe(false);
+  expect(edited.manuallyEdited).toBe(true);
+  expect(edited.updatedAt).toBeGreaterThan(draft.updatedAt);
+  const generated = await t.call(generateWorkbenchReportOp, { ...input, reportId: id });
+  expect(generated.status).toBe(409);
+  const oversize = await t.call(updateWorkbenchReportOp, {
+    id,
+    updatedAt: edited.updatedAt,
+    content: '甲'.repeat(100_001),
+  });
+  expect(oversize.status).toBe(400);
+  expect((await t.call(getWorkbenchReportOp, { id })).body).toEqual(edited);
+  const staleFinalize = await t.call(finalizeWorkbenchReportOp, { id, updatedAt: draft.updatedAt });
+  expect(staleFinalize.status).toBe(409);
+  expect(staleFinalize.body).toMatchObject({ error: { code: ErrorCode.WorkbenchEditConflict } });
+  expect((await t.call(getWorkbenchReportOp, { id })).body).toEqual(edited);
+  const { body: finalized } = await t.call(finalizeWorkbenchReportOp, { id });
+  const update = await t.call(updateWorkbenchReportOp, { id, updatedAt: finalized.updatedAt, title: '过期标题' });
+  expect(update.status).toBe(409);
+  expect(update.body).toMatchObject({ error: { code: ErrorCode.WorkbenchReportFinalized } });
+  const { body: reopened } = await t.call(reopenWorkbenchReportOp, { id });
+  expect(reopened).toMatchObject({ title: '日报', content: '未上线，请勿发群', manuallyEdited: true });
+  expect(reopened.updatedAt).toBeGreaterThan(finalized.updatedAt);
+});
+
+it('18:30 的定时整理不能替换 18:28 后人工修订的当日日报', async () => {
+  const date = '2026-12-25';
+  const clock = createFakeClock(Date.parse(`${date}T18:28:00Z`));
+  app = await createTestApp({ clock, timeZone: 'UTC' });
+  const t = app;
+  await t.call(updateSettingsOp, {
+    'workbench.scheduleDaily': {
+      enabled: true,
+      weekdays: [1, 2, 3, 4, 5],
+      time: '18:30',
+      templateId: BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+    },
+  });
+  await t.call(appendWorkbenchJournalOp, { date, content: '退款联调中' });
+  t.fake.promptDocument = async () => JSON.stringify({ title: '日报', content: '退款联调中', tomorrowSuggestions: [] });
+  const { body: draft } = await t.call(generateWorkbenchReportOp, {
+    kind: 'daily',
+    periodStart: date,
+    periodEnd: date,
+  });
+  const { body: edited } = await t.call(updateWorkbenchReportOp, {
+    id: draft.id,
+    updatedAt: draft.updatedAt,
+    content: '未上线，请勿发群',
+  });
+  clock.advance(60_000);
+  await t.app.services.workbench.settled();
+  await t.call(appendWorkbenchJournalOp, { date, content: '发布阻塞' });
+  clock.advance(60_000);
+  await t.app.services.workbench.settled();
+  expect((await t.call(listWorkbenchReportsOp, {})).body.items).toEqual([edited]);
+});
+
+it('升级 0088 的报告原文、建议、时间和 FTS 不变，旧报告默认受人工保护', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'aw-workbench-upgrade-'));
+  tempDirs.push(dataDir);
+  const migrations = join(import.meta.dirname, '../../../migrations');
+  const journal: { entries: Array<{ tag: string }> } = JSON.parse(
+    readFileSync(join(migrations, 'meta', '_journal.json'), 'utf8'),
+  );
+  const next = journal.entries.findIndex((entry) => entry.tag === '0089_workbench_manual_edits');
+  expect(next).toBeGreaterThan(0);
+  const entries = journal.entries.slice(0, next);
+  const previous = join(dataDir, 'previous');
+  mkdirSync(join(previous, 'meta'), { recursive: true });
+  for (const { tag } of entries) copyFileSync(join(migrations, `${tag}.sql`), join(previous, `${tag}.sql`));
+  writeFileSync(join(previous, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }));
+  const file = join(dataDir, DATABASE_FILE);
+  openDatabase(file, previous).close();
+  const suggestions = '[ "继续核查退款" ]';
+  {
+    using db = new DatabaseSync(file);
+    db.prepare(`INSERT INTO workbench_reports
+      (id, kind, period_start, period_end, title, template_id, template_name, content, tomorrow_suggestions_json, trigger, created_at, updated_at)
+      VALUES ('legacy', 'daily', '2031-05-13', '2031-05-13', '日报', ?, '标准', '保留手工结论 Q72', ?, 'schedule', 1, 2)`).run(
+      BUILTIN_DAILY_STANDARD_TEMPLATE_ID,
+      suggestions,
+    );
+  }
+  app = await createTestApp({ dataDir });
+  const { body: saved } = await app.call(getWorkbenchReportOp, { id: 'legacy' });
+  expect(saved).toMatchObject({ manuallyEdited: true, content: '保留手工结论 Q72', createdAt: 1, updatedAt: 2 });
+  expect((await app.call(searchWorkbenchOp, { q: 'Q72' })).body.reports).toMatchObject([{ id: 'legacy' }]);
+  using db = new DatabaseSync(file, { readOnly: true });
+  expect(
+    db.prepare('SELECT tomorrow_suggestions_json FROM workbench_reports WHERE id = ?').get('legacy'),
+  ).toMatchObject({ tomorrow_suggestions_json: suggestions });
 });

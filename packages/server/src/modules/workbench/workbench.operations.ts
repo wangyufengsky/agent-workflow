@@ -50,7 +50,7 @@ export function workbenchOperations(service: WorkbenchService): OperationImpl[] 
     implement(saveWorkbenchNoteOp, (input) => service.saveNote(input)),
     implement(saveWorkbenchReportDraftOp, (input) => service.saveReportDraft(input)),
     implement(upsertWorkbenchTemplateOp, (input) => service.upsertTemplate(input)),
-    implement(finalizeWorkbenchReportOp, ({ id }) => service.finalizeReport(id)),
+    implement(finalizeWorkbenchReportOp, ({ id, updatedAt }) => service.finalizeReport(id, updatedAt)),
     implement(deleteWorkbenchTodoOp, ({ id }) => {
       service.deleteTodo(id);
     }),

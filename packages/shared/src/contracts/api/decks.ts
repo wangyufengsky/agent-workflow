@@ -17,7 +17,7 @@ import {
   slideLayoutSchema,
 } from '../../enums/deck.ts';
 import { themeIdSchema } from '../../enums/ui.ts';
-import { slideContentSchema, slideNotesSchema } from '../deck/slide.ts';
+import { slideContentSchema, slideEditsSchema, slideNotesSchema } from '../deck/slide.ts';
 import { deckUnderstandingSchema, outlineSlideSchema } from '../mcp/submit-outline.ts';
 import { attemptSummarySchema } from './attempts.ts';
 import { readWebsiteRequestSchema } from './browser.ts';
@@ -194,12 +194,15 @@ export const reviseSlidesRequestSchema = z.object({
   model: modelChoiceSchema,
 });
 
-export const updateSlideRequestSchema = z.object({
-  id: z.string(),
-  slideId: z.string(),
-  content: slideContentSchema,
-  notes: slideNotesSchema,
-});
+export const deckSlideRefSchema = z.object({ id: z.string(), slideId: z.string() });
+
+export const updateSlideRequestSchema = deckSlideRefSchema
+  .extend({
+    content: slideEditsSchema,
+    notes: slideNotesSchema.optional(),
+  })
+  .strict()
+  .refine(({ content, notes }) => notes !== undefined || Object.keys(content).length > 1, 'Missing slide edits');
 
 export const insertSlideRequestSchema = outlineSlideSchema.extend({
   id: z.string(),
@@ -213,5 +216,3 @@ export const moveSlideRequestSchema = z.object({
   slideId: z.string(),
   toSeq: z.number().int().min(1).max(DECK_MAX_SLIDES),
 });
-
-export const deckSlideRefSchema = z.object({ id: z.string(), slideId: z.string() });

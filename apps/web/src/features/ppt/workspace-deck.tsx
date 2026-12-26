@@ -20,7 +20,8 @@ import { deckQuery, useGenerateDeck } from './ppt.queries.ts';
 import { RunBanner } from './run-banner.tsx';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
-import { hasPageDraft, pageKey, SlideFields } from './slide-fields.tsx';
+import { useSlidePreview } from './slide-draft.ts';
+import { SlideFields } from './slide-fields.tsx';
 import { type ResolvedDeckTemplate, useResolvedDeckTemplate } from './template-queries.ts';
 
 function revealEditor(editor: HTMLDivElement | null) {
@@ -54,14 +55,17 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
   const generate = useGenerateDeck();
   const scroll = useTabScroll(owner);
   const heading = useRef<HTMLHeadingElement>(null);
+  const slides = data.data?.slides ?? [];
+  const selected = Math.max(
+    0,
+    slides.findIndex((s) => s.id === pageId),
+  );
+  const slide = slides[selected];
+  const { draft, content } = useSlidePreview(id, slide);
+  const savedContent = slide?.content;
   if (data.isError) return <ErrorState error={data.error} onRetry={() => void data.refetch()} />;
   if (data.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   const deck = data.data;
-  const selected = Math.max(
-    0,
-    deck.slides.findIndex((s) => s.id === pageId),
-  );
-  const slide = deck.slides[selected];
   const latest = deck.runs.at(-1);
   const busy = !!latest && isAttemptActive(latest.attempt.status);
   const choose = (page: DeckSlideDTO | undefined) => {
@@ -70,7 +74,6 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
     select(page.id);
     heading.current?.scrollIntoView({ block: 'nearest' });
   };
-  const draftKey = slide ? pageKey(id, slide.id) : '';
   return (
     <div className={styles.workspaceDeck} ref={scroll}>
       <div className="row wrap">
@@ -87,7 +90,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
           (slide ? (
             <>
               {slide.content ? (
-                <PagePreview theme={deck.theme} template={resolvedTemplate} page={slide} />
+                <PagePreview theme={deck.theme} template={resolvedTemplate} page={{ ...slide, content }} />
               ) : (
                 <div>
                   <strong>{slide.title}</strong>
@@ -142,18 +145,22 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
             </Button>
           )}
           {generate.isError && <ErrorState error={generate.error} />}
-          {slide?.content && (
-            <ResultDetails key={`${draftKey}:${slide.updatedAt}`} initiallyOpen={hasPageDraft(draftKey)} label={C.edit}>
-              <div ref={revealEditor} className={styles.pageEditor}>
-                <SlideFields
-                  compact
-                  id={id}
-                  slideId={slide.id}
-                  content={slide.content}
-                  notes={slide.notes}
-                  disabled={busy}
-                />
-              </div>
+          {slide && savedContent && (
+            <ResultDetails key={slide.id} initiallyOpen={!!draft} label={C.edit}>
+              {(close) => (
+                <div ref={revealEditor} className={styles.pageEditor}>
+                  <SlideFields
+                    compact
+                    id={id}
+                    slideId={slide.id}
+                    updatedAt={slide.updatedAt}
+                    content={savedContent}
+                    notes={slide.notes}
+                    disabled={busy}
+                    onSaved={close}
+                  />
+                </div>
+              )}
             </ResultDetails>
           )}
         </>

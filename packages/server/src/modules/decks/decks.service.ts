@@ -7,6 +7,7 @@ import {
   type AttemptDTO,
   AttemptKind,
   type AttemptSummaryDTO,
+  applySlideEdits,
   type CreateDeckRequest,
   DECK_MATERIALS_MAX_CHARS,
   DECK_MAX_SLIDES,
@@ -23,10 +24,11 @@ import {
   type OutlineSlide,
   ServerEventType,
   SessionAgent,
-  type SlideContent,
+  type SlideEdits,
   type SubmitOutlineInput,
   type SubmitSlideInput,
   SYSTEM_THEME_MAP,
+  slideContentSchema,
   type ThemeId,
   ThemePreference,
   type UpdateOutlineRequest,
@@ -59,7 +61,7 @@ import {
   describePagesToRevise,
   describeSlideCount,
 } from './decks.prompts.ts';
-import { createDecksRepo, type Deck, type Material, type Run, type Slide } from './decks.repo.ts';
+import { createDecksRepo, type Deck, type Material, type Run, type Slide, type SlideVersion } from './decks.repo.ts';
 
 type LinkSource = (deck: Pick<DeckDTO, 'id' | 'title'>) => void;
 
@@ -127,8 +129,16 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     return deck;
   }
 
-  function savedVersion({ content, notes }: Slide) {
-    return content === null ? {} : { previous: { content, notes } };
+  // 主助手和制稿角色写入时留一个恢复点，手工保存不改变它，恢复时用掉它。
+  function writePage(slide: Slide, page: SlideVersion, now: number, history: 'keep' | 'remember' | 'restore') {
+    repo.updateSlide(slide.id, {
+      layout: page.content.layout,
+      content: page.content,
+      notes: page.notes,
+      updatedAt: Math.max(now, slide.updatedAt + 1),
+      ...(history === 'remember' && slide.content && { previous: { content: slide.content, notes: slide.notes } }),
+      ...(history === 'restore' && { previous: null }),
+    });
   }
 
   function mustFindSlide(slides: readonly Slide[], slideId: string): Slide {
@@ -619,44 +629,36 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       return detail(id);
     },
 
-    // 手动保存不覆盖 AI 修改前的版本。助手直接提交整页时，与制稿角色共用同一个恢复入口。
     updateSlide(
       id: string,
       slideId: string,
-      content: SlideContent,
-      notes: string,
-      author: 'user' | 'assistant',
+      edit:
+        | ({ author: 'assistant' } & SlideVersion)
+        | { author: 'user'; content: SlideEdits; notes: string | undefined },
     ): DeckDTO {
       const deck = mustFind(id);
       assertIdle(deck);
       assertOutlineStage(deck, true);
-      const slide = mustFindSlide(repo.listSlides(id), slideId);
-      return change(deck, (now) =>
-        repo.updateSlide(slideId, {
-          layout: content.layout,
-          content,
-          notes,
-          updatedAt: now,
-          ...(author === 'assistant' && savedVersion(slide)),
-        }),
-      );
+      return change(deck, (now) => {
+        const slide = mustFindSlide(repo.listSlides(id), slideId);
+        if (edit.author === 'assistant') return writePage(slide, edit, now, 'remember');
+        if (!slide.content || slide.content.layout !== edit.content.layout)
+          throw notNow('This page no longer uses the edited layout', { slideId });
+        const merged = slideContentSchema.safeParse(applySlideEdits(slide.content, edit.content));
+        if (!merged.success)
+          throw new AppError(ErrorCode.ValidationFailed, 'Invalid slide content', { issues: merged.error.issues });
+        writePage(slide, { content: merged.data, notes: edit.notes ?? slide.notes }, now, 'keep');
+      });
     },
 
     /** Undoes the latest AI change of a page (one step, D95 ③). */
     restoreSlide(id: string, slideId: string): DeckDTO {
       const deck = mustFind(id);
       assertIdle(deck);
-      const { previous } = mustFindSlide(repo.listSlides(id), slideId);
+      const slide = mustFindSlide(repo.listSlides(id), slideId);
+      const { previous } = slide;
       if (previous === null) throw notNow('The page has no previous version', { slideId });
-      return change(deck, (now) =>
-        repo.updateSlide(slideId, {
-          layout: previous.content.layout,
-          content: previous.content,
-          notes: previous.notes,
-          previous: null,
-          updatedAt: now,
-        }),
-      );
+      return change(deck, (now) => writePage(slide, previous, now, 'restore'));
     },
 
     /** A new page after `afterSlideId` (first when left out); the writer makes only it. */
@@ -774,13 +776,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       const remaining = slides.filter((s) => run.targets.includes(s.id) && !done.includes(s.id)).map((s) => s.seq);
       const now = clock.now();
       unit.transact(() => {
-        repo.updateSlide(slide.id, {
-          layout: input.content.layout,
-          content: input.content,
-          notes: input.notes,
-          ...(!run.done.includes(slide.id) && savedVersion(slide)),
-          updatedAt: now,
-        });
+        writePage(slide, input, now, run.done.includes(slide.id) ? 'keep' : 'remember');
         repo.setRunDone(run.id, done);
         repo.updateDeck(deck.id, { updatedAt: now });
         if (remaining.length === 0) attempts.markSubmitted(attempt.id);

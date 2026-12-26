@@ -97,6 +97,7 @@ function toReport(row: typeof reports.$inferSelect): WorkbenchReportDTO {
     tomorrowSuggestions: parseStringArray(row.tomorrowSuggestionsJson),
     sourceConversationId: row.sourceConversationId,
     trigger: row.trigger,
+    manuallyEdited: row.manuallyEdited,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -359,6 +360,7 @@ export function createWorkbenchRepo(db: Db) {
           tomorrowSuggestionsJson: JSON.stringify(row.tomorrowSuggestions),
           sourceConversationId: row.sourceConversationId,
           trigger: row.trigger,
+          manuallyEdited: row.manuallyEdited,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
         })
@@ -383,6 +385,7 @@ export function createWorkbenchRepo(db: Db) {
             : { tomorrowSuggestionsJson: JSON.stringify(patch.tomorrowSuggestions) }),
           ...(patch.sourceConversationId === undefined ? {} : { sourceConversationId: patch.sourceConversationId }),
           ...(patch.trigger === undefined ? {} : { trigger: patch.trigger }),
+          manuallyEdited: patch.manuallyEdited,
           ...(patch.updatedAt === undefined ? {} : { updatedAt: patch.updatedAt }),
         })
         .where(eq(reports.id, id))

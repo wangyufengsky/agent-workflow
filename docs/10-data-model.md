@@ -1019,6 +1019,12 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 `assistant_sources` 用稳定的来源键为主键，`conversation_id` 外键随助手会话级联删除。`location` 保存经 schema 校验的具体返回位置，`label` 用于显示，`cursor` 标记已带入的数据，`opened_at` 记录最近的交接。研究员由助手发起且尚未主动交接时该时间为 0。
 
+## 个人工作台（58 §3，59 §4）
+
+[0088](../packages/server/migrations/0088_personal_workbench.sql) 的五张表和全文检索见 [58 §3](58-personal-workbench.md#3-数据模型与-sqlite-存储方案-a)。[0089](../packages/server/migrations/0089_workbench_manual_edits.sql) 只给 `workbench_reports` 增加非空布尔列 `manually_edited`。默认值为真，避免定时任务改写来源不明的旧稿。新生成的报告显式写入假。原正文、证据、建议 JSON 和时间均不改写。
+
+工作志按日期、笔记及报告按 ID 在事务内核对原有 `updated_at`。同一条记录在同一毫秒内连续写入时，每次至少前进一毫秒。尚无工作志时读取版本为 0。
+
 ## 0070 · 日常工作台
 
 [迁移](../packages/server/migrations/0070_daily_workbench.sql) 只增表和列。原角色、项目和任务绑定继续沿用，旧助手的工作目录与会话 ID 不变。

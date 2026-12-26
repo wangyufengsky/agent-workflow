@@ -9,13 +9,13 @@ export function ResultDetails({
 }: {
   label: string;
   initiallyOpen?: boolean;
-  children: ReactNode;
+  children: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   return (
     <details className={styles.details} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>{label}</summary>
-      {open && <div className="col">{children}</div>}
+      {open && <div className="col">{typeof children === 'function' ? children(() => setOpen(false)) : children}</div>}
     </details>
   );
 }

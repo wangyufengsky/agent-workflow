@@ -201,6 +201,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.WorkbenchTemplateNotFound]: '这个报告模板不存在。',
   [ErrorCode.WorkbenchTemplateBuiltinReadonly]: '内置模板不能直接修改或删除，复制一份再改。',
   [ErrorCode.WorkbenchReportFinalized]: '已定稿的报告不能直接覆盖，先退回草稿或另存新草稿。',
+  [ErrorCode.WorkbenchEditConflict]: '外部已更新，请核对最新内容后再保存。',
   [ErrorCode.WorkbenchInvalidPeriod]: '日期范围无效，请检查起止日期。',
 };
 

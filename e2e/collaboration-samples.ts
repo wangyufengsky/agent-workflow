@@ -84,5 +84,6 @@ export async function expectDraft(panel: Locator) {
   await expect(panel).toContainText('第 2 页，共 2 页');
   await expect(panel.getByLabel('标题', { exact: true })).toHaveValue(amended);
   await expect(panel.getByLabel('摘要（每行一条）')).toHaveValue(summary);
-  await expect(panel.getByTestId('slide-canvas')).toContainText('全额退款');
+  await expect(panel.getByTestId('slide-canvas')).toContainText(amended);
+  await expect(panel.getByTestId('slide-canvas')).toContainText(summary);
 }

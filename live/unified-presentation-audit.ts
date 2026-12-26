@@ -1,5 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { AssistantToolName, getDeckOp, getKnowledgeOp, listConfirmationsOp, updateSlideOp } from '@aw/shared';
+import {
+  AssistantToolName,
+  assistantSlideInputSchema,
+  getDeckOp,
+  getKnowledgeOp,
+  listConfirmationsOp,
+  updateSlideOp,
+} from '@aw/shared';
 import type { TestApp } from '../packages/server/test/helpers/app.ts';
 import { mcpBody, object, type reconcile } from './assistant-tool-evidence.ts';
 import { type Presentation, readDeck } from './unified-presentation-fixture.ts';
@@ -65,7 +72,7 @@ export async function unedited(t: TestApp, f: Presentation) {
 }
 
 export function rightPage(f: Presentation, input: unknown) {
-  const result = updateSlideOp.input.safeParse(input);
+  const result = assistantSlideInputSchema.safeParse(input);
   if (!result.success) return false;
   const { id, slideId, content } = result.data;
   if (id !== f.original.deckId || slideId !== f.original.slideId || !('title' in content)) return false;

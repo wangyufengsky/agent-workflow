@@ -6,6 +6,7 @@ import {
   assistantBrowserActionSchema,
   assistantBrowserConfirmationSchema,
   assistantProjectStarts,
+  assistantSlideInputSchema,
   assistantToolName,
   attachmentIdsSchema,
   createAssistantMemoryOp,
@@ -163,8 +164,8 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         assistantBrowserConfirmationSchema.parse(input).requestId,
       );
     if (impl.contract.id === updateSlideOp.id) {
-      const { id, slideId, content, notes } = updateSlideOp.input.parse(input);
-      return deps.decks.updateSlide(id, slideId, content, notes, 'assistant');
+      const { id, slideId, content, notes } = assistantSlideInputSchema.parse(input);
+      return deps.decks.updateSlide(id, slideId, { author: 'assistant', content, notes });
     }
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);

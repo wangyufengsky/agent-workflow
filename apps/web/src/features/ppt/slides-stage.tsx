@@ -20,6 +20,7 @@ import styles from './ppt.module.css';
 import { useDeleteSlide, useInsertSlide, useMoveSlide } from './ppt.queries.ts';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
+import { useSlidePreview } from './slide-draft.ts';
 import { SlidePanel } from './slide-panel.tsx';
 import { type ResolvedDeckTemplate, useResolvedDeckTemplate } from './template-queries.ts';
 
@@ -42,6 +43,7 @@ function Thumb({
   onSelect(): void;
   onOverflow(id: string, overflow: boolean): void;
 }) {
+  const { content } = useSlidePreview(deck.id, slide);
   const report = useCallback((value: boolean) => onOverflow(slide.id, value), [onOverflow, slide.id]);
   // The page fills what the button has left beside its number, inside its padding and border.
   const frame = useRef<HTMLSpanElement>(null);
@@ -51,7 +53,7 @@ function Thumb({
       type="button"
       className={selected ? `${styles.thumb} ${styles.thumbOn}` : styles.thumb}
       aria-current={selected}
-      aria-label={`${C.page(slide.seq)} ${slideTitle(slide)}`}
+      aria-label={`${C.page(slide.seq)} ${slideTitle({ ...slide, content })}`}
       onClick={onSelect}
       data-testid="slide-thumb"
     >
@@ -59,7 +61,7 @@ function Thumb({
       <span ref={frame} className={styles.thumbSlide}>
         {width > 0 && (
           <SlideView
-            content={slide.content}
+            content={content}
             placeholder={slide.title}
             theme={deck.theme}
             template={template}
@@ -200,6 +202,7 @@ export function SlidesStage({
     deck.slides.findIndex((s) => s.id === selectedId),
   );
   const slide = deck.slides[index];
+  const { content } = useSlidePreview(deck.id, slide);
   const slideId = slide?.id;
   const reportPreview = useCallback(
     (value: boolean) => {
@@ -261,7 +264,7 @@ export function SlidesStage({
         // Arrow keys page through the PPT like the show does.
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the preview takes the arrow keys
         tabIndex={0}
-        aria-label={`${C.page(slide.seq)} ${slideTitle(slide)}`}
+        aria-label={`${C.page(slide.seq)} ${slideTitle({ ...slide, content })}`}
         onKeyDown={(e) => {
           const to = e.key === 'ArrowRight' ? index + 1 : e.key === 'ArrowLeft' ? index - 1 : undefined;
           const next = to === undefined ? undefined : deck.slides[to];
@@ -271,7 +274,7 @@ export function SlidesStage({
       >
         {width > 0 && (
           <SlideView
-            content={slide.content}
+            content={content}
             placeholder={slide.title}
             theme={deck.theme}
             template={resolvedTemplate}

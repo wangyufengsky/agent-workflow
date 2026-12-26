@@ -516,7 +516,7 @@ stateDiagram-v2
 
 ## 19. 个人工作台报告（58 §4.2）
 
-只有 `draft` 状态允许 AI 重排或覆写；`finalized` 报告需先 `reopen` 回到草稿或另存新草稿。
+仅 `draft` 可编辑和重排。用户手改标题或正文时同事务置 `manuallyEdited`，定时整理不再替换该稿。页面定稿时核对刚确认的 `updatedAt`，变更后须重新查看。已定稿报告经 `reopen` 退回草稿后保留人工保护标记。
 
 <!-- fsm:workbenchReport 由 pnpm gen:fsm-docs 生成，勿手改 -->
 ```mermaid

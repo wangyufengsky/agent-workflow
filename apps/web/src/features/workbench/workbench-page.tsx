@@ -1,6 +1,7 @@
 import { type WorkbenchReportDTO, WorkbenchTemplateKind } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { useUiStore } from '../../state/ui.store.ts';
@@ -72,7 +73,7 @@ export function WorkbenchPage() {
       );
     } else {
       saveNote.mutate(
-        { title: '未命名笔记', content: '' },
+        { title: '', content: '' },
         {
           onSuccess: (note) => setSelectedNoteId(note.id),
         },
@@ -119,7 +120,7 @@ export function WorkbenchPage() {
         <button
           type="button"
           className="btn primary sm"
-          disabled={generateReport.isPending}
+          disabled={tab === 'notes' ? saveNote.isPending : generateReport.isPending}
           onClick={handlePrimaryAction}
         >
           <Icon name={primaryIcon} size="sm" />
@@ -171,6 +172,8 @@ export function WorkbenchPage() {
         />
       </header>
 
+      {tab === 'notes' && saveNote.isError && <ErrorState error={saveNote.error} />}
+      {tab !== 'notes' && generateReport.isError && <ErrorState error={generateReport.error} />}
       <div className={styles.body}>
         {tab === 'today' && (
           <TodayView
@@ -229,7 +232,7 @@ export function WorkbenchPage() {
               setSelectedReportId(id);
               setTab('reports');
             }}
-            onExtractMemory={(title, content) => {
+            onExtractMemory={({ title, content }) => {
               showToast(C.toastMemorySent);
               openAssistantWithPrompt(
                 `请帮我把下面这条个人工作台笔记提炼为一条简洁的助手长期记忆（请走 memory_create 确认）：\n\n标题：${title}\n内容：${content.slice(0, 600)}`,
@@ -242,8 +245,9 @@ export function WorkbenchPage() {
       <QuickCaptureDialog
         open={captureOpen}
         onOpenChange={setCaptureOpen}
-        onSaved={(k) => {
+        onSaved={(k, showResult) => {
           showToast(C.toastSaved);
+          if (!showResult) return;
           if (k === 'note') setTab('notes');
           else setTab('today');
         }}

@@ -98,6 +98,8 @@ export const workbenchReportsTable = sqliteTable(
       onDelete: 'set null',
     }),
     trigger: text('trigger').$type<WorkbenchReportTrigger>().notNull(),
+    // 升级前的记录无法区分是否手改，全部保留人工保护。
+    manuallyEdited: integer('manually_edited', { mode: 'boolean' }).notNull().default(true),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

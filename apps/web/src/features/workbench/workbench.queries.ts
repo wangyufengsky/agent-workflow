@@ -16,17 +16,23 @@ import {
   listWorkbenchTodosOp,
   previewWorkbenchExportOp,
   reopenWorkbenchReportOp,
+  type SaveWorkbenchJournal,
+  type SaveWorkbenchNote,
   saveWorkbenchJournalOp,
   saveWorkbenchNoteOp,
   saveWorkbenchReportDraftOp,
   searchWorkbenchOp,
+  type UpdateWorkbenchReport,
   updateWorkbenchReportOp,
   upsertWorkbenchTemplateOp,
   upsertWorkbenchTodoOp,
+  type WorkbenchNoteDTO,
+  type WorkbenchReportDTO,
   type WorkbenchReportKind,
   type WorkbenchTemplateKind,
 } from '@aw/shared';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 
@@ -83,12 +89,24 @@ function useInvalidateWorkbench() {
   return () => qc.invalidateQueries({ queryKey: queryKeys.workbenchAll });
 }
 
+// 切页时列表可能不再订阅查询，先用回执更新缓存。更晚的外部写入仍以新版本为准。
+function reflectSave<Row extends { id: string; updatedAt: number }>(saved: Row) {
+  return (items: Row[] | undefined) =>
+    items?.map((item) => (item.id === saved.id && item.updatedAt < saved.updatedAt ? saved : item));
+}
+
 export function useSaveJournal() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
   return useMutation({
-    mutationFn: (input: { date: string; content: string; excludedActivityKeys?: string[] }) =>
-      callOperation(saveWorkbenchJournalOp, input),
-    onSuccess: invalidate,
+    mutationFn: (input: SaveWorkbenchJournal) => callOperation(saveWorkbenchJournalOp, input),
+    onSuccess: (journal) => {
+      qc.setQueryData(workbenchDayQuery(journal.date).queryKey, (day) =>
+        day && day.journal.updatedAt < journal.updatedAt ? { ...day, journal } : day,
+      );
+      void invalidate();
+    },
+    onError: invalidate,
   });
 }
 
@@ -141,12 +159,16 @@ export function useDeleteTodo() {
 }
 
 export function useSaveNote() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
   return useMutation({
-    mutationFn: (
-      input: Parameters<typeof callOperation<typeof saveWorkbenchNoteOp.input, typeof saveWorkbenchNoteOp.output>>[1],
-    ) => callOperation(saveWorkbenchNoteOp, input),
-    onSuccess: invalidate,
+    mutationFn: (input: SaveWorkbenchNote) => callOperation(saveWorkbenchNoteOp, input),
+    onSuccess: (note, input) => {
+      if (!input.id) return invalidate();
+      qc.setQueriesData<WorkbenchNoteDTO[]>({ queryKey: queryKeys.workbenchNotes({}) }, reflectSave(note));
+      void invalidate();
+    },
+    onError: invalidate,
   });
 }
 
@@ -167,6 +189,7 @@ export function useGenerateReport() {
       periodEnd: string;
       templateId?: string;
       reportId?: string;
+      updatedAt?: number;
       useAi?: boolean;
     }) => callOperation(generateWorkbenchReportOp, input),
     onSuccess: invalidate,
@@ -185,21 +208,42 @@ export function useSaveReportDraft() {
   });
 }
 
-export function useUpdateReport() {
+function useSavedReport() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateWorkbench();
+  return {
+    onSuccess: (report: WorkbenchReportDTO) => {
+      qc.setQueriesData<WorkbenchReportDTO[]>({ queryKey: queryKeys.workbenchReports({}) }, reflectSave(report));
+      qc.setQueryData(workbenchReportQuery(report.id).queryKey, (old) =>
+        !old || old.updatedAt < report.updatedAt ? report : old,
+      );
+      void invalidate();
+    },
+    onError: invalidate,
+  };
+}
+
+export function useUpdateReport() {
   return useMutation({
-    mutationFn: (input: { id: string; title?: string; content?: string }) =>
-      callOperation(updateWorkbenchReportOp, input),
-    onSuccess: invalidate,
+    mutationFn: (input: UpdateWorkbenchReport) => callOperation(updateWorkbenchReportOp, input),
+    ...useSavedReport(),
   });
 }
 
-export function useFinalizeReport() {
-  const invalidate = useInvalidateWorkbench();
-  return useMutation({
-    mutationFn: (id: string) => callOperation(finalizeWorkbenchReportOp, { id }),
-    onSuccess: invalidate,
+export function useFinalizeReport(id: string) {
+  const mutationKey = [finalizeWorkbenchReportOp.id, id];
+  const mutation = useMutation({
+    mutationKey,
+    mutationFn: (updatedAt: number) => callOperation(finalizeWorkbenchReportOp, { id, updatedAt }),
+    ...useSavedReport(),
   });
+  // 定稿开始就要只读。批量通知之前仍可能收到一次键盘输入，直接订阅这份报告的在途状态。
+  const client = useQueryClient();
+  const pending = useSyncExternalStore(
+    client.getMutationCache().subscribe,
+    () => client.isMutating({ mutationKey }) > 0,
+  );
+  return { pending, error: mutation.error, mutate: mutation.mutate };
 }
 
 export function useReopenReport() {

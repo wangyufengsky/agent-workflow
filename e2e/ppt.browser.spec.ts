@@ -192,9 +192,9 @@ test('J20 项目 → 大纲（改、删、加）→ 逐页制作 → 手改 → 
   await expect(page).toHaveURL(/\/ppt$/);
   const stored = await (await request.get(`${API_BASE}/decks/${deckId}`, { headers: AUTH })).json();
   const [cover] = stored.slides;
-  const changed = await request.put(`${API_BASE}/decks/${deckId}/slides/${cover.id}`, {
+  const changed = await request.patch(`${API_BASE}/decks/${deckId}/slides/${cover.id}`, {
     headers: AUTH,
-    data: { content: { ...cover.content, title: '助手导出前改的封面' }, notes: cover.notes },
+    data: { content: { layout: cover.content.layout, title: '助手导出前改的封面' } },
   });
   expect(changed.ok()).toBe(true);
 

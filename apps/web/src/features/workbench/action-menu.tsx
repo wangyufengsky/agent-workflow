@@ -4,7 +4,7 @@ import { Icon } from '../../components/icon.tsx';
 import styles from './workbench.module.css';
 
 export type ActionMenuItem =
-  | { kind: 'item'; label: string; hint?: string; danger?: boolean; onSelect(): void }
+  | { kind: 'item'; label: string; hint?: string; danger?: boolean; disabled?: boolean; onSelect(): void }
   | { kind: 'separator' };
 
 type Props = {
@@ -76,6 +76,7 @@ export function ActionMenu({ label, triggerClassName = 'icon-btn', items }: Prop
                   key={item.label}
                   type="button"
                   role="menuitem"
+                  disabled={item.disabled}
                   className={`${styles.menuItem} ${item.danger ? styles.menuDanger : ''}`}
                   onClick={() => {
                     setOpen(false);

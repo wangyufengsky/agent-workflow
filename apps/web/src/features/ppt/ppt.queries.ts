@@ -52,7 +52,9 @@ function useDeckMutation<I>(mutationFn: (input: I) => Promise<DeckDTO>) {
   return useMutation({
     mutationFn,
     onSuccess: (deck) => {
-      queryClient.setQueryData(queryKeys.deck(deck.id), deck);
+      queryClient.setQueryData<DeckDTO>(queryKeys.deck(deck.id), (current) =>
+        current && current.updatedAt > deck.updatedAt ? current : deck,
+      );
       return refreshDecks(queryClient);
     },
   });
@@ -71,12 +73,8 @@ export const useGenerateDeck = () =>
   useDeckMutation((input: Input<typeof generateDeckOp>) => callOperation(generateDeckOp, input));
 export const useReviseSlides = () =>
   useDeckMutation((input: Input<typeof reviseSlidesOp>) => callOperation(reviseSlidesOp, input));
-export const useUpdateSlide = (onSaved: () => void) =>
-  useDeckMutation(async (input: Input<typeof updateSlideOp>) => {
-    const deck = await callOperation(updateSlideOp, input);
-    onSaved();
-    return deck;
-  });
+export const useUpdateSlide = () =>
+  useDeckMutation((input: Input<typeof updateSlideOp>) => callOperation(updateSlideOp, input));
 export const useRestoreSlide = () =>
   useDeckMutation((input: Input<typeof restoreSlideOp>) => callOperation(restoreSlideOp, input));
 export const useInsertSlide = () =>

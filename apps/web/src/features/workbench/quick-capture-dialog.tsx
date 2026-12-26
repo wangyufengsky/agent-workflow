@@ -1,7 +1,8 @@
 import { WorkbenchNoteSource } from '@aw/shared';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
@@ -11,7 +12,7 @@ import { localTodayDate } from './workbench-date.ts';
 type Props = {
   open: boolean;
   onOpenChange(open: boolean): void;
-  onSaved?(kind: 'todo' | 'journal' | 'note'): void;
+  onSaved?(kind: 'todo' | 'journal' | 'note', showResult: boolean): void;
 };
 
 export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
@@ -23,19 +24,23 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
   const upsertTodo = useUpsertTodo();
   const appendJournal = useAppendJournal();
   const saveNote = useSaveNote();
+  const saving = upsertTodo.isPending || appendJournal.isPending || saveNote.isPending;
+  const error = kind === 'todo' ? upsertTodo.error : kind === 'journal' ? appendJournal.error : saveNote.error;
+  const latest = useRef({ kind, text, projectId, open });
+  latest.current = { kind, text, projectId, open };
 
   function submit() {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (saving || !trimmed) return;
     const today = localTodayDate();
     const pid = projectId || null;
     if (kind === 'todo') {
       upsertTodo.mutate(
         { date: today, title: trimmed, projectId: pid, sourceLabel: C.quickCapture },
-        { onSuccess: () => done('todo') },
+        { onSuccess: done },
       );
     } else if (kind === 'journal') {
-      appendJournal.mutate({ date: today, content: `- ${trimmed}` }, { onSuccess: () => done('journal') });
+      appendJournal.mutate({ date: today, content: `- ${trimmed}` }, { onSuccess: done });
     } else {
       const lines = trimmed.split('\n');
       saveNote.mutate(
@@ -45,15 +50,19 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
           projectId: pid,
           sourceType: WorkbenchNoteSource.Capture,
         },
-        { onSuccess: () => done('note') },
+        { onSuccess: done },
       );
     }
   }
 
-  function done(k: 'todo' | 'journal' | 'note') {
-    setText('');
-    onOpenChange(false);
-    onSaved?.(k);
+  function done() {
+    const now = latest.current;
+    const unchanged = now.kind === kind && now.text === text && now.projectId === projectId;
+    if (unchanged) {
+      setText('');
+      onOpenChange(false);
+    }
+    onSaved?.(kind, unchanged && now.open);
   }
 
   return (
@@ -90,6 +99,7 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
             </div>
             <IconButton icon="x" label={C.cancel} onClick={() => onOpenChange(false)} />
           </div>
+          {error && <ErrorState error={error} />}
           <textarea
             className="textarea"
             style={{ border: 0, borderRadius: 0, minHeight: 110, padding: '14px 16px' }}
@@ -125,7 +135,7 @@ export function QuickCaptureDialog({ open, onOpenChange, onSaved }: Props) {
                 </option>
               ))}
             </select>
-            <button type="button" className="btn primary sm" disabled={!text.trim()} onClick={submit}>
+            <button type="button" className="btn primary sm" disabled={saving || !text.trim()} onClick={submit}>
               {C.save}
             </button>
           </div>

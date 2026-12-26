@@ -21,11 +21,19 @@ export const workbenchJournalSchema = z.object({
 });
 export type WorkbenchJournalDTO = z.infer<typeof workbenchJournalSchema>;
 
-export const saveWorkbenchJournalInputSchema = z.object({
-  date: workbenchDateSchema,
-  content: z.string().max(100_000),
-  excludedActivityKeys: z.array(z.string()).max(500).optional(),
-});
+const editTimestamp = z.number().int().nonnegative();
+
+export const saveWorkbenchJournalInputSchema = z
+  .object({
+    date: workbenchDateSchema,
+    updatedAt: editTimestamp.optional(),
+    content: z.string().max(100_000).optional(),
+    activity: z.object({ key: z.string().min(1), excluded: z.boolean() }).optional(),
+  })
+  .refine(({ content, updatedAt, activity }) =>
+    activity ? content === undefined && updatedAt === undefined : content !== undefined && updatedAt !== undefined,
+  );
+export type SaveWorkbenchJournal = z.infer<typeof saveWorkbenchJournalInputSchema>;
 
 export const appendWorkbenchJournalInputSchema = z.object({
   date: workbenchDateSchema,
@@ -98,7 +106,8 @@ export const listWorkbenchNotesQuerySchema = z.object({
 
 export const saveWorkbenchNoteInputSchema = z.object({
   id: z.string().min(1).optional(),
-  title: z.string().trim().min(1).max(200),
+  title: z.string().trim().max(200),
+  updatedAt: editTimestamp.optional(),
   content: z.string().max(100_000),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   projectId: z.string().min(1).nullable().optional(),
@@ -107,6 +116,7 @@ export const saveWorkbenchNoteInputSchema = z.object({
   sourceId: z.string().min(1).nullable().optional(),
   append: z.boolean().optional(),
 });
+export type SaveWorkbenchNote = z.infer<typeof saveWorkbenchNoteInputSchema>;
 
 export const workbenchTemplateSchema = z.object({
   id: z.string(),
@@ -158,6 +168,7 @@ export const workbenchReportSchema = z.object({
   tomorrowSuggestions: z.array(z.string()),
   sourceConversationId: z.string().nullable(),
   trigger: workbenchReportTriggerSchema,
+  manuallyEdited: z.boolean(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -183,12 +194,19 @@ export const saveWorkbenchReportDraftInputSchema = z.object({
   trigger: workbenchReportTriggerSchema.optional(),
 });
 
-export const updateWorkbenchReportInputSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().trim().min(1).max(160).optional(),
-  content: z.string().max(100_000).optional(),
-  tomorrowSuggestions: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
-});
+export const updateWorkbenchReportInputSchema = z
+  .object({
+    id: z.string().min(1),
+    updatedAt: editTimestamp,
+    title: z.string().trim().min(1).max(160).optional(),
+    content: z.string().max(100_000).optional(),
+    tomorrowSuggestions: z.array(z.string().trim().min(1).max(300)).max(20).optional(),
+  })
+  .refine(
+    ({ title, content, tomorrowSuggestions }) =>
+      title !== undefined || content !== undefined || tomorrowSuggestions !== undefined,
+  );
+export type UpdateWorkbenchReport = z.infer<typeof updateWorkbenchReportInputSchema>;
 
 export const generateWorkbenchReportInputSchema = z.object({
   kind: workbenchTemplateKindSchema,
@@ -196,6 +214,7 @@ export const generateWorkbenchReportInputSchema = z.object({
   periodEnd: workbenchDateSchema,
   templateId: z.string().min(1).optional(),
   reportId: z.string().min(1).optional(),
+  updatedAt: editTimestamp.optional(),
   projectIds: z.array(z.string().min(1)).max(50).optional(),
   useAi: z.boolean().optional(),
 });
