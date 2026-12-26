@@ -55,7 +55,8 @@ export function TodayView({
   onSendTodoToAgent,
   onToast,
 }: Props) {
-  const { data: day } = useQuery(workbenchDayQuery(date));
+  const dayQuery = useQuery(workbenchDayQuery(date));
+  const day = dayQuery.data;
   const { data: projects = [] } = useQuery(projectsQuery);
   const saveJournal = useSaveJournal();
   const appendJournal = useAppendJournal();
@@ -308,7 +309,12 @@ export function TodayView({
               <span>{C.journalTitle}</span>
               {journalReady && !editor.error && <span>{editor.saving ? C.saving : C.autoSaved}</span>}
             </div>
-            <EditFailure error={editor.error} latest={day?.journal.content ?? ''} retry={editor.retry} />
+            <EditFailure
+              error={editor.error}
+              latest={dayQuery.isFetching || dayQuery.isError ? undefined : day?.journal.content}
+              retry={editor.retry}
+            />
+            {dayQuery.isError && <ErrorState error={dayQuery.error} onRetry={() => void dayQuery.refetch()} />}
             {appendJournal.isError && <ErrorState error={appendJournal.error} />}
             {slashOpen && (
               <div className={styles.slashBar} role="menu" aria-label={C.slashHeading}>

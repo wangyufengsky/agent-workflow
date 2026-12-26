@@ -6,7 +6,7 @@ import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { isEditConflict } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 
-export function EditFailure({ error, latest, retry }: { error: unknown; latest: string; retry(): void }) {
+export function EditFailure({ error, latest, retry }: { error: unknown; latest: string | undefined; retry(): void }) {
   if (!error) return null;
   const conflict = isEditConflict(error);
   const reason =
@@ -19,7 +19,7 @@ export function EditFailure({ error, latest, retry }: { error: unknown; latest: 
         message={invalid ? C.saveInvalid : C.saveFailed(reason)}
         {...(!conflict && { onRetry: retry })}
       />
-      {conflict && (
+      {conflict && latest !== undefined && (
         <details>
           <summary>{C.latest}</summary>
           <pre>{latest || C.emptyText}</pre>

@@ -185,6 +185,8 @@ test('2A · 排除活动、外部连续追加后，旧工作志冲突可查看�
     const journal = page.getByPlaceholder('随手记下今天的进展');
     const submitted = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<void>();
+    const rejected = page.waitForResponse((response) => response.url() === url && response.status() === 409);
     await page.route(
       url,
       async (route) => {
@@ -203,14 +205,26 @@ test('2A · 排除活动、外部连续追加后，旧工作志冲突可查看�
       const response = await excluded;
       expect(response.request().postDataJSON()).toEqual({ activity: { key: `todo:${todo.id}`, excluded: true } });
       await expect(button(page, '恢复纳入')).toHaveCount(1);
+      // 多项目的活动汇集可能比写入慢很多。让工作志 409 先返回，独立控制后续日视图的读取。
+      await page.route(`${base}/day?date=${date}`, async (route) => {
+        await refresh.promise;
+        await route.continue();
+      });
       for (let i = 0; i < 2; i++) {
         await expect(await request.post(`${url}/append`, { headers: AUTH, data: { content: '追加备忘' } })).toBeOK();
       }
     } finally {
       release.resolve();
     }
-    await expect(page.getByRole('alert')).toContainText('外部已更新');
-    await expect(journal).toHaveValue('未发送的草稿');
+    try {
+      expect((await (await rejected).json()).error.code).toBe('WORKBENCH_EDIT_CONFLICT');
+      await expect(page.getByRole('alert')).toContainText('外部已更新');
+      await expect(journal).toHaveValue('未发送的草稿');
+      await expect(page.getByText('查看最新内容', { exact: true })).toHaveCount(0);
+    } finally {
+      refresh.resolve();
+    }
+    await expect(page.getByText('查看最新内容', { exact: true })).toBeVisible();
     await button(page, '后一天').click();
     await expect(journal).toHaveValue('');
     await button(page, '前一天').click();

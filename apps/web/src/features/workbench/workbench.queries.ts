@@ -106,7 +106,10 @@ export function useSaveJournal() {
       );
       void invalidate();
     },
-    onError: invalidate,
+    // PUT 已经失败就把结果交给编辑器。日视图还会读取各项目的 Git，不能让它阻塞冲突提示。
+    onError: (_error, { date }) => {
+      void qc.invalidateQueries({ queryKey: workbenchDayQuery(date).queryKey });
+    },
   });
 }
 
