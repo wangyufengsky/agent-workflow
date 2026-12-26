@@ -276,17 +276,19 @@ export async function startSqlServer(): Promise<TestDatabase> {
  * `sqlplus` as `SYSDBA`, connecting as `shop`; PL/SQL blocks in `exec` need their own trailing `/`.
  */
 export async function startOracle(): Promise<TestDatabase> {
+  const database = 'FREEPDB1';
+  const listenerPort = 1521;
   const password = 'Aw-test#2026';
   const { id, port, stop } = await startContainer({
     image: DB_IMAGE.oracle,
     env: { ORACLE_PASSWORD: password, APP_USER: 'shop', APP_USER_PASSWORD: password },
-    port: 1521,
+    port: listenerPort,
     ready: { log: /DATABASE IS READY TO USE!/ },
   });
   return {
     host: '127.0.0.1',
     port,
-    database: 'FREEPDB1',
+    database,
     username: 'shop',
     password,
     async exec(sql) {
@@ -303,7 +305,10 @@ export async function startOracle(): Promise<TestDatabase> {
         child.on('close', (code) =>
           code === 0 ? resolve() : reject(new Error(`sqlplus exited with ${code}: ${output.trim()}`)),
         );
-        child.stdin.end(`WHENEVER SQLERROR EXIT SQL.SQLCODE\nCONNECT shop/${password}@FREEPDB1\n${sql}\nEXIT;\n`);
+        // SQL*Plus 在容器内运行。直连同一监听器，避免依赖镜像中主机名为空的服务别名。
+        child.stdin.end(
+          `WHENEVER SQLERROR EXIT SQL.SQLCODE\nCONNECT shop/${password}@//127.0.0.1:${listenerPort}/${database}\n${sql}\nEXIT;\n`,
+        );
       });
     },
     stop,

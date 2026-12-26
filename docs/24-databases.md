@@ -267,7 +267,7 @@ docker pull mcr.microsoft.com/mssql/server:2022-latest
 docker pull gvenzl/oracle-free:23.26.4-slim-faststart
 ```
 
-MySQL 为必需（`pnpm verify`，与原来相同）。另外四个镜像没有拉取时，对应的集成测试与 J21 跳过并打印需要执行的 `docker pull`；SQL Server 镜像只有 amd64，Apple 芯片上经 Rosetta 运行（Docker Desktop 默认开启），启动较慢。Oracle 集成测试还需要 Java 8 或更新版本与已编译的桥接类（`node scripts/prepare-oracle-jdbc.mjs`），并从本机 Maven 仓库或设置中提供 `ojdbc8-23.26.4.0.0.jar`。CI 在 Linux 上拉取全部五个镜像并安装 Java，通过 Maven `dependency:get` 下载驱动并缓存 `~/.m2/repository`；Windows 与 macOS runner 不能运行 Linux 容器，排除两个数据库集成测试文件（17 §4.1）。
+MySQL 为必需（`pnpm verify`，与原来相同）。另外四个镜像没有拉取时，对应的集成测试与 J21 跳过并打印需要执行的 `docker pull`；SQL Server 镜像只有 amd64，Apple 芯片上经 Rosetta 运行（Docker Desktop 默认开启），启动较慢。Oracle 集成测试还需要 Java 8 或更新版本与已编译的桥接类（`node scripts/prepare-oracle-jdbc.mjs`），并从本机 Maven 仓库或设置中提供 `ojdbc8-23.26.4.0.0.jar`。建表用容器内的 SQL*Plus 直连 `127.0.0.1:1521/FREEPDB1`，应用仍通过映射到宿主机的随机端口连接同一服务。CI 在 Linux 上拉取全部五个镜像并安装 Java，通过 Maven `dependency:get` 下载驱动并缓存 `~/.m2/repository`；Windows 与 macOS runner 不能运行 Linux 容器，排除两个数据库集成测试文件（17 §4.1）。
 
 ## 8. 不做与已知限制
 
