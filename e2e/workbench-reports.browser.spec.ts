@@ -713,3 +713,33 @@ test('11 · 首份日报保存后切日再返回，时间线没读完也能看�
     await clean(request, date);
   }
 });
+
+test('01 · 手改稿和工作志连续写入，只让最新的日视图读取占用连接', async ({ page, request }) => {
+  const date = '2033-10-10';
+  await prepare(request, page, date);
+  const url = `${base}/day?date=${date}`;
+  const held = await holdReply(page, url);
+  const reading = page.waitForRequest(url);
+  try {
+    const original = await manual(request, date, '日结 A82', { content: '初稿 A82' });
+    await held.received;
+    const saved = await request.patch(`${base}/reports/${original.id}`, {
+      headers: AUTH,
+      data: { updatedAt: original.updatedAt, content: '暂不发布 B83' },
+    });
+    await expect(saved).toBeOK();
+    await append(request, date, '追加复核 C84');
+    await expect(page.getByText('暂不发布 B83', { exact: true })).toBeVisible();
+    await expect(page.getByText(/有新进展/)).toBeVisible();
+    await expect(page.getByPlaceholder('随手记下今天的进展')).toHaveValue(/追加复核 C84/);
+    // 已失效的请求不能继续排在同一 URL 的新读取前。让旧响应到达，核对真实浏览器已取消它。
+    held.release();
+    const stale = await reading;
+    expect(await stale.response()).toBeNull();
+    expect(stale.failure()).not.toBeNull();
+    await expect(page.getByText('初稿 A82', { exact: true })).toHaveCount(0);
+  } finally {
+    held.release();
+    await clean(request, date);
+  }
+});

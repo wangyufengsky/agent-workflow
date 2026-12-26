@@ -344,7 +344,7 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 个人工作台编辑见 `workbench-editing.browser.spec.ts` 和 `workbench.int.test.ts`。延迟真实保存回执，核对切日和切页后仍有最新输入、未成功保存时不交接或定稿、外部追加后可查看和核对最新内容。用超长和超量标签复验普通正文仍可保存。暂停定稿请求，检查同一报告只读及其他报告仍可编辑。外部先定稿时核对预览、剪贴板和未提交输入。临时 SQLite 检查同毫秒写入、空标题检索和导出、人工稿保护，以及从 0088 升级后原始建议和时间不变。
 
-报告整理见 `workbench.reports.int.test.ts`、`assistant.workbench-reports.int.test.ts`、`workbench-reports.browser.spec.ts` 和 `assistant-report.browser.spec.ts`。推进受控时钟核对取证后新增、同毫秒写入、手稿、定稿、删除、新增第二份以及模型超时。确认失败不改原稿、取证时间或待办。用同一期的多份报告、切页、切日与键盘操作核对模板、来源、确认次数及最终 ID。日视图挂起时仍能按周期选稿、切日后查看新日报。并发读取同一天时，各次待办和时间线都应反映本次读取时的进度。0088 的原库同时检查定稿、原始 JSON、检索、实际 Markdown 和首次定时动作。
+报告整理见 `workbench.reports.int.test.ts`、`assistant.workbench-reports.int.test.ts`、`workbench-reports.browser.spec.ts` 和 `assistant-report.browser.spec.ts`。推进受控时钟核对取证后新增、同毫秒写入、手稿、定稿、删除、新增第二份以及模型超时。确认失败不改原稿、取证时间或待办。用同一期的多份报告、切页、切日与键盘操作核对模板、来源、确认次数及最终 ID。日视图挂起时仍能按周期选稿、切日后查看新日报。并发读取同一天时，各次待办和时间线都应反映本次读取时的进度。手改后紧接着追加工作志，挂起旧日视图响应，核对浏览器已取消旧请求、页面能显示新正文与进展。0088 的原库同时检查定稿、原始 JSON、检索、实际 Markdown 和首次定时动作。
 
 真实模型对照运行 `pnpm build:plugin` 后用 `TZ=UTC pnpm test:live live/workbench-reports.live.test.ts`。同一场景先在浏览器点整理，再经主会话修改，核对真实 Git 来源、排除项、原待办、限定语、工作台回执和 SQLite 重读。主会话修订阶段不得发起额外的文档归纳。
 

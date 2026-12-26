@@ -53,7 +53,8 @@ export const workbenchTodosQuery = (date: string) =>
 export const workbenchDayQuery = (date: string) =>
   queryOptions({
     queryKey: queryKeys.workbenchDay(date),
-    queryFn: () => callOperation(getWorkbenchDayOp, { date }),
+    // 同一天的连续刷新会排队等待相同地址的旧读取。将失效和离开的取消信号传到浏览器。
+    queryFn: ({ signal }) => callOperation(getWorkbenchDayOp, { date }, signal),
   });
 
 export const workbenchReportsQuery = (kind?: WorkbenchReportKind) =>
