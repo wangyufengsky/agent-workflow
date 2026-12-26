@@ -665,7 +665,7 @@ function Stream({
     );
   return (
     <>
-      <div className={styles.feed} ref={stick.ref} onScroll={scroll} data-away={!stick.following || undefined}>
+      <div className={styles.feed} ref={stick.ref} onScroll={scroll} data-history>
         {pages.hasNextPage && (
           <Button size="sm" variant="ghost" pending={pages.isFetchingNextPage} onClick={loadOlder}>
             {C.earlierMessages}

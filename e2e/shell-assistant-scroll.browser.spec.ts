@@ -57,20 +57,22 @@ for (const charts of [0, 6]) {
     if (charts) await page.setViewportSize({ width: 1024, height: 700 });
     const back = stream.getByRole('button', { name: /回到最新/ });
     await expect(back).toBeVisible();
-    const feed = stream.locator('[data-away]');
+    const feed = stream.locator('[data-history]');
     await expect(feed).toBeVisible();
     const edge = await feed.evaluate((element) => element.getBoundingClientRect().bottom);
     expect(await back.evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(edge);
     if (previews) await page.screenshot({ path: join(previews, `review-${theme}.png`), animations: 'disabled' });
     await back.click();
+    await expect(back).toHaveCount(0);
     await expect(latest).toBeInViewport();
+    expect(await feed.evaluate((element) => element.getBoundingClientRect().bottom)).toBe(edge);
 
     // 手动滚回末尾和接近末尾时，按钮消失不能把指针下的内容推开。
     await stream.getByTestId('assistant-user-message').scrollIntoViewIfNeeded();
     await expect(back).toBeVisible();
     const reading = await latest.evaluate(
       (item, gap) => {
-        const box = item.closest('[data-away]');
+        const box = item.closest('[data-history]');
         if (!box) throw new Error('Missing scrollable history');
         box.scrollTop = box.scrollHeight - box.clientHeight - gap;
         return item.getBoundingClientRect().top;

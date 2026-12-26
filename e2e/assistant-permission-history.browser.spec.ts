@@ -95,3 +95,53 @@ test('原生权限答复与申请一一对应，刷新后可核对范围，缺�
     await patchSettings(request, { 'ui.theme': saved['ui.theme'] });
   }
 });
+
+for (const [width, height, theme] of [
+  [1500, 900, ThemeId.Codex],
+  [1024, 700, ThemeId.Default],
+] as const) {
+  test(`6A · 申请按钮滚到下边缘时，回到最新出现后仍能在原处点击（${width}）`, async ({ page, request }, info) => {
+    const project = await createProject(request, null);
+    const saved = await (await request.get(`${API_BASE}/settings`, { headers: AUTH })).json();
+    try {
+      await patchSettings(request, { 'ui.theme': theme });
+      await queueAssistantTurn(request, [
+        { type: 'text', text: '继续核对测试结果。\n\n'.repeat(40) },
+        { type: 'permission', permission: 'bash', patterns: ['echo session'], input: { command: 'echo session' } },
+        { type: 'text', text: '已处理' },
+      ]);
+      await page.setViewportSize({ width, height });
+      await page.goto(`/?assistantProjectId=${project.id}`);
+      const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await input.fill('核对申请范围');
+      await input.press('Enter');
+      const stream = page.getByTestId('home-messages');
+      const choice = stream.getByLabel('助手请求权限').getByRole('button', { name: '本对话内允许', exact: true });
+      const latest = stream.getByRole('button', { name: /回到最新/ });
+      await choice.hover();
+      await stream.getByTestId('assistant-user-message').scrollIntoViewIfNeeded();
+      await latest.click();
+      await expect(latest).toHaveCount(0);
+      await expect(choice).toBeInViewport({ ratio: 1 });
+
+      // 浏览器刚把按钮滚到可见区域下沿时先记住点击点，不让后续点击自动滚动到新位置。
+      const point = await choice.evaluate((el) => {
+        el.scrollIntoView({ block: 'end', behavior: 'instant' });
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        return { x, y, hit: el.contains(document.elementFromPoint(x, y)) };
+      });
+      expect(point.hit).toBe(true);
+      await expect(latest).toBeVisible();
+      await page.screenshot({ path: info.outputPath(`history-edge-${theme}.png`), animations: 'disabled' });
+      await expect(choice).toBeInViewport({ ratio: 1 });
+      await page.mouse.click(point.x, point.y);
+      await expect(stream.getByText('已处理', { exact: true })).toHaveCount(1);
+      await expect(stream.locator('summary').filter({ hasText: '查看历史授权请求' })).toContainText('已允许当前会话');
+    } finally {
+      await patchSettings(request, { 'ui.theme': saved['ui.theme'] });
+    }
+  });
+}
