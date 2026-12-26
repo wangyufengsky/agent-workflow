@@ -24,6 +24,8 @@ import type { DbDriver, DbTarget } from './databases.driver.ts';
 import { createDatabasesRepo, type DbConnection } from './databases.repo.ts';
 import { assertReadOnlySql } from './databases.sql.ts';
 import { type ClickhouseSettings, resolveClickhouseJdbc } from './drivers/clickhouse-jdbc.ts';
+import { ORACLE_SERVICE_NAME_PATTERN } from './drivers/oracle.ts';
+import { type OracleSettings, resolveOracleJdbc } from './drivers/oracle-jdbc.ts';
 
 export type DatabasesServiceDeps = {
   env: NodeJS.ProcessEnv;
@@ -40,9 +42,30 @@ export type DatabasesServiceDeps = {
 const toDto = ({ credentialId: _credential, ...connection }: DbConnection): DbConnectionDTO => connection;
 
 function assertConnectionTls(type: DbType, tlsMode: DbTlsMode): void {
-  if (type === DbType.Clickhouse && tlsMode === DbTlsMode.NoVerify) {
+  if (tlsMode !== DbTlsMode.NoVerify) return;
+  if (type === DbType.Clickhouse) {
     throw new AppError(ErrorCode.ValidationFailed, 'ClickHouse requires certificate verification when TLS is enabled', {
       issues: [{ path: ['tlsMode'], message: 'Use TLS with certificate verification or disable TLS' }],
+    });
+  }
+  if (type === DbType.Oracle) {
+    throw new AppError(ErrorCode.ValidationFailed, 'Oracle requires certificate verification when TLS is enabled', {
+      issues: [{ path: ['tlsMode'], message: 'Use TLS with certificate verification or disable TLS' }],
+    });
+  }
+}
+
+function assertConnectionDatabase(type: DbType, database: string): void {
+  if (type !== DbType.Oracle) return;
+  const trimmed = database.trim();
+  if (trimmed === '') {
+    throw new AppError(ErrorCode.ValidationFailed, 'Oracle requires a service name', {
+      issues: [{ path: ['database'], message: 'Enter the Oracle service name, for example FREEPDB1' }],
+    });
+  }
+  if (!ORACLE_SERVICE_NAME_PATTERN.test(trimmed)) {
+    throw new AppError(ErrorCode.ValidationFailed, 'Invalid Oracle service name', {
+      issues: [{ path: ['database'], message: 'Use letters, digits, underscores, dots or hyphens only' }],
     });
   }
 }
@@ -83,6 +106,13 @@ export function createDatabasesService({
 
   /** The connection's driver and where to connect, with its password. */
   async function access(connection: DbConnection, database?: string): Promise<{ driver: DbDriver; target: DbTarget }> {
+    if (connection.type === DbType.Oracle && database !== undefined && database !== connection.database) {
+      throw new AppError(ErrorCode.ValidationFailed, 'Oracle connections cannot switch service per request', {
+        issues: [
+          { path: ['database'], message: 'Edit the connection service name to connect to another Oracle service' },
+        ],
+      });
+    }
     const target = {
       host: connection.host,
       port: connection.port,
@@ -106,10 +136,10 @@ export function createDatabasesService({
   }
 
   async function readOnlyQuery(connection: DbConnection, sql: string, limit: number | undefined, database?: string) {
-    assertReadOnlySql(sql, connection.type);
+    const preparedSql = assertReadOnlySql(sql, connection.type);
     const { driver, target } = await access(connection, database);
     const started = clock.now();
-    const result = await driver.readOnlyQuery(target, sql, {
+    const result = await driver.readOnlyQuery(target, preparedSql, {
       maxRows: limit ?? DB_QUERY_MAX_ROWS,
       timeoutMs: queryTimeoutMs,
     });
@@ -129,12 +159,15 @@ export function createDatabasesService({
   }
 
   function schemaAccess(connection: DbConnection, database?: string) {
-    if (
-      !(database ?? connection.database) &&
-      (connection.type === DbType.Mysql || connection.type === DbType.Goldendb)
-    ) {
+    const selected = database ?? connection.database;
+    if (!selected && (connection.type === DbType.Mysql || connection.type === DbType.Goldendb)) {
       throw new AppError(ErrorCode.ValidationFailed, 'Select a database before browsing tables', {
         issues: [{ path: ['database'], message: 'List visible databases first and pass database to browse tables' }],
+      });
+    }
+    if (!selected && connection.type === DbType.Oracle) {
+      throw new AppError(ErrorCode.ValidationFailed, 'Set an Oracle service name before browsing tables', {
+        issues: [{ path: ['database'], message: 'Enter the Oracle service name in the connection settings' }],
       });
     }
     return access(connection, database);
@@ -165,11 +198,16 @@ export function createDatabasesService({
       const { location, java } = await resolveClickhouseJdbc(settings, env);
       return { driverPath: location.label, java };
     },
+    async checkOracleDriver(settings: OracleSettings) {
+      const { location, java } = await resolveOracleJdbc(settings, env);
+      return { driverPath: location.label, java };
+    },
     list: (): DbConnectionDTO[] => repo.list().map(toDto),
     get: (id: string): DbConnectionDTO => toDto(get(id)),
 
     async create({ password, database = '', ...fields }: CreateDbConnectionRequest): Promise<DbConnectionDTO> {
       assertConnectionTls(fields.type, fields.tlsMode);
+      assertConnectionDatabase(fields.type, database);
       assertNameFree(fields.name);
       const credentialId = await credentials.create(CredentialKind.DbPassword, password);
       const now = clock.now();
@@ -181,7 +219,9 @@ export function createDatabasesService({
 
     async update({ id, password, ...changes }: UpdateDbConnectionRequest): Promise<DbConnectionDTO> {
       const connection = get(id);
-      assertConnectionTls(changes.type ?? connection.type, changes.tlsMode ?? connection.tlsMode);
+      const type = changes.type ?? connection.type;
+      assertConnectionTls(type, changes.tlsMode ?? connection.tlsMode);
+      assertConnectionDatabase(type, changes.database ?? connection.database);
       if (changes.name !== undefined) assertNameFree(changes.name, id);
       if (password !== undefined) await credentials.replace(connection.credentialId, password);
       repo.update(id, { ...changes, updatedAt: Math.max(clock.now(), connection.updatedAt + 1) });

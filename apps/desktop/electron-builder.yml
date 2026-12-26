@@ -14,6 +14,10 @@ extraResources:
     filter:
       - ClickHouseBridge.class
       - 'slf4j-*.jar'
+  - from: ../../packages/server/jdbc/build
+    to: oracle-bridge
+    filter:
+      - OracleBridge.class
   # Built by `pnpm build:plugin` (M2-03).
   - from: ../../packages/opencode-plugin/dist
     to: opencode-plugin

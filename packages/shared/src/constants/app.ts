@@ -172,6 +172,7 @@ export const DB_DEFAULT_PORT = {
   [DbType.Sqlserver]: 1433,
   [DbType.Goldendb]: 3306,
   [DbType.Clickhouse]: 8123,
+  [DbType.Oracle]: 1521,
 } as const satisfies Record<DbType, number>;
 /** The statements `db_query` runs, by the connection's database (24 §4): its SQL dialect decides. */
 export const DB_READ_ONLY_STATEMENTS = {
@@ -181,6 +182,7 @@ export const DB_READ_ONLY_STATEMENTS = {
   [DbType.Opengauss]: ['SELECT', 'SHOW', 'EXPLAIN'],
   [DbType.Sqlserver]: ['SELECT'],
   [DbType.Clickhouse]: ['SELECT', 'SHOW', 'DESCRIBE', 'DESC', 'EXPLAIN'],
+  [DbType.Oracle]: ['SELECT'],
 } as const satisfies Record<DbType, readonly string[]>;
 
 /** `DB_READ_ONLY_STATEMENTS` with the types that allow the same statements together, for descriptions. */

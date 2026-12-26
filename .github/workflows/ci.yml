@@ -50,6 +50,18 @@ jobs:
       - uses: ./.github/actions/setup
       # The browser module's tests drive a real Chromium (headless shell, docs/07 §4 createChromiumHost).
       - run: pnpm exec playwright install --only-shell chromium ${{ runner.os == 'Linux' && '--with-deps' || '' }}
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: packages/server/jdbc/oracle-artifacts.json
+      - name: 准备 Oracle JDBC 驱动
+        if: runner.os == 'Linux'
+        run: mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8:23.26.4.0.0
+      - run: node scripts/prepare-oracle-jdbc.mjs
+        if: runner.os == 'Linux'
       # The database tests run on both architectures. SQL Server and openGauss publish x64 images only: on arm64 they
       # are not pulled and their cases skip (test/helpers/db-containers.ts); x64 covers them (docs/24 §7).
       - name: test:int
@@ -57,6 +69,7 @@ jobs:
         run: |
           docker pull mysql:8.4
           docker pull postgres:17.6
+          docker pull gvenzl/oracle-free:23.26.4-slim-faststart
           if [ "${{ runner.arch }}" = X64 ]; then
             docker pull opengauss/opengauss-server:7.0.0-RC3.B025
             docker pull mcr.microsoft.com/mssql/server:2022-latest
@@ -164,6 +177,11 @@ jobs:
           name: smoke-results-${{ matrix.os }}
           path: test-results/
       # Each runner packages its own architecture, the one the smoke above ran on (electron-builder.yml names no arch).
+      - uses: actions/setup-java@v4
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Package (NSIS / AppImage + deb)
         if: ${{ !cancelled() }}
         env:
@@ -239,6 +257,11 @@ jobs:
         with:
           name: smoke-results-macOS
           path: test-results/
+      - uses: actions/setup-java@v4
+        if: ${{ !cancelled() }}
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Package macOS arm64 DMG
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

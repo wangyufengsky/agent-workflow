@@ -113,6 +113,7 @@ import {
 } from './credentials.ts';
 import {
   checkClickhouseDriverOp,
+  checkOracleDriverOp,
   createDbConnectionOp,
   dbCatalogsOp,
   dbSchemaOp,
@@ -564,6 +565,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   setUserViewportOp,
   userTabLogsOp,
   checkClickhouseDriverOp,
+  checkOracleDriverOp,
   listDatabaseInvestigationsOp,
   listDbConnectionsOp,
   createDbConnectionOp,

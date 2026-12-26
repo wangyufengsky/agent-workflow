@@ -4,17 +4,21 @@ export const SETTINGS_COPY = {
   title: '设置',
   about: '关于',
   databaseDrivers: '数据库',
+  jdbcRepositoryHint:
+    '填写本机仓库根目录，例如 /home/user/.m2/repository 或 D:\\maven\\repository。留空时读取用户的 settings.xml，默认使用 ~/.m2/repository。',
+  jdbcOverride: '已指定 JAR，清空上方路径后才会使用仓库。',
+  jdbcLocal: '仅检查本机文件，不连接数据库。',
+  jdbcReady: '驱动校验通过，已找到 Java。',
+  jdbcInvalid: '请填写 JAR 文件的完整路径或本机仓库的绝对路径。仓库不支持网址。',
   clickhouseJdbcJar: 'ClickHouse JDBC JAR',
   clickhouseJdbcJarHint:
     '安装 Java 8 或更新版本后，只需填写 clickhouse-jdbc-0.9.8-all.jar 的完整路径。使用 Maven 仓库时请留空。',
   clickhouseRepository: 'ClickHouse 本地 Maven 仓库',
-  clickhouseRepositoryHint:
-    '填写本机仓库根目录，例如 /home/user/.m2/repository 或 D:\\maven\\repository。留空时读取用户的 settings.xml，默认使用 ~/.m2/repository。',
-  clickhouseOverride: '已指定 JAR，清空上方路径后才会使用仓库。',
-  clickhouseCheck: '检查驱动',
-  clickhouseLocal: '仅检查本机文件，不连接数据库。',
-  clickhouseReady: '驱动校验通过，已找到 Java。',
-  clickhouseInvalid: '请填写 JAR 文件的完整路径或本机仓库的绝对路径。仓库不支持网址。',
+  clickhouseCheck: '检查 ClickHouse 驱动',
+  oracleJdbcJar: 'Oracle JDBC JAR（ojdbc8）',
+  oracleJdbcJarHint: '安装 Java 8 或更新版本后，只需填写 ojdbc8-23.26.4.0.0.jar 的完整路径。使用 Maven 仓库时请留空。',
+  oracleRepository: 'Oracle 本地 Maven 仓库',
+  oracleCheck: '检查 Oracle 驱动',
   version: '版本',
   opencodeVersion: '支持的 opencode',
   opencodeVersions: (range: string, tested: string) => `${range}（按 ${tested} 测试）`,
@@ -55,7 +59,7 @@ export const SETTINGS_COPY = {
   extraCa: '额外信任的 CA 证书',
   extraCaFile: '从文件读取…',
   extraCaHint:
-    '在内置根证书与系统证书库之外再信任这些 CA：后端访问 GitHub / GitLab 与数据库、git 推送与拉取、内置浏览器打开网站都用它，保存后立即生效；opencode 在下次启动时生效（运行环境页可重启）。粘贴 PEM 格式的证书，可以多张。',
+    '在内置根证书与系统证书库之外再信任这些 CA：后端访问 GitHub / GitLab 与数据库（MySQL / GoldenDB、PostgreSQL / openGauss、SQL Server）、git 推送与拉取、内置浏览器打开网站都用它，保存后立即生效；opencode 在下次启动时生效（运行环境页可重启）。ClickHouse 与 Oracle 的 JDBC 桥接使用 Java 信任库。粘贴 PEM 格式的证书，可以多张。',
   proxy: '代理地址',
   proxyHint:
     '形如 http://proxy.corp.example:8080，不能包含账号密码。留空则使用环境变量 HTTPS_PROXY / HTTP_PROXY / NO_PROXY，内置浏览器跟随系统代理。填写后后端、opencode、git 与内置浏览器都用它。opencode 启动时已有代理的，改动立即生效；从没有代理到有代理（或反过来）要重启 opencode。',

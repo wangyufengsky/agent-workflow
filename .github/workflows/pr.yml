@@ -42,12 +42,22 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm exec playwright install --only-shell chromium --with-deps
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: packages/server/jdbc/oracle-artifacts.json
+      - name: 准备 Oracle JDBC 驱动
+        run: mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8:23.26.4.0.0
+      - run: node scripts/prepare-oracle-jdbc.mjs
       - name: 数据库镜像与集成测试
         run: |
           docker pull mysql:8.4
           docker pull postgres:17.6
           docker pull opengauss/opengauss-server:7.0.0-RC3.B025
           docker pull mcr.microsoft.com/mssql/server:2022-latest
+          docker pull gvenzl/oracle-free:23.26.4-slim-faststart
           pnpm test:int --shard=${{ matrix.shard }}/2
 
   browser:
