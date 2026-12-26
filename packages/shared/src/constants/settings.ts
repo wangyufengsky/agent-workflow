@@ -105,6 +105,17 @@ export const settingsSchema = z.strictObject({
     .trim()
     .regex(/^(?:[A-Za-z]:[\\/]|\/|\\\\)[^\r\n\0]*$/)
     .nullable(),
+  /** null uses the user's Maven repository. */
+  'databases.oracleJdbcJar': z
+    .string()
+    .trim()
+    .regex(/^(?:[A-Za-z]:[\\/]|\/|\\\\)[^\r\n\0]*\.jar$/i)
+    .nullable(),
+  'databases.oracleMavenRepository': z
+    .string()
+    .trim()
+    .regex(/^(?:[A-Za-z]:[\\/]|\/|\\\\)[^\r\n\0]*$/)
+    .nullable(),
   /** No internet here (intranet, D168): opencode starts without what needs it; applies at its next start. */
   'network.offline': z.boolean(),
   /** Operation ids the v1.1 assistant may run without confirmation (write risk only). */
@@ -168,6 +179,8 @@ export const SETTING_DEFAULTS: Settings = {
   'opencode.binaryPath': null,
   'databases.clickhouseJdbcJar': null,
   'databases.clickhouseMavenRepository': null,
+  'databases.oracleJdbcJar': null,
+  'databases.oracleMavenRepository': null,
   'network.offline': false,
   'assistant.alwaysAllow': [],
   'companion.enabled': false,

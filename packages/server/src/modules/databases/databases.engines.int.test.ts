@@ -19,6 +19,7 @@ import {
   DB_IMAGE,
   imageAvailable,
   startOpenGauss,
+  startOracle,
   startPostgres,
   startSqlServer,
   type TestDatabase,
@@ -46,9 +47,15 @@ type Engine = {
   indexes: DbIndex[];
   /** The first two rows of `SELECT id, name, price, created, data FROM items ORDER BY id`. */
   rows: unknown[][];
+  /** Column labels of that query; Oracle folds unquoted names to upper case. */
+  queryColumns?: string[];
+  /** The table name as stored; Oracle folds unquoted names to upper case. */
+  tableName?: string;
+  /** A large integer that must come back as a string, not a rounded JavaScript number. */
+  bigNumber?: { sql: string; expected: unknown[] };
   sleep: string;
   unknownColumn: string;
-  /** A statement the check lets through that writes; the server's read-only transaction stops it. */
+  /** A statement the check lets through that tries to write; the server rejects it. */
   serverRejected?: { sql: string; message: string };
   /** A table whose primary key carries a non-key `INCLUDE` column (PostgreSQL 11+, openGauss). */
   includedColumnTable?: string;
@@ -166,6 +173,56 @@ const ENGINES: Engine[] = [
     sleep: "SELECT 1 WAITFOR DELAY '00:00:05'",
     unknownColumn: "Invalid column name 'nope'",
   },
+  {
+    type: DbType.Oracle,
+    image: DB_IMAGE.oracle,
+    start: startOracle,
+    tlsMode: DbTlsMode.Off,
+    fixture: [
+      `CREATE TABLE ITEMS (
+         ID NUMBER(10) CONSTRAINT PK_ITEMS PRIMARY KEY,
+         NAME VARCHAR2(64) NOT NULL,
+         PRICE NUMBER(10, 2),
+         CREATED DATE,
+         DATA RAW(16)
+       );
+       COMMENT ON TABLE ITEMS IS '商品';
+       COMMENT ON COLUMN ITEMS.NAME IS '名称';
+       CREATE INDEX IDX_NAME ON ITEMS (NAME);
+       INSERT INTO ITEMS (ID, NAME, PRICE, CREATED, DATA) VALUES
+         (1, 'a', 1.50, DATE '2026-01-02', HEXTORAW('0102')), (2, 'b', 2, NULL, NULL), (3, 'c', 3, NULL, NULL),
+         (4, 'd', 4, NULL, NULL), (5, 'e', 5, NULL, NULL);`,
+      'ANALYZE TABLE ITEMS COMPUTE STATISTICS;',
+      `CREATE OR REPLACE FUNCTION BUMP RETURN NUMBER AS
+       BEGIN INSERT INTO ITEMS (ID, NAME) VALUES (99, 'bumped'); RETURN 1; END;
+/`,
+      `CREATE OR REPLACE FUNCTION SLOW_WAIT RETURN NUMBER AS
+       BEGIN DBMS_SESSION.SLEEP(5); RETURN 1; END;
+/`,
+    ],
+    version: /23\.26\.4\.0\.0/,
+    columns: [
+      { name: 'ID', type: 'NUMBER(10)', nullable: false, key: 'PRI' },
+      { name: 'NAME', type: 'VARCHAR2(64)', nullable: false, comment: '名称' },
+      { name: 'PRICE', type: 'NUMBER(10,2)', nullable: true },
+      { name: 'CREATED', type: 'DATE', nullable: true },
+      { name: 'DATA', type: 'RAW(16)', nullable: true },
+    ],
+    indexes: [
+      { name: 'IDX_NAME', columns: ['NAME'], unique: false },
+      { name: 'PK_ITEMS', columns: ['ID'], unique: true },
+    ],
+    queryColumns: ['ID', 'NAME', 'PRICE', 'CREATED', 'DATA'],
+    tableName: 'ITEMS',
+    bigNumber: { sql: 'SELECT 9007199254740993 AS n FROM DUAL', expected: ['9007199254740993'] },
+    rows: [
+      ['1', 'a', '1.5', '2026-01-02 00:00:00', '0x0102'],
+      ['2', 'b', '2', null, null],
+    ],
+    sleep: 'SELECT SLOW_WAIT() FROM DUAL',
+    unknownColumn: 'ORA-00904',
+    serverRejected: { sql: 'SELECT BUMP() FROM DUAL', message: 'ORA-14551' },
+  },
 ];
 
 for (const engine of ENGINES) {
@@ -217,7 +274,8 @@ for (const engine of ENGINES) {
     const call = (name: string, args: Record<string, unknown>) =>
       callTool(mcp, name, { connection: 'shop-db', ...args, __aw_session: session });
 
-    it('清空库名后连接到默认入口，返回实际库名', async () => {
+    // Oracle requires a service name, so there is no default entry to fall back to.
+    it.runIf(engine.type !== DbType.Oracle)('清空库名后连接到默认入口，返回实际库名', async () => {
       expect((await t.call(updateDbConnectionOp, { id: connectionId, database: '' })).status).toBe(200);
       const database = engine.type === DbType.Sqlserver ? 'master' : 'postgres';
       expect((await t.call(testDbConnectionOp, { id: connectionId })).body).toMatchObject({ ok: true, database });
@@ -226,13 +284,13 @@ for (const engine of ENGINES) {
         databases: expect.arrayContaining([database, server.database]),
       });
       expect((await call('db_describe', { database: server.database })).body).toMatchObject({
-        tables: [{ name: 'items' }],
+        tables: [{ name: engine.tableName ?? 'items' }],
       });
       expect(
         (await call('db_query', { database: server.database, sql: 'SELECT id FROM items WHERE id=1' })).body,
       ).toMatchObject({ rows: [[1]] });
       expect((await t.call(dbSchemaOp, { id: connectionId, database: server.database })).body.tables[0]?.name).toBe(
-        'items',
+        engine.tableName ?? 'items',
       );
       expect((await t.call(testDbConnectionOp, { id: connectionId })).body).toMatchObject({ database });
     });
@@ -267,12 +325,12 @@ for (const engine of ENGINES) {
         await t.call(updateDbConnectionOp, { id: connectionId, tlsMode: engine.tlsMode });
       }
       expect((await t.call(dbSchemaOp, { id: connectionId })).body.tables).toEqual([
-        { name: 'items', comment: '商品', rows: 5, columns: engine.columns },
+        { name: engine.tableName ?? 'items', comment: '商品', rows: 5, columns: engine.columns },
       ]);
       expect((await call('db_describe', {})).body).toEqual({
-        tables: [{ name: 'items', comment: '商品', rows: 5 }],
+        tables: [{ name: engine.tableName ?? 'items', comment: '商品', rows: 5 }],
       });
-      expect((await call('db_describe', { table: 'items' })).body).toEqual({
+      expect((await call('db_describe', { table: engine.tableName ?? 'items' })).body).toEqual({
         columns: engine.columns,
         indexes: engine.indexes,
       });
@@ -281,13 +339,14 @@ for (const engine of ENGINES) {
     it('只读查询：值可序列化，按 limit 截断', async () => {
       const sql = 'SELECT id, name, price, created, data FROM items ORDER BY id';
       expect((await call('db_query', { sql, limit: 2 })).body).toMatchObject({
-        columns: ['id', 'name', 'price', 'created', 'data'],
+        columns: engine.queryColumns ?? ['id', 'name', 'price', 'created', 'data'],
         rows: engine.rows,
         truncated: true,
       });
       expect((await call('db_query', { sql })).body).toMatchObject({ truncated: false, rows: { length: 5 } });
-      // BIGINT comes back as a string: it may exceed what JSON numbers hold.
-      expect((await call('db_query', { sql: 'SELECT CAST(5 AS BIGINT) AS n' })).body).toMatchObject({ rows: [['5']] });
+      // A large integer comes back as a string: it may exceed what JSON numbers hold.
+      const big = engine.bigNumber ?? { sql: 'SELECT CAST(5 AS BIGINT) AS n', expected: ['5'] };
+      expect((await call('db_query', { sql: big.sql })).body).toMatchObject({ rows: [big.expected] });
     });
 
     it('拒绝写语句；超时 DB_QUERY_TIMEOUT；SQL 错误 DB_QUERY_FAILED', async () => {
@@ -323,5 +382,91 @@ for (const engine of ENGINES) {
         await server.exec('DROP TABLE tags');
       }
     });
+
+    it.runIf(engine.type === DbType.Oracle)(
+      'Oracle：默认值、NVARCHAR2 长度、时区时间戳、LOB 预览、视图与物化视图去重、尾分号与跨服务限制',
+      async () => {
+        await server.exec(`
+          CREATE TABLE RICH_TYPES (
+            ID NUMBER(10) DEFAULT 1 PRIMARY KEY,
+            LABEL NVARCHAR2(32) DEFAULT N'ok' NOT NULL,
+            TS TIMESTAMP(3),
+            TS_TZ TIMESTAMP(3) WITH TIME ZONE,
+            TS_LTZ TIMESTAMP(3) WITH LOCAL TIME ZONE,
+            NOTE CLOB,
+            PAYLOAD BLOB
+          );
+          CREATE VIEW RICH_VIEW AS SELECT ID, LABEL FROM RICH_TYPES;
+          COMMENT ON TABLE RICH_VIEW IS '视图注释';
+          CREATE MATERIALIZED VIEW RICH_MV AS SELECT ID, LABEL FROM RICH_TYPES;
+          COMMENT ON MATERIALIZED VIEW RICH_MV IS '物化视图注释';
+          CREATE TABLE DROPPED_TMP (ID NUMBER(10));
+          DROP TABLE DROPPED_TMP;
+          INSERT INTO RICH_TYPES (ID, LABEL, TS, TS_TZ, TS_LTZ, NOTE, PAYLOAD) VALUES (
+            1,
+            N'中文',
+            TIMESTAMP '2026-01-02 03:04:05.678',
+            TIMESTAMP '2026-01-02 03:04:05.678 +02:00',
+            TIMESTAMP '2026-01-02 03:04:05.678 +00:00',
+            'long text',
+            UTL_RAW.COPIES(HEXTORAW('AB'), 80)
+          );
+        `);
+        try {
+          const tableList = (await call('db_describe', {})).body.tables as Array<{ name: string; comment?: string }>;
+          expect(tableList.filter((item) => item.name === 'RICH_MV')).toEqual([
+            { name: 'RICH_MV', comment: '物化视图注释' },
+          ]);
+          expect(tableList.filter((item) => item.name === 'RICH_VIEW')).toEqual([
+            { name: 'RICH_VIEW', comment: '视图注释' },
+          ]);
+          expect(tableList.some((item) => item.name.startsWith('BIN$'))).toBe(false);
+
+          const described = (await call('db_describe', { table: 'RICH_TYPES' })).body;
+          expect(described.columns).toMatchObject([
+            { name: 'ID', type: 'NUMBER(10)', nullable: false, key: 'PRI', default: '1' },
+            { name: 'LABEL', type: 'NVARCHAR2(32)', nullable: false, default: "N'ok'" },
+            { name: 'TS', type: 'TIMESTAMP(3)', nullable: true },
+            { name: 'TS_TZ', type: 'TIMESTAMP(3) WITH TIME ZONE', nullable: true },
+            { name: 'TS_LTZ', type: 'TIMESTAMP(3) WITH LOCAL TIME ZONE', nullable: true },
+            { name: 'NOTE', type: 'CLOB', nullable: true },
+            { name: 'PAYLOAD', type: 'BLOB', nullable: true },
+          ]);
+
+          expect(
+            (
+              await call('db_query', {
+                sql: 'SELECT ID, LABEL, TS, TS_TZ, TS_LTZ, NOTE, PAYLOAD FROM RICH_TYPES WHERE ID = 1;',
+              })
+            ).body,
+          ).toMatchObject({
+            rows: [
+              [
+                '1',
+                '中文',
+                '2026-01-02 03:04:05.678',
+                '2026-01-02T01:04:05.678Z',
+                '2026-01-02T03:04:05.678Z',
+                'long text',
+                `0x${'ab'.repeat(64)}…`,
+              ],
+            ],
+          });
+
+          expect((await call('db_describe', { listDatabases: true })).body).toEqual({
+            database: 'FREEPDB1',
+            databases: ['FREEPDB1'],
+          });
+          expect((await call('db_query', { database: 'OTHERPDB', sql: 'SELECT 1 FROM DUAL' })).body).toMatchObject({
+            code: ErrorCode.ValidationFailed,
+          });
+        } finally {
+          await server.exec('DROP MATERIALIZED VIEW RICH_MV;');
+          await server.exec('DROP VIEW RICH_VIEW;');
+          await server.exec('DROP TABLE RICH_TYPES PURGE;');
+          await server.exec('PURGE RECYCLEBIN;');
+        }
+      },
+    );
   });
 }

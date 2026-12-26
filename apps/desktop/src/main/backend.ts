@@ -40,6 +40,9 @@ export async function startBackend(
       AW_CLICKHOUSE_BRIDGE_DIR: app.isPackaged
         ? join(process.resourcesPath, 'clickhouse-bridge')
         : join(app.getAppPath(), '../../packages/server/jdbc/build'),
+      AW_ORACLE_BRIDGE_DIR: app.isPackaged
+        ? join(process.resourcesPath, 'oracle-bridge')
+        : join(app.getAppPath(), '../../packages/server/jdbc/build'),
       AW_MIGRATIONS_DIR: app.isPackaged
         ? join(process.resourcesPath, 'migrations')
         : join(app.getAppPath(), '../../packages/server/migrations'),

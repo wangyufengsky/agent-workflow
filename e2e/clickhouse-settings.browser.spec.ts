@@ -14,10 +14,10 @@ test('ClickHouse 在设置页检查当前仓库，重载后保留目录，指定
     await page.goto('/settings');
     const section = page.locator('summary').filter({ hasText: /^数据库$/ });
     await section.click();
-    const group = page.getByRole('region', { name: '数据库', exact: true });
-    const check = group.getByRole('button', { name: '检查驱动' });
-    const directory = group.getByLabel('ClickHouse 本地 Maven 仓库');
-    const alert = group.getByRole('alert');
+    const form = page.getByRole('form', { name: 'ClickHouse', exact: true });
+    const check = form.getByRole('button', { name: '检查 ClickHouse 驱动' });
+    const directory = form.getByLabel('ClickHouse 本地 Maven 仓库');
+    const alert = form.getByRole('alert');
     const saved = page.waitForResponse(
       (r) => r.request().method() === 'PATCH' && r.url().endsWith('/settings') && r.ok(),
     );
@@ -26,17 +26,17 @@ test('ClickHouse 在设置页检查当前仓库，重载后保留目录，指定
     await expect(alert).toContainText('找不到 ClickHouse 驱动');
     await expect(alert).toContainText(join(root, 'com/clickhouse/clickhouse-jdbc/0.9.8/clickhouse-jdbc-0.9.8-all.jar'));
     await saved;
-    await group.screenshot({ path: 'screenshots/clickhouse/repository-light.png', animations: 'disabled' });
+    await form.screenshot({ path: 'screenshots/clickhouse/repository-light.png', animations: 'disabled' });
     await patchSettings(request, { 'ui.theme': 'default' });
     await page.reload();
     await section.click();
     await expect(directory).toHaveValue(root);
     const path = join(root, 'driver.jar');
-    await group.getByLabel('ClickHouse JDBC JAR').fill(path);
+    await form.getByLabel('ClickHouse JDBC JAR').fill(path);
     await check.click();
     await expect(alert).toContainText(path);
-    await expect(group).toContainText('已指定 JAR');
-    await group.screenshot({ path: 'screenshots/clickhouse/jar-dark.png', animations: 'disabled' });
+    await expect(form).toContainText('已指定 JAR');
+    await form.screenshot({ path: 'screenshots/clickhouse/jar-dark.png', animations: 'disabled' });
   } finally {
     await patchSettings(request, { [jar]: previous[jar], [repo]: previous[repo], 'ui.theme': previous['ui.theme'] });
   }

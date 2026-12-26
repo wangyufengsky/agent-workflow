@@ -37,6 +37,10 @@ The app and its task data run locally. **Local-first does not mean offline infer
 
 Database connections now offer ClickHouse on the JDBC 0.9.8 driver. Use the HTTP(S) port (commonly 8123 / 8443) to test connections, browse tables and columns, and run a single read-only statement with row and time limits. Install Java 8 or newer and provide `clickhouse-jdbc-0.9.8-all.jar`. Under Settings → Databases, specify the file or a local Maven repository and check the driver. Leave both fields empty to detect the local repository automatically. [Driver setup](docs/24-databases.md#clickhouse)
 
+## Oracle data source
+
+Database connections also offer Oracle on the ojdbc8 23.26.4.0.0 JDBC driver (Oracle Database 12.1 or later). Use the service name (for example `FREEPDB1`) as the database, with the default port 1521. Install Java 8 or newer and provide `ojdbc8-23.26.4.0.0.jar`; under Settings → Databases, specify the file or a local Maven repository and check the driver. Schema browsing covers the current schema only, and TLS supports `off` or `verify` only. [Driver setup](docs/24-databases.md#oracle)
+
 ## Workflow permissions and desktop stability (v1.8.6)
 
 Tasks set to Full Access use that choice during planning, execution, and review. Quitting the desktop app stops its managed OpenCode servers. The Start button stays in place once a workflow is selected, and long task titles wrap in lists.

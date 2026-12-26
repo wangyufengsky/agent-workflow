@@ -38,6 +38,8 @@ For a question requiring several dependent schema checks or queries, use `agent-
 | Limiting rows | `LIMIT n` | `LIMIT n` | `TOP n` / `OFFSET … FETCH` |
 | Table structure | `SHOW`, `DESCRIBE` | describe tool (no `DESCRIBE`) | describe tool |
 
+Oracle: quote names with `"name"` (unquoted names fold to upper case), limit rows with `FETCH FIRST n ROWS ONLY`, and use the describe tool. The `database` field is the service name (for example `FREEPDB1`); schema browsing covers the current schema only. All `NUMBER` values come back as strings; `DATE` is `YYYY-MM-DD HH:mm:ss`, `TIMESTAMP` adds milliseconds, and time-zone timestamps are UTC ISO. Only `SELECT` is allowed; `INTO`, `FOR UPDATE` / `FOR SHARE`, `NEXTVAL` and multiple statements are rejected.
+
 ## Reading the values
 
 - `BIGINT` and `DECIMAL` come back as strings; compare them as numbers. SQL Server returns `DECIMAL` as a number, which loses precision beyond 2^53: cast to a string type in SQL when the exact value matters.
@@ -51,6 +53,7 @@ For a question requiring several dependent schema checks or queries, use `agent-
 - `DB_QUERY_TIMEOUT`: narrow it: filter on an indexed column, avoid functions on indexed columns in `WHERE`, select fewer columns, aggregate.
 - `DB_QUERY_FAILED`: read `details.driverMessage` and fix the SQL for the dialect.
 - `DB_CONNECTION_FAILED`: the database is out of reach. Say so; trying the same query again will not help.
+- `DB_ORACLE_DRIVER_UNAVAILABLE` / `DB_CLICKHOUSE_DRIVER_UNAVAILABLE`: the local Java or JDBC driver is missing or invalid. Ask the user to check the driver under Settings → Databases.
 - `CREDENTIAL_LOCKED`: the database password is protected by the master password, not unlocked yet. If you can ask the user, ask them to unlock it at the top of the app; otherwise continue without the database and say so.
 
 ## Personal data

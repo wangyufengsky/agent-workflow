@@ -4,8 +4,8 @@ import { Panel } from '../../components/panel.tsx';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
 import { AboutPanel } from './about-panel.tsx';
 import { AssistantSettings } from './assistant-settings.tsx';
-import { ClickhouseSettings } from './clickhouse-settings.tsx';
 import { CompanionSettings } from './companion-settings.tsx';
+import { DatabaseDriverSettings } from './database-driver-settings.tsx';
 import { ExecutionSettings } from './execution-settings.tsx';
 import { HostingAccountsSettings } from './hosting-accounts.tsx';
 import { NetworkSettings } from './network-settings.tsx';
@@ -67,7 +67,7 @@ export function SettingsPage() {
         <CompanionSettings settings={settings} set={set} />
         <WebsiteSettings settings={settings} set={set} />
         <NetworkSettings settings={settings} set={set} />
-        <ClickhouseSettings settings={settings} set={set} />
+        <DatabaseDriverSettings settings={settings} set={set} />
         <HostingAccountsSettings />
         {update.isError && <ErrorState error={update.error} />}
         <AboutPanel />

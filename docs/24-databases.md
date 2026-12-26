@@ -1,6 +1,6 @@
 # 24 · 更多数据库（v1.2）
 
-项目数据库支持 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB 与 ClickHouse。各类型均支持连接管理、表结构浏览、AI 的只读查询工具（12 §6.9–6.11）和应用助手的 `databases.query`（D07）。
+项目数据库支持 MySQL、PostgreSQL、openGauss / GaussDB、SQL Server、GoldenDB、ClickHouse 与 Oracle。各类型均支持连接管理、表结构浏览、AI 的只读查询工具（12 §6.9–6.11）和应用助手的 `databases.query`（D07）。
 
 决策：D97（驱动选择）、D98（SQL Server 的只读方式）、D99（表结构范围与值的表示），均按保守方案实现，用户 2026-10-22 确认。任务拆分见 [05 · v1.2 更多数据库](05-dev-plan.md#v12--更多数据库)。
 
@@ -35,9 +35,42 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 - 允许单条 `SELECT`、`SHOW`、`DESCRIBE`、`DESC` 或 `EXPLAIN`，拒绝 `INTO` 和 SQL 内的 `SETTINGS`。JDBC 请求发送 `readonly=1`，达到行数上限时关闭连接。应用限制套接字等待时间和桥接进程总运行时间。可在服务器的只读账号配置档中设置 `max_execution_time`，并仅授予业务数据和所需元数据权限。
 - 大整数、定点数、日期时间和复杂值按 JDBC 文本返回，以保留数值精度。密码经子进程标准输入传递。
 
+## Oracle
+
+桌面版需要 Java 8 或更新版本和一个原版 `ojdbc8-23.26.4.0.0.jar`（Oracle Database 12.1 及以上版本）。应用自带 Java 桥接类 `OracleBridge`，每次访问启动一个一次性桥接进程，密码经子进程标准输入传递。
+
+在「设置 → 数据库」中选择一种方式，按回车或移开焦点保存。下一次检查或连接即生效。
+
+| 用法 | Oracle JDBC JAR | Oracle 本地 Maven 仓库 |
+| --- | --- | --- |
+| 直接指定文件 | 如 `/home/user/AI/ojdbc8-23.26.4.0.0.jar` 或 `D:\AI\ojdbc8-23.26.4.0.0.jar` | 忽略 |
+| 指定仓库 | 留空 | 本机仓库根目录，如 `D:\maven\repository`，不接受远程 URL |
+| 自动查找 | 留空 | 留空 |
+
+自动查找读取当前用户的 `~/.m2/settings.xml` 中的 `localRepository`，支持 `${user.home}` 和 `${env.变量名}`。没设时使用 `~/.m2/repository`。程序在仓库下查找 `com/oracle/database/jdbc/ojdbc8/23.26.4.0.0/ojdbc8-23.26.4.0.0.jar`。显式路径出错时直接显示问题，不会改用其他仓库。
+
+「检查驱动」校验 JAR 的大小和 SHA-256、检查桥接类文件并通过 `JAVA_HOME` 或 `PATH` 定位 Java，显示检查的路径。检查不会启动 Java、访问数据库或下载文件。之后在「数据库 → 添加连接」选择 Oracle 并测试连接。
+
+需要用 Maven 预先下载主驱动时，可执行
+
+```sh
+mvn dependency:get -Dtransitive=false -Dartifact=com.oracle.database.jdbc:ojdbc8:23.26.4.0.0
+```
+
+源码运行前用 JDK 运行 `node scripts/prepare-oracle-jdbc.mjs`。脚本编译桥接类。
+
+- 「数据库」字段填写服务名（如 `FREEPDB1`），必填，仅允许字母、数字、下划线、点与连字符（防止 Easy Connect Plus URL 参数注入）；默认端口 1521。连接使用 Easy Connect：非 TLS 为 `jdbc:oracle:thin:@//主机:端口/服务名`，TLS 为 `jdbc:oracle:thin:@tcps://主机:端口/服务名`。单次查询或浏览不能传入不同的服务名切换目标。
+- TLS 仅支持 `off` 或 `verify`：`verify` 用运行桥接的 Java 运行时信任库校验证书链与主机名（`oracle.net.ssl_server_dn_match=true`）。默认使用 JDK 的 `cacerts`（JDK 8 位于 `$JAVA_HOME/jre/lib/security/cacerts`，JDK 9+ 位于 `$JAVA_HOME/lib/security/cacerts`），可用 JVM 属性 `javax.net.ssl.trustStore` 指定（例如经 `JAVA_TOOL_OPTIONS`）。设置 `network.extraCaCerts` 只更新 Node 的默认 CA，不会传给 Java 进程。不支持 `no_verify`、wallet 与双向 TLS。
+- 浏览表结构只显示当前 schema（`SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`）中的表、视图与物化视图；列库只返回当前服务名，不提供跨服务或跨 schema 浏览。
+- 允许单条 `SELECT`，拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括带双引号的 `seq."NEXTVAL"`）与多语句。桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`，写入被 `ORA-01456` 拒绝；含 DML 的查询函数由 Oracle 以 `ORA-14551` 拒绝；含 DDL / commit / rollback 的函数以 `ORA-14552` 拒绝。语句 `setQueryTimeout` 与晚 2 秒的 `oracle.jdbc.ReadTimeout` 共同限制时间，套接字读超时（`SocketTimeoutException`）也按查询超时返回。
+- 测试连接显示的服务器版本来自 JDBC `DatabaseMetaData.getDatabaseProductVersion()`，兼容 Oracle Database 12.1 及以上版本。
+- 所有 `NUMBER` 按 JDBC 文本返回字符串，避免精度丢失；`DATE` 输出 `YYYY-MM-DD HH:mm:ss`，`TIMESTAMP` 输出 `YYYY-MM-DD HH:mm:ss.SSS`，带时区的 `TIMESTAMP` 输出 UTC ISO；`RAW` / `BLOB` 按 `0x…` 十六进制预览（最多 64 字节）；`CLOB` / `NCLOB` 返回字符串。未加引号的标识符与列名按 Oracle 规则折叠为大写。
+- 行数估计取 `ALL_TABLES.NUM_ROWS`，依赖统计信息（`ANALYZE` / `DBMS_STATS`）；未收集统计时不返回。
+- 已知局限：自治事务（`PRAGMA AUTONOMOUS_TRANSACTION`）或带副作用的函数可绕过只读事务，推荐只读账号。
+
 ## 1. 类型与驱动
 
-`DbType`（08 §1）包含六个值，对应的 `DbDriver`（03 §4.2 扩展点）由 `modules/databases/index.ts` 的 `DB_DRIVERS` 注册。service 按连接类型取驱动，并按 SQL 方言做语句检查（§4）。
+`DbType`（08 §1）包含七个值，对应的 `DbDriver`（03 §4.2 扩展点）由 `modules/databases/index.ts` 的 `createDbDrivers` 注册。service 按连接类型取驱动，并按 SQL 方言做语句检查（§4）。
 
 | `DbType` | 界面名称 | 驱动 | 许可 | 体积（安装 / 打进后端包） | SQL 方言 |
 | --- | --- | --- | --- | --- | --- |
@@ -47,6 +80,7 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | `opengauss` | openGauss / GaussDB | gaussdb-node 0.2.2 + gaussdb-cursor 0.2.2（华为云 HuaweiCloudDeveloper 维护的 pg 分支） | MIT | 0.8 MB、15 个包 / 约 0.2 MB | PostgreSQL |
 | `sqlserver` | SQL Server | tedious 20.3.8 | MIT | 70 MB、70 个包（大部分是 Azure 认证用的 `@azure/identity`、`@azure/msal-*`）/ 约 3.1 MB | T-SQL |
 | `clickhouse` | ClickHouse | ClickHouse JDBC 0.9.8 + SLF4J 2.0.17 | Apache-2.0 / MIT | 用户提供 JDBC 主 JAR，安装包包含桥接类和 SLF4J | ClickHouse |
+| `oracle` | Oracle | ojdbc8 23.26.4.0.0（Java 桥接进程） | Oracle Technology Network | 用户提供 JDBC 主 JAR，安装包包含桥接类 | Oracle SQL |
 
 后端由 electron-vite 打成一个文件（`out/main/server.js`），安装包里没有 `node_modules`：上表「打进后端包」是实际增加的体积，`server.js` 从约 3.6 MB 增到 7.1 MB。
 
@@ -65,6 +99,8 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | openGauss / GaussDB | 5432 | GaussDB 的端口通常是 8000；支持 sha256 认证 |
 | SQL Server | 1433 | 只支持 SQL Server 账号登录；没有只读事务（§4.3），建议只读账号 |
 | GoldenDB | 3306 | 端口填计算节点（DBProxy）的端口 |
+| ClickHouse | 8123 | HTTPS 常用 8443；TLS 仅支持 `off` 或 `verify` |
+| Oracle | 1521 | 「数据库」填写服务名（如 `FREEPDB1`），必填；TLS 仅支持 `off` 或 `verify` |
 
 切换类型时，端口还是上一个类型的默认值就跟着换，用户改过的端口不变。
 
@@ -76,13 +112,15 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | `verify` 加密并校验证书 | `ssl: {}` | `ssl: {}` | `encrypt: true` |
 | `no_verify` 加密但不校验证书 | `ssl: { rejectUnauthorized: false }` | `ssl: { rejectUnauthorized: false }` | `encrypt: true, trustServerCertificate: true` |
 
-上表中的驱动使用后端的默认 CA 校验证书链与主机名，包括内置根证书、`NODE_EXTRA_CA_CERTS`、系统证书库与设置 `network.extraCaCerts`（D164）。企业 CA 签发、主机名正确的数据库证书这样就能校验。数据库自己生成的自签名证书（MySQL 默认证书没有主机名，PostgreSQL 镜像的 snakeoil、SQL Server 自动生成的证书）只能用 `no_verify`：传输加密，但不确认对方身份，界面写明可能被中间人冒充。不支持给单个连接附 CA 或只校验证书链、不校验主机名。
+ClickHouse 与 Oracle 走 JDBC 桥接：证书由 Java 运行时信任库校验（默认 `cacerts`，可经 `JAVA_TOOL_OPTIONS` 设置 `javax.net.ssl.trustStore`），不继承后端的信任列表；连接仅支持 `off` 或 `verify`，`no_verify` 在界面禁用、服务层拒绝。
+
+其余 Node 数据库驱动使用后端的默认 CA 校验证书链与主机名，包括内置根证书、`NODE_EXTRA_CA_CERTS`、系统证书库与设置 `network.extraCaCerts`（D164）。企业 CA 签发、主机名正确的数据库证书这样就能校验。数据库自己生成的自签名证书（MySQL 默认证书没有主机名，PostgreSQL 镜像的 snakeoil、SQL Server 自动生成的证书）只能用 `no_verify`：传输加密，但不确认对方身份，界面写明可能被中间人冒充。不支持给单个连接附 CA 或只校验证书链、不校验主机名。
 
 **不支持**：SQL Server 的 Windows / Azure AD 登录与命名实例（需 SQL Browser，请填端口）；PostgreSQL 的 Unix socket；按连接指定 schema（D99）。
 
 ### 初始库与多库浏览
 
-所有类型都可以留空数据库名。测试连接显示实际进入的库。默认入口不可访问时，请填写账号有权访问的库名。
+除 Oracle 外，所有类型都可以留空数据库名。测试连接显示实际进入的库。默认入口不可访问时，请填写账号有权访问的库名。Oracle 的「数据库」是服务名，必填。
 
 | 类型 | 未指定初始库时 | 列库方式 |
 | --- | --- | --- |
@@ -90,6 +128,7 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | MySQL / GoldenDB | 只连服务器，浏览表结构前先选库 | `information_schema.SCHEMATA` |
 | PostgreSQL / openGauss / GaussDB | 应用先连接 `postgres` | `pg_database` 中允许连接且账号有 CONNECT 权限的非模板库 |
 | ClickHouse | 由 JDBC 选择默认库 | `SHOW DATABASES` |
+| Oracle | 服务名必填 | 只返回当前服务名 |
 
 在「浏览表结构」中切换数据库只影响本次浏览。项目关联以连接为单位，已有和新增关联都允许 AI 访问该账号有权访问的库。若只希望开放单个库，请使用只对该库有权限的账号。
 
@@ -101,7 +140,7 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 
 ## 3. 表结构读取
 
-`tables` / `columns` / `indexes` 的范围是**所选库的默认 schema**（D99）：MySQL / GoldenDB / ClickHouse 为当前数据库；PostgreSQL / openGauss 为 `current_schema()`（通常是 `public`，openGauss 中与用户同名的 schema 存在时为它）；SQL Server 为 `SCHEMA_NAME()`（登录用户的默认 schema，通常是 `dbo`）。其他 schema 的表 AI 仍可在 `db_query` 中写全名查询。
+`tables` / `columns` / `indexes` 的范围是**所选库的默认 schema**（D99）：MySQL / GoldenDB / ClickHouse 为当前数据库；PostgreSQL / openGauss 为 `current_schema()`（通常是 `public`，openGauss 中与用户同名的 schema 存在时为它）；SQL Server 为 `SCHEMA_NAME()`（登录用户的默认 schema，通常是 `dbo`）；Oracle 为 `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`。其他 schema 的表 AI 仍可在 `db_query` 中写全名查询。
 
 | | MySQL / GoldenDB | PostgreSQL / openGauss | SQL Server |
 | --- | --- | --- | --- |
@@ -111,6 +150,8 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | 列 | `information_schema.COLUMNS` | `pg_attribute` + `format_type` + `pg_get_expr`（默认值）+ `col_description` | `INFORMATION_SCHEMA.COLUMNS` + `MS_Description`；类型由 `DATA_TYPE` 与长度 / 精度拼成，如 `nvarchar(64)`、`varbinary(max)`、`decimal(10,2)` |
 | `key` | `PRI` / `UNI` / `MUL`（`COLUMN_KEY`） | 只有 `PRI`（主键约束 `pg_constraint.conkey` 里的键列，`INCLUDE` 列不算；不用数组切片 `[0 : n]`，GaussDB 507 把它当语法错误） | 只有 `PRI` |
 | 索引 | `information_schema.STATISTICS` | `pg_index` + `pg_get_indexdef(oid, n)` 逐列，只列前 `indnkeyatts` 个键列、不含 `INCLUDE` 列（表达式索引显示表达式；openGauss 只有 ustore 表的 ubtree 索引支持 `INCLUDE`）；用选择列表里的 `generate_series` 展开，不用 `LATERAL`（openGauss 基于 PostgreSQL 9.2） | `sys.indexes` + `sys.index_columns`（不含 `INCLUDE` 列；堆没有名称，不列） |
+
+Oracle 的表结构来自数据字典：`ALL_OBJECTS`（表、视图、物化视图）+ `ALL_TAB_COMMENTS` + `ALL_TABLES.NUM_ROWS`；列来自 `ALL_TAB_COLUMNS` + `ALL_COL_COMMENTS` + 主键约束（`ALL_CONSTRAINTS` / `ALL_CONS_COLUMNS`），类型由 `DATA_TYPE` 与长度 / 精度拼成，如 `VARCHAR2(64)`、`NUMBER(10,2)`、`RAW(16)`、`TIMESTAMP(3)`；索引来自 `ALL_INDEXES` + `ALL_IND_COLUMNS`。全部限定 `OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`。
 
 主键索引名各不相同：MySQL `PRIMARY`、PostgreSQL `<表>_pkey`、SQL Server 未命名时 `PK__<表>__<哈希>`。
 
@@ -127,6 +168,8 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | ④ 时间 | `MAX_EXECUTION_TIME`（只管 SELECT）+ 稍长的客户端超时 | `SET LOCAL statement_timeout`（服务器中断任何语句，57014） | tedious 的 `requestTimeout`：到时发送 attention，服务器取消该批 |
 | 行数 | 流式读取，读满即关闭连接 | 游标 `read(limit + 1)`：服务器只发出所需的行 | 流式读取，读满即取消请求（TDS attention，服务器停止发送），取消完成后关闭连接（随之回滚）；只读第一个结果集。不能在请求仍在传输时直接关闭连接：tedious 会在回调之外抛错 |
 
+Oracle：语句检查只允许 `SELECT` 开头，另拒绝 `INTO`、`FOR UPDATE` / `FOR SHARE`、`NEXTVAL` / `NEXT VALUE`（包括 `seq."NEXTVAL"`）与多语句（尾随单个分号会被安全移除）；桥接进程在不提交的事务中先执行 `SET TRANSACTION READ ONLY`（写入被 `ORA-01456` 拒绝，查询函数中的 DML 被 `ORA-14551` 拒绝，DDL / 提交 / 回滚被 `ORA-14552` 拒绝），语句 `setQueryTimeout` 与 `oracle.jdbc.ReadTimeout` 限制时间，读满 `limit` 行后刷新输出并退出桥接进程。
+
 三种方言都不允许 `WITH` 开头：MySQL 与 PostgreSQL 允许 `WITH … UPDATE / DELETE`，统一拒绝，模型改写为子查询即可。
 
 ### 4.1 语句检查的词法
@@ -138,6 +181,8 @@ mvn dependency:get -Dtransitive=false -Dartifact=com.clickhouse:clickhouse-jdbc:
 | 字符串与引号标识符 | `'…'` `"…"`（反斜杠转义）、`` `…` `` | `'…'`（反斜杠是普通字符）、`E'…'`（反斜杠转义）、`"…"`、`$tag$…$tag$` | `'…'`、`"…"`、`[…]`（`]]` 表示 `]`），没有反斜杠转义 |
 | 行注释 | `#`、`-- `（后面须有空白） | `--`（`#` 是异或运算符） | `--` |
 | 块注释 | 不嵌套；`/*! */` 会被执行，拒绝 | 可嵌套 | 可嵌套 |
+
+Oracle 方言：`'…'`（双写 `''` 转义，无反斜杠转义）、`"…"`（标识符不允许内嵌双引号，不做 `""` 转义）、替代引号 `q'…'` / `nq'…'`（配对定界符 `[]`、`()`、`{}`、`<>` 或任意单字符）、`--` 行注释与不嵌套的 `/* … */` 块注释。双引号标识符若前面是点号且精确为大写 `NEXTVAL`（如 `seq."NEXTVAL"`），仍按禁止伪列拒绝，其余引号内容照常屏蔽。
 
 行注释在 `\r` 或 `\n` 处结束：比服务器多看到代码只会多拒绝。PostgreSQL 一族有扩展查询协议兜底单条语句，词法只决定能否尽早给出清楚的错误；SQL Server 只有这一道，词法必须与服务器一致（单测覆盖 `[a;b]`、`N'…'`、`-- …\r` 等）。
 
@@ -173,6 +218,8 @@ SQL Server 没有只读事务，也没有「只读会话」开关（`Application
 | 二进制 | `0x…` 十六进制（最多 64 字节） | 同左（`bytea`） | 同左 |
 | 布尔 / JSON / 数组 | `TINYINT` 数字 / 字符串 | 布尔 / 对象 / 数组 | `BIT` 为布尔 |
 
+Oracle：所有 `NUMBER` 按 JDBC 文本返回字符串；`DATE` → `2026-01-02 00:00:00`（毫秒不保留），`TIMESTAMP` → `2026-01-02 00:00:00.000`，带时区的 `TIMESTAMP` → UTC ISO；`RAW` / `BLOB` → `0x…` 十六进制（最多 64 字节）；`CLOB` / `NCLOB` → 字符串。
+
 写 SQL 时的方言差异（AI 从 `db_list_connections` 的 `type` 得知方言；`db_query` 的说明列出每种类型允许的语句；知识问答的首条消息在连接名后标出类型）：
 
 | | MySQL / GoldenDB | PostgreSQL / openGauss | SQL Server |
@@ -180,6 +227,8 @@ SQL Server 没有只读事务，也没有「只读会话」开关（`Application
 | 标识符引号 | `` `name` `` | `"name"`（不加引号时折叠为小写） | `[name]` 或 `"name"` |
 | 限制行数 | `LIMIT n` | `LIMIT n` | `TOP n` / `OFFSET … FETCH` |
 | 查看表结构 | `SHOW` / `DESCRIBE` | 不支持 `DESCRIBE`，用 `db_describe` | 用 `db_describe` |
+
+Oracle：标识符引号为 `"name"`（不加引号时折叠为大写）；限制行数用 `FETCH FIRST n ROWS ONLY`；查看表结构用 `db_describe`。
 
 ## 6. openGauss / GaussDB 的认证（D97 实测）
 
@@ -203,8 +252,10 @@ openGauss 的口令存储方式由 `password_encryption_type` 决定：0 为 md5
 | --- | --- | --- |
 | 单元 | `databases.sql.test.ts` | 三种方言各自的放行与拒绝（引号、注释、美元引号、方括号、不带分号的第二条语句、拒绝表） |
 | 集成 | `databases.int.test.ts` | MySQL 8.4（原有）；GoldenDB 类型的连接指向同一个 MySQL 容器：测试连接、浏览、只读事务拒绝写入的函数 |
-| 集成 | `databases.engines.int.test.ts` | PostgreSQL 17.6、openGauss 7（只用 sha256 认证）、SQL Server 2022，表驱动的同一组用例：测试连接与版本、浏览表结构（注释、行数、列、主键）、`db_describe` 的列与索引、值的 JSON 表示、`limit` 截断、写语句被拒绝（PostgreSQL 一族另测会写入的函数被只读事务拒绝）、超时、SQL 错误 |
+| 集成 | `databases.engines.int.test.ts` | PostgreSQL 17.6、openGauss 7（只用 sha256 认证）、SQL Server 2022、Oracle Free 23.26.4，表驱动的同一组用例：测试连接与版本、浏览表结构（注释、行数、列、主键）、`db_describe` 的列与索引、值的 JSON 表示、`limit` 截断、写语句被拒绝（PostgreSQL 一族另测会写入的函数被只读事务拒绝，Oracle 另测查询中的写函数被服务器拒绝）、超时、SQL 错误 |
+| 集成 | `drivers/oracle.int.test.ts` | 无需 Docker：Oracle 服务名必填、`no_verify` 被拒绝、已有连接切到 Oracle 时同样校验 |
 | E2E | `pro-databases.browser.spec.ts`（J21） | 浏览器：添加 PostgreSQL 连接（切换类型后端口变为 5432）→ 不填库名，测试连接显示版本和实际库 → 切到业务库浏览表结构并切回 → 关联项目 → 知识问答勾选数据库，研究员（FakeOpencode）调用 `db_query` 并引用 → 打开引用看到在 PostgreSQL 上重新执行的行 |
+| E2E | `oracle-form.browser.spec.ts` | 浏览器：切换到 Oracle 后端口变为 1521、服务名必填、TLS 禁用 `no_verify`；不需要真实 Oracle 服务器 |
 
 容器镜像需要先拉取：
 
@@ -213,9 +264,10 @@ docker pull mysql:8.4
 docker pull postgres:17.6
 docker pull opengauss/opengauss-server:7.0.0-RC3.B025
 docker pull mcr.microsoft.com/mssql/server:2022-latest
+docker pull gvenzl/oracle-free:23.26.4-slim-faststart
 ```
 
-MySQL 为必需（`pnpm verify`，与原来相同）。另外三个镜像没有拉取时，对应的集成测试与 J21 跳过并打印需要执行的 `docker pull`；SQL Server 镜像只有 amd64，Apple 芯片上经 Rosetta 运行（Docker Desktop 默认开启），启动较慢。CI（手动运行）在 Ubuntu 上拉取全部四个镜像；Windows 与 macOS runner 不能运行 Linux 容器，排除两个数据库集成测试文件（17 §4.1）。
+MySQL 为必需（`pnpm verify`，与原来相同）。另外四个镜像没有拉取时，对应的集成测试与 J21 跳过并打印需要执行的 `docker pull`；SQL Server 镜像只有 amd64，Apple 芯片上经 Rosetta 运行（Docker Desktop 默认开启），启动较慢。Oracle 集成测试还需要 Java 8 或更新版本与已编译的桥接类（`node scripts/prepare-oracle-jdbc.mjs`），并从本机 Maven 仓库或设置中提供 `ojdbc8-23.26.4.0.0.jar`。CI 在 Linux 上拉取全部五个镜像并安装 Java，通过 Maven `dependency:get` 下载驱动并缓存 `~/.m2/repository`；Windows 与 macOS runner 不能运行 Linux 容器，排除两个数据库集成测试文件（17 §4.1）。
 
 ## 8. 不做与已知限制
 
@@ -223,6 +275,7 @@ MySQL 为必需（`pnpm verify`，与原来相同）。另外三个镜像没有�
 - GaussDB（华为云的集中式与分布式版本）没有在测试里验证，只验证了 openGauss 7；两者的认证与系统表相同，但 SQL 语法有差别：2026-10-26 内网 GaussDB Kernel 507 实测数组切片 `[0 : n]` 报语法错误，openGauss 7 接受。
 - 只浏览默认 schema（D99）。
 - SQL Server：只支持 SQL Server 账号；`DECIMAL` 为数字（§5）；只读依赖拒绝表与回滚（§4.3）。
+- Oracle：需要 Java 与用户提供的 ojdbc8；只浏览当前 schema 与当前服务；TLS 不支持 `no_verify`、wallet 与双向 TLS；自治事务或带副作用的函数可绕过只读事务，建议只读账号。
 - 不做写操作（D07 不变）。
 
 ## 数据库分析员调查

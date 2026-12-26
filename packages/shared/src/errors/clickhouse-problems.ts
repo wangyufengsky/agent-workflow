@@ -1,13 +1,5 @@
-import { z } from 'zod';
+import { JdbcDriverProblem, jdbcDriverProblemSchema } from './jdbc-problems.ts';
 
-export const ClickhouseProblem = {
-  Missing: 'MISSING',
-  Mismatch: 'MISMATCH',
-  Path: 'PATH',
-  Read: 'READ',
-  Settings: 'SETTINGS',
-  Bridge: 'BRIDGE',
-  Java: 'JAVA',
-} as const;
-export type ClickhouseProblem = (typeof ClickhouseProblem)[keyof typeof ClickhouseProblem];
-export const clickhouseProblemSchema = z.enum(ClickhouseProblem);
+export const ClickhouseProblem = JdbcDriverProblem;
+export type ClickhouseProblem = JdbcDriverProblem;
+export const clickhouseProblemSchema = jdbcDriverProblemSchema;
