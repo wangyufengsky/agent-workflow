@@ -152,7 +152,7 @@
 
 ### 3.3 FTS5 统一全文检索
 
-沿用 [FTS5](../packages/server/src/core/db/fts.ts) 与[搜索模块](../packages/server/src/modules/search/index.ts)。工作志、待办、笔记和报告沿用 `workbench_journals_fts`、`workbench_todos_fts`、`workbench_notes_fts`、`workbench_reports_fts` 和增删改触发器。长词走 trigram，查询含短于三个字符的词时直接做子串匹配，保证「退款」「周报」可搜。工作台和全局 `⌘K` 按类型返回命中统计及摘要。
+沿用 [FTS5](../packages/server/src/core/db/fts.ts) 与[搜索模块](../packages/server/src/modules/search/index.ts)。工作志、待办、笔记和报告沿用 `workbench_journals_fts`、`workbench_todos_fts`、`workbench_notes_fts`、`workbench_reports_fts` 和增删改触发器。长词走 trigram，查询含短于三个字符的词时直接做子串匹配，保证「退款」「周报」可搜。工作台和全局 `⌘K` 逐条展示命中摘要，按原 ID 打开笔记、待办和报告，按日期打开工作志。待办顺延后重新读取实际日期，删除后提示失效。工作台搜索打开记录后，后退回到原搜索词和结果列表。
 
 ### 3.4 Markdown 导出规范（方案 A）
 

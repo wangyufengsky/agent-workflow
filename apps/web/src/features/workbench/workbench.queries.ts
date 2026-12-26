@@ -106,6 +106,7 @@ export const workbenchSearchQuery = (q: string) =>
   queryOptions({
     queryKey: queryKeys.workbenchSearch(q),
     queryFn: () => callOperation(searchWorkbenchOp, { q }),
+    select: ({ notes, todos, journals, reports }) => [...notes, ...todos, ...journals, ...reports],
     enabled: q.trim().length > 0,
   });
 

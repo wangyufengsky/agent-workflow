@@ -13,7 +13,7 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
-import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
+import { DEVELOPMENT_COPY as C, workspaceKindLabel } from '../../copy/development.ts';
 import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
 import { ACTIVITY_COPY } from '../../copy/workspace-activity.ts';
 import { conversationsQuery } from './assistant.queries.ts';
@@ -91,7 +91,7 @@ function WorkspaceEnvironment({
   };
   const w = c.workspace;
   const live = useQuery(changesQuery(c));
-  const kind = w.kind === Kind.Isolated ? C.isolated : C.currentDirectory;
+  const kind = workspaceKindLabel(w.kind);
   const ready = w.status === Status.Ready;
   const blocked = !w.trusted && w.configSources.length > 0;
   const branch = ready && live.data && !live.isError ? (live.data.branch ?? C.detached) : undefined;

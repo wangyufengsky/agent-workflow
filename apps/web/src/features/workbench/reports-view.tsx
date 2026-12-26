@@ -12,6 +12,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
+import { useSourceAnchor } from '../assistant/source-location.ts';
 import { ActionMenu } from './action-menu.tsx';
 import { EditFailure } from './edit-failure.tsx';
 import type { Redraft } from './report-generation.tsx';
@@ -29,6 +30,7 @@ import {
   workbenchReportsQuery,
 } from './workbench.queries.ts';
 import { stripMarkdownToPlain } from './workbench-date.ts';
+import { recordAnchor } from './workbench-link.tsx';
 
 export type ReportSelection = { kind: WorkbenchReportKind | undefined; id: string | null };
 type EditorProps = {
@@ -56,6 +58,7 @@ function ReportResults({ selection, onSelect, reports, ...editorProps }: Props &
   const [firstId, setFirstId] = useState(() => reports[0]?.id);
   const id = selection.id ?? (reports.some((r) => r.id === firstId) ? firstId : reports[0]?.id) ?? null;
   if (!selection.id && id && id !== firstId) setFirstId(id);
+  const anchor = useSourceAnchor(recordAnchor('report', id ?? ''));
   const match = reports.find((r) => r.id === id);
   const { report: current, error } = useWorkbenchReport(id, match);
   const displayedReports = current && !match ? [current, ...reports] : reports;
@@ -88,6 +91,7 @@ function ReportResults({ selection, onSelect, reports, ...editorProps }: Props &
           {displayedReports.map((r) => (
             <button
               key={r.id}
+              ref={r.id === id ? anchor : null}
               type="button"
               className={`${styles.listRow} ${current?.id === r.id ? styles.listRowActive : ''}`}
               aria-pressed={current?.id === r.id}

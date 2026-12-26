@@ -1,6 +1,7 @@
 import {
   API_PREFIX,
   AttemptKind,
+  DevelopmentWorkspaceStatus,
   isDesignAttemptKind,
   type ServerEvent,
   ServerEventType,
@@ -115,6 +116,9 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.SessionTimersUpdated:
       return qc.invalidateQueries({ queryKey: queryKeys.sessionTimers });
     case ServerEventType.AssistantUpdated:
+      // 其他窗口也可以释放目录。让仍在编辑的表单保留选择并及时提示改选。
+      if (event.data.workspace?.status === DevelopmentWorkspaceStatus.Released)
+        void refreshServerQueries(qc, queryKeys.developmentWorkspaces(event.data.workspace.projectId));
       void refreshCollaborations(qc, 'conversation', event.data.id);
       if (!event.data.busy) void qc.invalidateQueries({ queryKey: ['file-index', event.data.id] });
       await Promise.all([

@@ -28,6 +28,7 @@ import type { z } from 'zod';
 import { callOperation } from '../../api/client.ts';
 import { queryKeys } from '../../api/query-keys.ts';
 import { refreshServerQueries } from '../../api/refresh-server-queries.ts';
+import { useDeckPages } from '../assistant/work-position.ts';
 
 const FIRST_PAGE = '';
 
@@ -82,7 +83,14 @@ export const useInsertSlide = () =>
 export const useMoveSlide = () =>
   useDeckMutation((input: Input<typeof moveSlideOp>) => callOperation(moveSlideOp, input));
 export const useDeleteSlide = () =>
-  useDeckMutation((input: Input<typeof deleteSlideOp>) => callOperation(deleteSlideOp, input));
+  useDeckMutation(async (input: Input<typeof deleteSlideOp>) => {
+    const position = useDeckPages.getState()[input.id];
+    const deck = await callOperation(deleteSlideOp, input);
+    // 回执可能晚于返回分屏或重新打开历史引用，只清掉发起删除时的选择。
+    if (position?.slideId === input.slideId && useDeckPages.getState()[input.id] === position)
+      useDeckPages.setState(({ [input.id]: _removed, ...rest }) => rest, true);
+    return deck;
+  });
 export const useStopDeck = () => useDeckMutation((id: string) => callOperation(stopDeckOp, { id }));
 
 export function useDeleteDeck() {

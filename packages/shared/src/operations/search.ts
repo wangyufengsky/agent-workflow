@@ -5,7 +5,7 @@ import { defineOperationContract } from './define.ts';
 export const unifiedSearchOp = defineOperationContract({
   id: 'search.unified',
   title: 'op.search.unified',
-  description: 'Search assistant memories, knowledge Q&A, and project design sections using SQLite FTS5',
+  description: 'Search memories, Q&A turns, design sections, PPT page titles and task step titles',
   input: unifiedSearchQuerySchema,
   output: unifiedSearchResponseSchema,
   risk: OperationRisk.Read,

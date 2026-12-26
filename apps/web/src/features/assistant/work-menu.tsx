@@ -4,9 +4,19 @@ import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import styles from './session-rail.module.css';
 import { useOpenWork, useVisitWorkOwner, type Work, workSelection } from './work-navigation.ts';
-import { addWorkReference, revealConversation } from './workspace-state.ts';
+import { addWorkReference, revealConversation, type WorkSelection } from './workspace-state.ts';
 
-export function WorkMenu({ item, onVisit, compact }: { item: Work; onVisit?: () => void; compact?: boolean }) {
+export function WorkMenu({
+  item,
+  onVisit,
+  compact,
+  selection,
+}: {
+  item: Work;
+  selection?: WorkSelection;
+  onVisit?: () => void;
+  compact?: boolean;
+}) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
   const open = useOpenWork();
@@ -16,7 +26,7 @@ export function WorkMenu({ item, onVisit, compact }: { item: Work; onVisit?: () 
     const ui = useUiStore.getState();
     menu.current?.hidePopover();
     onVisit?.();
-    addWorkReference(conversationId, workSelection(item));
+    addWorkReference(conversationId, selection ?? workSelection(item));
     if (ui.assistantOpen && (ui.assistantRecipient?.id ?? ui.activeConversationId) === conversationId) {
       useUiStore.setState({ assistantRecipient: { id: conversationId } });
       return;
@@ -40,7 +50,7 @@ export function WorkMenu({ item, onVisit, compact }: { item: Work; onVisit?: () 
           onClick={() => {
             menu.current?.hidePopover();
             onVisit?.();
-            open(item, { beside: true });
+            open(item, { beside: true, position: selection?.ref });
           }}
         >
           {C.beside}

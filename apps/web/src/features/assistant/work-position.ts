@@ -1,7 +1,12 @@
+import { create } from 'zustand';
 import { NodeTab } from '../task-detail/node-tab.ts';
 
-// 只保留普通往返的位置。带定位的显式链接直接交给原页面。
-export const deckPages = new Map<string, string>();
+// 每次选页保留独立的位置，区分从历史重新打开同一页和仍停在原页。
+export const useDeckPages = create<Record<string, { slideId: string }>>(() => ({}));
+export function rememberDeckPage(id: string, slideId: string) {
+  useDeckPages.setState({ [id]: { slideId } });
+}
+
 export const knowledgePositions = new Map<string, { turn: string; cite?: number | undefined }>();
 export const taskSteps = new Map<string, { node: string; open?: boolean | undefined; tab?: NodeTab | undefined }>();
 

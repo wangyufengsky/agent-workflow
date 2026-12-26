@@ -130,7 +130,6 @@ export const DEV_COPY = {
   toolDiff: '代码变更',
   toolSnippet: '内容片段',
   runningTodo: (text: string, done: number, total: number) => `执行中：${text}（${done}/${total}）`,
-  diffSourceWorkspace: '直接开发工作区',
   diffSourceProject: '项目仓库 Diff',
   diffAutoOpen: '自动弹出',
   diffManualOpen: '仅手动',

@@ -5,17 +5,18 @@ import { useLayoutEffect, useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
+import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
-import { deckPages } from '../assistant/work-position.ts';
+import { rememberDeckPage } from '../assistant/work-position.ts';
 import { ModelPicker } from '../knowledge/model-picker.tsx';
 import { useSettings } from '../settings/settings.queries.ts';
 import { AiRecord } from './ai-record.tsx';
 import { DeckHeader } from './deck-header.tsx';
 import { OutlineEditor } from './outline-editor.tsx';
 import styles from './ppt.module.css';
-import { deckQuery } from './ppt.queries.ts';
+import { deckQuery, useDeleteSlide } from './ppt.queries.ts';
 import { RunBanner } from './run-banner.tsx';
 import { SlidesStage } from './slides-stage.tsx';
 
@@ -27,16 +28,20 @@ export function PptDeckPage() {
   const { slide, details } = route.useSearch();
   const settings = useSettings();
   const deck = useQuery(deckQuery(deckId));
-  const page = deck.data?.slides.find((s) => s.id === slide) ?? deck.data?.slides[0];
+  // 删除广播可能先于回执卸载编辑区，删除操作由仍在当前文稿的页面持有。
+  const remove = useDeleteSlide();
+  const page = slide ? deck.data?.slides.find((s) => s.id === slide) : deck.data?.slides[0];
+  const pageId = page?.id;
   useLayoutEffect(() => {
-    if (page) deckPages.set(deckId, page.id);
-  }, [deckId, page]);
+    if (pageId) rememberDeckPage(deckId, pageId);
+  }, [deckId, pageId]);
   const latestModel = deck.data?.runs.at(-1)?.model;
   // The next AI work keeps the model of the one before unless the user picks another (like knowledge, D67 ④).
   const [chosenModel, setModel] = useState<string | null | undefined>(undefined);
   const model = chosenModel === undefined ? (latestModel ?? settings['ai.defaultModel']) : chosenModel;
 
-  if (deck.isPending) return <p className="hint page">{COMMON_COPY.loading}</p>;
+  const deleting = remove.isPending && remove.variables.id === deckId && remove.variables.slideId === slide;
+  if (deck.isPending || (deleting && !page)) return <p className="hint page">{COMMON_COPY.loading}</p>;
   if (deck.isError) {
     return (
       <div className="page narrow">
@@ -45,6 +50,18 @@ export function PptDeckPage() {
     );
   }
   const d = deck.data;
+  if (slide && !page)
+    return (
+      <div className="page narrow">
+        <p role="alert">{COLLABORATION_COPY.missingSlide}</p>
+        <div className="row">
+          <CollaborationOrigin kind="deck" id={deckId} />
+          <Link className="btn sm" to={ROUTES.pptDeck} params={{ deckId }} search={{}}>
+            {MATERIALS_COPY.fullDeck}
+          </Link>
+        </div>
+      </div>
+    );
   const artifactSources = d.materials.filter((material) => material.kind === DeckMaterialKind.Artifact);
   const detailed = details === true;
   // A new outline from the AI replaces the draft being edited.
@@ -88,7 +105,7 @@ export function PptDeckPage() {
         <ModelPicker value={model} projectId={d.project === null ? null : d.project.id} onChange={setModel} />
       </div>
       {d.outlineConfirmed ? (
-        <SlidesStage deck={d} selectedId={page?.id} model={model} />
+        <SlidesStage deck={d} selectedId={pageId} model={model} remove={remove} />
       ) : (
         <OutlineEditor key={outlineVersion ?? 'none'} deck={d} model={model} />
       )}

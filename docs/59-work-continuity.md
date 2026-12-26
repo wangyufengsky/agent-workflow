@@ -146,11 +146,13 @@
 
 | 意图 | 实现 |
 | --- | --- |
-| 打开工作或在旁边看 | 复用 [useOpenWork](../apps/web/src/features/assistant/work-navigation.ts) 和 `openCollaboration`，指定的 PPT 页、问答轮次和任务节点优先于上次阅读位置 |
+| 打开工作或在旁边看 | 复用 [useOpenWork](../apps/web/src/features/assistant/work-navigation.ts) 和 `openCollaboration`，指定的 PPT 页、问答轮次和任务节点优先于上次阅读位置。主动删除仍在看的 PPT 页后回到该文稿，已改选其他页时保留新选择。重新打开已删除页的历史引用时保留失效提示。返回讨论时若已在分屏继续输入，迟到的消息只定位，不夺走编辑焦点 |
 | 看子工作区变更或终端 | [工作区对话框](../apps/web/src/features/assistant/development-workspaces.tsx)复用[工作区活动](../apps/web/src/features/assistant/workspace-activity.tsx)的 [originalSession](../apps/web/src/features/assistant/reading-position.ts) 处理，路由和面板指向同一持有者。旧委派链接仍回父会话看过程 |
 | 打开个人记录 | 复用 PR 3、4 的定位方法，在已有 `/workbench` 上按 ID 打开笔记、报告或待办。顺延后读实际日期，工作志按日期。目标已删时明确提示，保留返回路径 |
 
 [工作区列表](../packages/server/src/modules/assistant/assistant.workspaces.ts)顶层描述主目录，`items` 只列隔离目录。[代码来源选择器](../apps/web/src/features/projects/code-source.tsx)统一计算显示与请求。用户在同项目的明确选择优先。当前直接开发会话显示主目录和分支，保留绑定的 `workspaceId`。独立页面选择主目录传 `main: true`。隔离目录传原 ID，失效时明确改选。加载失败与目录失效分别显示。
+
+[统一搜索](../packages/server/src/modules/search/search.service.ts)按标题返回 PPT 页和任务节点，问答保留具体轮次。工作台历史只记录所选对象，打开待办时重新读取实际日期。搜索有多个异步来源时，保持高亮项可见。新增命中和位置变化不能替换回车目标。指定项目的独立 PPT 页等项目和关联资料核对完成，失效后可改选，不清空用户输入。
 
 **删除**对话框自行拼接的子会话地址、面板重复定位、把隔离目录列表当成全部来源的判断，以及目标不明确时自动改选首项的路径。保留原工作区校验和历史链接语义。
 
@@ -158,7 +160,7 @@
 | --- | --- |
 | 09 · P2 | 主目录 Build 发起知识问答，核对可用标签、分支、实际工作区 ID 和答案证据。两目录放不同样本，改选后读对内容，隔离目录释放后不静默转到主目录。 |
 | 10 · P2 | 在隔离子目录单独改一个文件。两个入口都直达该文件差异，终端到实际持有者。普通委派链接仍回父会话。 |
-| 5A | 从搜索与历史引用打开具体页、节点、已顺延待办与周报。后退、返回原讨论及目标已删除时均不误选其他记录。 |
+| 5A | 从搜索与历史引用打开具体页、节点、已顺延待办与周报。后退、返回原讨论及目标已删除时均不误选其他记录。主动删除与后台刷新交错、等待删除期间改选下一页时，核对实际页 ID 和返回位置。 |
 
 扩展[协作资料](../e2e/collaboration-materials.browser.spec.ts)、[工作区活动](../e2e/assistant-workspace-activity.browser.spec.ts)与[统一导航](../e2e/unified-navigation.browser.spec.ts)，用真实临时 Git 目录核对内容。
 

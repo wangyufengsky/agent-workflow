@@ -12,13 +12,12 @@ import { EditFailure } from './edit-failure.tsx';
 import { createWorkbenchEditor } from './use-workbench-editor.ts';
 import styles from './workbench.module.css';
 import { useDeleteNote, useSaveNote, workbenchNotesQuery, workbenchSearchQuery } from './workbench.queries.ts';
-import { recordAnchor } from './workbench-link.tsx';
+import { recordAnchor, useOpenWorkbenchRecord } from './workbench-link.tsx';
 
 type Props = {
   selectedNoteId: string | null;
   onSelectNote(id: string | null): void;
-  onJumpToday(date?: string): void;
-  onJumpReport(reportId: string): void;
+  initialQuery: string;
   onExtractMemory(note: WorkbenchNoteDTO): void;
 };
 
@@ -26,17 +25,16 @@ type NoteInput = Pick<WorkbenchNoteDTO, 'title' | 'content'> &
   Partial<Pick<WorkbenchNoteDTO, 'tags' | 'pinned' | 'projectId'>>;
 const useNoteEditor = createWorkbenchEditor<WorkbenchNoteDTO, NoteInput>();
 
-export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpReport, onExtractMemory }: Props) {
-  const [query, setQuery] = useState('');
+export function NotesView({ selectedNoteId, onSelectNote, initialQuery, onExtractMemory }: Props) {
+  const [query, setQuery] = useState(initialQuery);
+  const openRecord = useOpenWorkbenchRecord();
   const { data: notes = [] } = useQuery(workbenchNotesQuery());
   const { data: projects = [] } = useQuery(projectsQuery);
-  const { data: searchRes } = useQuery(workbenchSearchQuery(query));
+  const { data: hits, error: searchError } = useQuery(workbenchSearchQuery(query));
   const saveNote = useSaveNote();
   const deleteNote = useDeleteNote();
-  const shownNotes =
-    query.trim().length > 0 && searchRes ? notes.filter((n) => searchRes.notes.some((hit) => hit.id === n.id)) : notes;
-
-  const current = (selectedNoteId === null ? shownNotes[0] : notes.find((n) => n.id === selectedNoteId)) ?? null;
+  const current =
+    selectedNoteId === null ? (query.trim() ? null : notes[0]) : notes.find((n) => n.id === selectedNoteId);
   const anchor = useSourceAnchor(recordAnchor('note', current?.id ?? ''));
   const editor = useNoteEditor(current?.id ?? '', current ?? undefined, (value, updatedAt) =>
     saveNote.mutateAsync({ ...value, id: current?.id, updatedAt }),
@@ -54,11 +52,6 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
   }
 
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
-  const hasCrossHits =
-    query.trim().length > 0 &&
-    searchRes &&
-    (searchRes.journals.length > 0 || searchRes.todos.length > 0 || searchRes.reports.length > 0);
-
   return (
     <div className={styles.splitPane}>
       <div className={styles.listCol}>
@@ -74,48 +67,34 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
             {query && <IconButton icon="x" label={C.cancel} onClick={() => setQuery('')} />}
           </div>
         </div>
-        {hasCrossHits && searchRes && (
-          <div className={styles.crossHits}>
-            <span>{C.otherHits}</span>
-            {searchRes.journals.length > 0 && (
-              <button
-                type="button"
-                className={styles.crossLink}
-                onClick={() => onJumpToday(searchRes.journals[0]?.date ?? undefined)}
-              >
-                {C.hitJournal(searchRes.journals.length)}
-              </button>
-            )}
-            {searchRes.todos.length > 0 && (
-              <button
-                type="button"
-                className={styles.crossLink}
-                onClick={() => onJumpToday(searchRes.todos[0]?.date ?? undefined)}
-              >
-                {C.hitTodo(searchRes.todos.length)}
-              </button>
-            )}
-            {searchRes.reports.length > 0 && (
-              <button
-                type="button"
-                className={styles.crossLink}
-                onClick={() => {
-                  const first = searchRes.reports[0];
-                  if (first) onJumpReport(first.id);
-                }}
-              >
-                {C.hitReport(searchRes.reports.length)}
-              </button>
-            )}
-          </div>
-        )}
         <div className={styles.listScroll}>
-          {shownNotes.length === 0 ? (
+          {query.trim() ? (
+            searchError ? (
+              <ErrorState error={searchError} />
+            ) : hits?.length === 0 ? (
+              <p className="hint">{C.noMatches}</p>
+            ) : (
+              hits?.map((hit) => (
+                <button
+                  type="button"
+                  className={styles.listRow}
+                  key={hit.kind + '-' + hit.id}
+                  onClick={() => void openRecord(hit, query)}
+                >
+                  <span className={styles.listRowTitle}>{hit.title || hit.snippet}</span>
+                  <span className={styles.listRowSub}>
+                    {C.recordKind[hit.kind]} {hit.kind !== 'journal' && hit.date}
+                    {hit.title && hit.snippet !== hit.title && ' · ' + hit.snippet}
+                  </span>
+                </button>
+              ))
+            )
+          ) : notes.length === 0 ? (
             <p className="hint" style={{ padding: '20px 14px' }}>
               {C.noNotes}
             </p>
           ) : (
-            shownNotes.map((n) => (
+            notes.map((n) => (
               <button
                 key={n.id}
                 type="button"
@@ -216,7 +195,7 @@ export function NotesView({ selectedNoteId, onSelectNote, onJumpToday, onJumpRep
           </>
         ) : (
           <div className={styles.detailScroll}>
-            <p className="hint">{C.noNotes}</p>
+            <p className="hint">{hits?.length ? C.chooseRecord : C.noNotes}</p>
           </div>
         )}
       </div>

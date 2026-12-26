@@ -7,13 +7,16 @@ import {
   KnowledgeTurnStatus,
   TASK_DISPLAY_GROUP,
   TaskStatus,
+  type WorkReference,
 } from '@aw/shared';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { TASK_COPY, TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
+import { NodeTab } from '../task-detail/node-tab.ts';
 import { locateMessage } from './reading-position.ts';
+import { rememberDeckPage } from './work-position.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 export const groups = ['waiting', 'active', 'ended'] as const;
@@ -119,9 +122,24 @@ export function kindOf(item: CollaborationDTO) {
   if (item.kind === 'specialist') return 'delegation';
   return item.kind === 'knowledge_conversation' ? 'knowledge' : item.kind;
 }
-export function openCollaboration(item: CollaborationDTO, inboxId?: string) {
+export function openCollaboration(item: CollaborationDTO, inboxId?: string, position?: WorkReference) {
   if (item.kind === 'specialist') return locateMessage(item.conversationId, String(item.seq), true);
-  if (item.kind === 'task')
-    return openWorkspaceTab(item.conversationId, { kind: 'task', id: item.id, title: item.title, inboxId });
-  openWorkspaceTab(item.conversationId, { kind: kindOf(item), id: item.id, title: item.title });
+  const { id, title, conversationId } = item;
+  if (item.kind === 'task') {
+    const nodeId = position?.kind === 'task' ? position.nodeId : undefined;
+    const node = nodeId ? { id: nodeId, tab: NodeTab.Process } : undefined;
+    return openWorkspaceTab(conversationId, { kind: 'task', id, title, node, inboxId: node ? undefined : inboxId });
+  }
+  if (position?.kind === 'deck' && position.slideId) {
+    rememberDeckPage(id, position.slideId);
+    return openWorkspaceTab(conversationId, { kind: 'deck', id, title, scroll: { left: 0, top: 0 } });
+  }
+  if (position?.kind === 'knowledge_conversation' && position.turnId)
+    return openWorkspaceTab(conversationId, {
+      kind: 'knowledge',
+      id,
+      title,
+      citation: { turn: position.turnId, cite: position.cite },
+    });
+  openWorkspaceTab(conversationId, { kind: kindOf(item), id, title });
 }

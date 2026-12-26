@@ -10,7 +10,7 @@ import {
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ROUTE_IDS, ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -18,18 +18,19 @@ import { Icon } from '../../components/icon.tsx';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { MATERIALS_COPY } from '../../copy/collaboration-materials.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { DEVELOPMENT_COPY } from '../../copy/development.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { KNOWLEDGE_COPY as C } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { ResultDetails } from '../assistant/result-details.tsx';
 import { SourceEntry } from '../assistant/source-entry.tsx';
-import { useSourceAnchor } from '../assistant/source-location.ts';
+import { useSourceAnchor, useSourceVisit } from '../assistant/source-location.ts';
 import { knowledgePositions } from '../assistant/work-position.ts';
 import { useTabScroll } from '../assistant/workspace-state.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
-import { type CodeChoice, CodeSourcePicker, codeSource, WorkspaceSource } from '../projects/code-source.tsx';
+import { type CodeChoice, CodeSourcePicker, useCodeSource, WorkspaceSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { rolesQuery } from '../tasks/tasks.queries.ts';
@@ -97,10 +98,12 @@ function TopBar({
 
 /** First screen (18 §2.1): the project, the question box with its sources, and example questions. */
 export function KnowledgeWelcomePage() {
-  const projects = useQuery(projectsQuery).data ?? [];
+  const { data: projects = [], isSuccess: loaded } = useQuery(projectsQuery);
   const search = welcomeRoute.useSearch();
   const navigate = useNavigate();
-  const projectId = projects.some((p) => p.id === search.projectId) ? search.projectId : projects[0]?.id;
+  const projectId =
+    search.projectId === undefined ? projects[0]?.id : projects.find((p) => p.id === search.projectId)?.id;
+  const missing = loaded && search.projectId !== undefined && !projectId;
   const optionsQuery = useQuery({ ...knowledgeSourceOptionsQuery(projectId ?? ''), enabled: projectId !== undefined });
   const options = optionsQuery.data;
   const [selections, setSelections] = useState<Record<string, KnowledgeSources>>({});
@@ -111,13 +114,15 @@ export function KnowledgeWelcomePage() {
       : chosen === undefined
         ? options.defaults
         : { ...chosen, database: chosen.database && options.databaseCount > 0 };
-  const blockedReason = optionsQuery.isError
-    ? C.sourceOptionsUnavailable
-    : sources === undefined
-      ? COMMON_COPY.loading
-      : hasSource(sources)
-        ? undefined
-        : C.needSource;
+  const blockedReason = missing
+    ? DEVELOPMENT_COPY.unavailableProject
+    : optionsQuery.isError
+      ? C.sourceOptionsUnavailable
+      : sources === undefined
+        ? COMMON_COPY.loading
+        : hasSource(sources)
+          ? undefined
+          : C.needSource;
   const [example, setExample] = useState<string | undefined>(undefined);
   const roles = useQuery(rolesQuery).data ?? [];
   const roleModel = roles.find((r) => r.key === KNOWLEDGE_MANAGER_ROLE_KEY)?.model ?? null;
@@ -126,7 +131,7 @@ export function KnowledgeWelcomePage() {
   const model = pickedModel === undefined ? (roleModel ?? defaultModel) : pickedModel;
   const [choice, setChoice] = useState<CodeChoice>();
   const codeProject = sources?.code || sources?.docs ? projectId : undefined;
-  const location = codeSource(codeProject, choice);
+  const codeSource = useCodeSource(codeProject, choice);
   const ask = useAskKnowledge();
   const [permissionMode, setPermissionMode] = useState<PermissionMode>(PermissionMode.Ask);
 
@@ -143,16 +148,21 @@ export function KnowledgeWelcomePage() {
           </p>
           <h2 className={styles.welcomeTitle}>{C.welcomeTitle}</h2>
           <p className="lede">{C.welcomeBody}</p>
-          {projects.length > 1 && (
+          {(projects.length > 1 || missing) && (
             <label className={styles.projectPick}>
               <span className="label">{C.project}</span>
               <select
                 className="select"
-                value={projectId}
+                value={projectId ?? ''}
                 onChange={(e) =>
                   void navigate({ to: ROUTES.knowledge, search: { projectId: e.target.value }, replace: true })
                 }
               >
+                {missing && (
+                  <option value="" disabled>
+                    {DEVELOPMENT_COPY.unavailableProject}
+                  </option>
+                )}
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -161,14 +171,12 @@ export function KnowledgeWelcomePage() {
               </select>
             </label>
           )}
-          {codeProject && (
-            <CodeSourcePicker projectId={codeProject} workspaceId={location.workspaceId} onChange={setChoice} />
-          )}
+          <CodeSourcePicker source={codeSource} onChange={setChoice} />
           <Composer
             key={example}
             placeholder={C.inputPlaceholder}
             initialText={example ?? ''}
-            blockedReason={blockedReason}
+            blockedReason={blockedReason ?? codeSource.problem}
             researching={false}
             pending={ask.isPending}
             tools={
@@ -187,7 +195,7 @@ export function KnowledgeWelcomePage() {
               ask.mutate(
                 {
                   projectId,
-                  ...location,
+                  ...codeSource.location,
                   question,
                   model,
                   permissionMode,
@@ -327,37 +335,57 @@ function Turn({
 
 export function KnowledgeThread({
   conversation,
-  openTurn,
-  cite,
+  refreshing,
+  position,
   detailed = false,
   owner,
   locate,
 }: {
   conversation: KnowledgeConversationDTO;
+  refreshing: boolean;
   owner?: string;
-  openTurn: string | undefined;
-  cite: number | undefined;
+  position: { turn?: string | undefined; cite?: number | undefined } | undefined;
   detailed?: boolean;
   locate: (turn: string | undefined, cite: number | undefined) => void;
 }) {
+  const { turn: openTurn, cite } = position ?? {};
   const savePosition = useTabScroll(owner ?? '');
   const followUp = useFollowUp();
   const stop = useStopKnowledge();
   const changeMode = useSetKnowledgePermissionMode();
   const trigger = useRef<HTMLElement | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const requestedTop = useRef<number | undefined>(undefined);
+  const bindScroll = useCallback(
+    (area: HTMLDivElement | null) => {
+      scroll.current = area;
+      if (!owner) return;
+      const release = savePosition(area);
+      // 回到分屏时，恢复上次阅读位置也会触发滚动。
+      requestedTop.current = area?.scrollTop;
+      return release;
+    },
+    [owner, savePosition],
+  );
   const latest = conversation.turns.at(-1);
   const researching = latest?.status === KnowledgeTurnStatus.Researching;
   const cited = conversation.turns.find((t) => t.id === openTurn);
   // A follow-up keeps the model of the question before it unless the user picks another one (D67 ④).
   const [model, setModel] = useState(latest?.model ?? null);
+  // 缓存可能尚未包含目标轮次。等它出现后定位一次，普通刷新不重置阅读位置。
+  const target = cited && cite === undefined ? position : undefined;
   useEffect(() => {
-    if (openTurn !== undefined && cite === undefined)
-      document.getElementById(`knowledge-answer-${openTurn}`)?.scrollIntoView({ block: 'start' });
-  }, [openTurn, cite]);
+    if (!target?.turn) return;
+    const turn = document.getElementById(`knowledge-answer-${target.turn}`);
+    turn?.focus({ preventScroll: true });
+    turn?.scrollIntoView({ block: 'start' });
+    requestedTop.current = scroll.current?.scrollTop;
+    if (owner) knowledgePositions.set(conversation.id, { turn: target.turn });
+  }, [target, owner, conversation.id]);
 
   const readingTurn = (area = scroll.current) => {
-    if (openTurn && cite !== undefined) return openTurn;
+    // 两轮都能看见时，打开引用后仍按明确指定的轮次。滚动后再按可见位置取轮次。
+    if (openTurn && (cite !== undefined || (area && area.scrollTop === requestedTop.current))) return openTurn;
     if (!area || area.scrollTop + area.clientHeight >= area.scrollHeight - 1) return latest?.id;
     const top = area.getBoundingClientRect().top;
     return conversation.turns.find((t) => {
@@ -365,9 +393,18 @@ export function KnowledgeThread({
       return rect && rect.bottom > top + 1;
     })?.id;
   };
+  const missing =
+    openTurn !== undefined && !cited
+      ? COLLABORATION_COPY.missingTurn
+      : cite !== undefined && !cited?.citations[cite - 1]
+        ? COLLABORATION_COPY.missingCitation
+        : null;
   const remember = (area = scroll.current) => {
+    if (missing) return;
     const turn = readingTurn(area);
-    if (turn) knowledgePositions.set(conversation.id, { turn, cite });
+    if (!turn) return;
+    if (owner && openTurn && cite === undefined) locate(turn, undefined);
+    else knowledgePositions.set(conversation.id, { turn, cite });
   };
   const rememberOnLeave = useEffectEvent(remember);
   useLayoutEffect(
@@ -377,6 +414,14 @@ export function KnowledgeThread({
     [owner],
   );
 
+  if (missing && refreshing) return <p className="page hint">{COMMON_COPY.loading}</p>;
+  if (missing)
+    return (
+      <div className="page">
+        <p role="alert">{missing}</p>
+        {!owner && <CollaborationOrigin kind="knowledge_conversation" id={conversation.id} />}
+      </div>
+    );
   const openCitation = (turnId: string, index: number, from?: HTMLElement) => {
     if (from !== undefined) trigger.current = from;
     locate(turnId, index);
@@ -423,8 +468,13 @@ export function KnowledgeThread({
         )}
         <div
           className={styles.scroll}
-          ref={owner ? savePosition : scroll}
-          onScroll={owner ? (e) => remember(e.currentTarget) : undefined}
+          ref={bindScroll}
+          onScroll={({ currentTarget }) => {
+            // 定位触发的滚动不改变指定轮次。离开过该位置后，再滚回来按实际可见内容读取。
+            if (currentTarget.scrollTop === requestedTop.current) return;
+            requestedTop.current = undefined;
+            if (owner) remember(currentTarget);
+          }}
         >
           <div className={styles.axis}>
             <WorkspaceSource id={conversation.workspaceId} />
@@ -499,6 +549,9 @@ export function KnowledgeThread({
 export function KnowledgeConversationPage() {
   const { conversationId } = conversationRoute.useParams();
   const { turn, cite, details } = conversationRoute.useSearch();
+  const visit = useSourceVisit();
+  // 同一问答的同一轮也可以再次打开。只有明确的定位请求才重新滚动。
+  const position = useMemo(() => ({ turn, cite, visit }), [turn, cite, visit]);
   const navigate = conversationRoute.useNavigate();
   const conversation = useQuery(knowledgeConversationQuery(conversationId));
   if (conversation.isPending) return <p className="hint page">{COMMON_COPY.loading}</p>;
@@ -514,8 +567,8 @@ export function KnowledgeConversationPage() {
     <KnowledgeThread
       key={conversation.data.id}
       conversation={conversation.data}
-      openTurn={turn}
-      cite={cite}
+      refreshing={conversation.isFetching}
+      position={position}
       detailed={details === true}
       locate={(turn, cite) => void navigate({ search: (prev) => ({ ...prev, turn, cite }), replace: true })}
     />

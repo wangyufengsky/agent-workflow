@@ -4,6 +4,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { WorkbenchLink } from '../workbench/workbench-link.tsx';
 import { allCollaborationsQuery } from './collaboration.queries.ts';
+import { WorkMenu } from './work-menu.tsx';
 import { useOpenWork, type Work, workSelection } from './work-navigation.ts';
 
 // 历史定位按稳定 ID 打开。已载入的原件可补充页码或步骤名，消息列表不逐行取详情。
@@ -50,15 +51,12 @@ export function WorkLinks({ refs }: { refs: WorkReference[] }) {
           );
         const label = labelOf(client, item, ref);
         return (
-          <button
-            className="chip ellipsis"
-            key={key}
-            type="button"
-            title={label}
-            onClick={() => open(item, { position: ref })}
-          >
-            {label}
-          </button>
+          <span key={key} className="row" style={{ maxWidth: '100%', gap: 2 }}>
+            <button className="chip ellipsis" type="button" title={label} onClick={() => open(item, { position: ref })}>
+              {label}
+            </button>
+            <WorkMenu item={item} selection={{ ref, label }} />
+          </span>
         );
       })}
     </div>

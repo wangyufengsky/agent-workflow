@@ -33,7 +33,7 @@ import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { MaterialsPicker, typedChars } from '../ppt/materials-picker.tsx';
 import { refreshDecks } from '../ppt/ppt.queries.ts';
 import { WorkspaceDeck } from '../ppt/workspace-deck.tsx';
-import { type CodeChoice, CodeSourcePicker, codeSource } from '../projects/code-source.tsx';
+import { type CodeChoice, CodeSourcePicker, useCodeSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { CollaborationOrigin } from './collaboration-origin.tsx';
@@ -88,7 +88,7 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
   const materials: DeckMaterialInput[] =
     draft.materials ?? (excerpt ? [{ kind: DeckMaterialKind.Text, content: excerpt }] : []);
   const code = kind === 'deck' || sources?.code || sources?.docs ? selected : null;
-  const location = codeSource(code, draft.codeChoice, conversation?.workspace);
+  const codeSource = useCodeSource(code, draft.codeChoice, conversation?.workspace);
   const chars = typedChars(materials);
   const model = useSettings()['ai.defaultModel'];
   const chosen = draft.model === undefined ? model : draft.model;
@@ -106,7 +106,7 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
           source,
           question: {
             projectId: selected,
-            ...location,
+            ...codeSource.location,
             question: prompt,
             model: chosen,
             permissionMode: mode,
@@ -119,7 +119,13 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
       }
       const item = await callOperation(createDeckFromConversationOp, {
         source,
-        deck: { brief: prompt, model: chosen, materials, ...location, ...(selected ? { projectId: selected } : {}) },
+        deck: {
+          brief: prompt,
+          model: chosen,
+          materials,
+          ...codeSource.location,
+          ...(selected ? { projectId: selected } : {}),
+        },
       });
       qc.setQueryData(queryKeys.deck(item.id), item);
       void refreshDecks(qc);
@@ -132,7 +138,8 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
     },
   });
   const blocked =
-    kind === 'knowledge'
+    codeSource.problem ??
+    (kind === 'knowledge'
       ? !selected
         ? C.needProject
         : query.isError
@@ -144,7 +151,7 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
               : null
       : chars > DECK_MATERIALS_MAX_CHARS
         ? P.tooMuch(chars, DECK_MATERIALS_MAX_CHARS)
-        : null;
+        : null);
   return (
     <Drawer
       open
@@ -227,14 +234,7 @@ export function MaterialForm({ kind, conversation, projectId, seq, text, ensureC
             />
           </>
         )}
-        {code && (
-          <CodeSourcePicker
-            projectId={code}
-            workspaceId={location.workspaceId}
-            current={conversation?.workspace}
-            onChange={(codeChoice) => change({ codeChoice })}
-          />
-        )}
+        <CodeSourcePicker source={codeSource} onChange={(codeChoice) => change({ codeChoice })} />
         <div className="row wrap">
           <ModelPicker value={chosen} projectId={selected} onChange={(model) => change({ model })} />
           {kind === 'knowledge' && (
@@ -260,7 +260,7 @@ function KnowledgeDetail({ id, owner }: { id: string; owner: string }) {
   if (data.isError) return <ErrorState error={data.error} onRetry={() => void data.refetch()} />;
   if (data.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   if (tab?.kind !== 'knowledge') return null;
-  const cite = tab.citation;
+  const position = tab.citation;
   return (
     <>
       <div className={resultStyles.links}>
@@ -269,20 +269,22 @@ function KnowledgeDetail({ id, owner }: { id: string; owner: string }) {
           className="btn sm"
           to={ROUTES.knowledgeConversation}
           params={{ conversationId: id }}
-          search={() => (cite ? { turn: cite.turnId, cite: cite.index } : (knowledgePositions.get(id) ?? {}))}
+          search={() => position ?? knowledgePositions.get(id) ?? {}}
         >
           {C.fullKnowledge}
         </Link>
       </div>
       <KnowledgeThread
         conversation={data.data}
+        refreshing={data.isFetching}
         owner={owner}
-        openTurn={cite?.turnId}
-        cite={cite?.index}
-        locate={(turnId, index) => {
-          if (turnId) knowledgePositions.set(id, { turn: turnId, cite: index });
+        position={position}
+        locate={(turn, cite) => {
+          const citation = turn ? { turn, cite } : undefined;
+          if (citation) knowledgePositions.set(id, citation);
           else knowledgePositions.delete(id);
-          openWorkspaceTab(owner, { ...tab, citation: turnId && index ? { turnId, index } : undefined });
+          // 手动滚离指定轮次后按阅读位置恢复，仍展开的原文保留引用序号。
+          openWorkspaceTab(owner, { ...tab, citation: cite ? citation : undefined });
         }}
       />
     </>

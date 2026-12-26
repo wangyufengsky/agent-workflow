@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { Icon, type IconName } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
+import { CODE_SOURCE_COPY } from '../../copy/code-source.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { knowledgeConversationQuery, knowledgePagesQuery } from '../knowledge/knowledge.queries.ts';
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
@@ -197,6 +198,7 @@ function WebAdder({ onAdd, onCancel }: { onAdd(material: DeckMaterialInput): voi
 export function MaterialsPicker({
   projects,
   projectId,
+  projectNotice,
   materials,
   onProject,
   onChange,
@@ -205,12 +207,14 @@ export function MaterialsPicker({
 }: {
   projects: readonly ProjectDTO[];
   projectId: string | null;
+  projectNotice?: string | undefined;
   materials: readonly DeckMaterialInput[];
   onProject(projectId: string | null): void;
   onChange(materials: DeckMaterialInput[]): void;
   linkedTitle: string | undefined;
   comparison: boolean;
 }) {
+  const project = projects.find((p) => p.id === projectId);
   const projectLocked = materials.some(
     (m) =>
       m.kind === DeckMaterialKind.Task ||
@@ -237,17 +241,22 @@ export function MaterialsPicker({
           title={projectLocked ? C.projectLocked : undefined}
           onChange={(e) => onProject(e.target.value === '' ? null : e.target.value)}
         >
-          <option value="">{C.noProject}</option>
+          <option value="">{projectId === null && projectNotice ? projectNotice : C.noProject}</option>
+          {projectId !== null && !project && (
+            <option value={projectId} disabled>
+              {projectNotice ?? CODE_SOURCE_COPY.unavailable}
+            </option>
+          )}
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
           ))}
         </select>
-        <Button size="sm" icon="list" disabled={projectId === null} onClick={() => toggle('task')}>
+        <Button size="sm" icon="list" disabled={!project} onClick={() => toggle('task')}>
           {C.addTask}
         </Button>
-        <Button size="sm" icon="book" disabled={projectId === null} onClick={() => toggle('knowledge')}>
+        <Button size="sm" icon="book" disabled={!project} onClick={() => toggle('knowledge')}>
           {C.addKnowledge}
         </Button>
         <Button size="sm" icon="file" onClick={() => toggle('text')}>
@@ -257,23 +266,23 @@ export function MaterialsPicker({
           {C.addWeb}
         </Button>
       </div>
-      {adding === 'task' && projectId !== null && (
-        <TaskPicker projectId={projectId} onPick={(taskId) => add({ kind: DeckMaterialKind.Task, taskId })} />
+      {adding === 'task' && project && (
+        <TaskPicker projectId={project.id} onPick={(taskId) => add({ kind: DeckMaterialKind.Task, taskId })} />
       )}
-      {adding === 'knowledge' && projectId !== null && (
+      {adding === 'knowledge' && project && (
         <KnowledgePicker
-          projectId={projectId}
+          projectId={project.id}
           onPick={(conversationId) => add({ kind: DeckMaterialKind.Knowledge, conversationId })}
         />
       )}
       {adding === 'text' && <TextAdder onAdd={add} onCancel={() => setAdding(null)} />}
       {adding === 'web' && <WebAdder onAdd={add} onCancel={() => setAdding(null)} />}
-      {(projectId !== null || materials.length > 0) && (
+      {(project || materials.length > 0) && (
         <ul className={styles.materials} aria-label={C.materials}>
-          {projectId !== null && (
+          {project && (
             <li className={styles.material}>
               <Icon name="folder" size="sm" />
-              <span className="ellipsis">{projects.find((p) => p.id === projectId)?.name}</span>
+              <span className="ellipsis">{project.name}</span>
               <span className="hint">{C.projectCode}</span>
             </li>
           )}

@@ -1,6 +1,6 @@
 export const PALETTE_COPY = {
   title: '命令面板',
-  placeholder: '搜索项目、会话、记忆、知识问答、项目设计、任务或命令…',
+  placeholder: '搜索会话、工作台、PPT、任务、问答或命令…',
   empty: '没有匹配的结果',
   groupPages: '页面',
   groupActions: '操作',
@@ -8,6 +8,9 @@ export const PALETTE_COPY = {
   groupProjects: '项目',
   groupMemories: '助手记忆',
   groupKnowledge: '知识问答',
+  groupSlides: 'PPT 页面',
+  groupSteps: '任务步骤',
+  groupWorkbench: '个人工作台',
   groupDesigns: '项目设计',
   switchTheme: '切换主题：',
   hintSelect: '选择',

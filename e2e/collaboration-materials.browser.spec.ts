@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { listCollaborationsOp } from '@aw/shared';
+import { getKnowledgeOp, listCollaborationsOp, ThemeId } from '@aw/shared';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import {
@@ -19,9 +19,19 @@ import {
   secondPage,
   subject,
   summary,
+  updated,
 } from './collaboration-samples.ts';
+import { askFromBuild, buildWorkspace } from './development-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject, queueAssistantTurn, queueResearchTurn, queueWriterTurn } from './helpers.ts';
+import {
+  createProject,
+  git,
+  MIN_WINDOW,
+  patchSettings,
+  queueAssistantTurn,
+  queueResearchTurn,
+  queueWriterTurn,
+} from './helpers.ts';
 
 test('C04 从空白会话选资料，取消时保留草稿，提交后在原问答追问，编辑同份 PPT', async ({ page, request }, info) => {
   const project = await createProject(request, null);
@@ -236,4 +246,64 @@ test('C04 从空白会话选资料，取消时保留草稿，提交后在原问�
   await expect(page.getByRole('group', { name: '讨论引用' })).toHaveCount(0);
   await expect(deck.getByTestId('slide-canvas')).toContainText(summary);
   expect((await items()).map((x) => x.kind).sort()).toEqual(['deck', 'knowledge_conversation']);
+});
+
+test('09 · 主目录 Build 显示可用的当前分支，问答显式改选后读取相应目录的同名文件', async ({
+  page,
+  request,
+  ownConversation,
+}, info) => {
+  const project = await createProject(request, null);
+  const direct = await buildWorkspace(request, ownConversation, project.id, 'direct');
+  const isolated = await buildWorkspace(request, ownConversation, project.id, 'isolated');
+  git(project.repoPath, 'switch', '-c', 'feature/main-refund');
+  writeFileSync(join(project.repoPath, file), updated);
+  writeFileSync(join(isolated.workspace.directory, file), initial);
+  await page.setViewportSize(MIN_WINDOW);
+  await page.goto(`/?conversation=${direct.id}`);
+  for (const choice of ['current', 'isolated', 'main']) {
+    const current = choice === 'current';
+    const workspace = choice === 'isolated' ? isolated.workspace : direct.workspace;
+    const directory = workspace.directory;
+    const selected = choice === 'main' ? '' : workspace.id;
+    const branch = git(directory, 'branch', '--show-current');
+    const form = await askFromBuild(page);
+    const picker = form.getByRole('combobox', { name: '代码来源' });
+    if (!current) await picker.selectOption(selected);
+    await expect(picker).toHaveValue(selected);
+    const option = picker.locator('option:checked');
+    await expect(option).toContainText(branch);
+    await expect(option).toBeEnabled();
+    if (choice !== 'isolated') await expect(option).toContainText('项目主目录');
+    if (current) await expect(option).toContainText('当前对话');
+    await form.getByLabel('向项目提问').fill(inquiry);
+    await patchSettings(request, { 'ui.theme': current ? ThemeId.Codex : ThemeId.Dracula });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', current ? ThemeId.Codex : ThemeId.Dracula);
+    await picker.focus();
+    await form.screenshot({ path: info.outputPath(`build-source-${choice}.png`), animations: 'disabled' });
+    await queueResearchTurn(request, { ...project, repoPath: directory }, [
+      { type: 'callTool', name: 'submit_answer', args: answer(true) },
+    ]);
+    const sent = page.waitForResponse(`${API_BASE}/assistant/collaborations/knowledge`);
+    await form.getByRole('button', { name: '发送', exact: true }).press('Enter');
+    const response = await sent;
+    expect(response.status()).toBe(201);
+    const { source, question } = response.request().postDataJSON();
+    expect(source.id).toBe(direct.id);
+    expect(question.projectId).toBe(project.id);
+    expect(question.workspaceId).toBe(selected || undefined);
+    expect(question.main).toBe(selected ? undefined : true);
+    const panel = page.getByRole('complementary', { name: '知识问答' });
+    await panel.getByRole('button', { name: '引用 1' }).click();
+    await expect(panel.getByTestId('citation-lines')).toContainText(choice === 'isolated' ? initial : updated);
+    const result = getKnowledgeOp.output.parse(await response.json());
+    const stored = getKnowledgeOp.output.parse(
+      await (await request.get(`${API_BASE}/knowledge/conversations/${result.id}`, { headers: AUTH })).json(),
+    );
+    expect(stored.project.repoPath).toBe(directory);
+    expect(stored.turns[0]?.codeLocation).toEqual({ branch, head: git(directory, 'rev-parse', 'HEAD') });
+    expect(stored.workspaceId).toBe(selected || undefined);
+    await panel.getByTestId('citation-lines').press('Escape');
+    await panel.getByRole('tab', { selected: true }).press('Delete');
+  }
 });

@@ -9,12 +9,19 @@ import { reviewSearch } from '../git/review-location.ts';
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
+    // 回到助手给出的原文时收起面板。普通定位只标记一次访问，沿用主页接力规则。
     assistantReturn?: string;
+    workVisit?: string;
   }
 }
+
+export function useSourceVisit() {
+  return useRouterState({ select: (s) => s.location.state.workVisit ?? s.location.state.assistantReturn });
+}
+
 export function useSourceAnchor(id: string) {
   const hash = useRouterState({ select: (s) => s.location.hash });
-  const visit = useRouterState({ select: (s) => s.location.state.assistantReturn });
+  const visit = useSourceVisit();
   return useCallback(
     (el: HTMLElement | null) => {
       if (el && visit && hash === id) {

@@ -6,7 +6,7 @@ import {
   SlideLayout,
   slideLayoutSchema,
 } from '@aw/shared';
-import { useNavigate } from '@tanstack/react-router';
+import { useRouter } from '@tanstack/react-router';
 import { useCallback, useRef, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
@@ -17,7 +17,7 @@ import { IconButton } from '../../components/icon-button.tsx';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { slideTitle } from './deck-status.ts';
 import styles from './ppt.module.css';
-import { useDeleteSlide, useInsertSlide, useMoveSlide } from './ppt.queries.ts';
+import { type useDeleteSlide, useInsertSlide, useMoveSlide } from './ppt.queries.ts';
 import { SlideView } from './slide/slide-view.tsx';
 import { useWidth } from './slide/use-width.ts';
 import { useSlidePreview } from './slide-draft.ts';
@@ -171,17 +171,19 @@ export function SlidesStage({
   deck,
   selectedId,
   model,
+  remove,
 }: {
   deck: DeckDTO;
   selectedId: string | undefined;
+  remove: ReturnType<typeof useDeleteSlide>;
   model: string | null;
 }) {
-  const navigate = useNavigate();
+  const router = useRouter();
   const { resolved: resolvedTemplate } = useResolvedDeckTemplate(deck.templateId);
   const preview = useRef<HTMLElement>(null);
   const width = useWidth(preview);
   const move = useMoveSlide();
-  const remove = useDeleteSlide();
+  const deleting = remove.isPending && remove.variables.id === deck.id;
   const [inserting, setInserting] = useState(false);
   const [overflows, setOverflows] = useState<ReadonlySet<string>>(new Set());
   const onOverflow = useCallback(
@@ -197,10 +199,7 @@ export function SlidesStage({
   );
   const run = deck.runs.at(-1);
   const busy = run !== undefined && isAttemptActive(run.attempt.status);
-  const index = Math.max(
-    0,
-    deck.slides.findIndex((s) => s.id === selectedId),
-  );
+  const index = deck.slides.findIndex((s) => s.id === selectedId);
   const slide = deck.slides[index];
   const { content } = useSlidePreview(deck.id, slide);
   const slideId = slide?.id;
@@ -211,13 +210,25 @@ export function SlidesStage({
     [onOverflow, slideId],
   );
   const select = (id: string | undefined) =>
-    void navigate({
+    void router.navigate({
       to: ROUTES.pptDeck,
       params: { deckId: deck.id },
       search: (prev) => ({ ...prev, slide: id }),
       replace: true,
     });
   if (slide === undefined) return null;
+  const removePage = () => {
+    // 重新打开同一页的历史引用时 URL 相同，但已经是另一次访问。
+    const origin = router.state.location;
+    remove.mutate(
+      { id: deck.id, slideId: slide.id },
+      {
+        onSuccess: () => {
+          if (origin === router.state.location) select(undefined);
+        },
+      },
+    );
+  };
 
   return (
     <div className={styles.stage}>
@@ -251,8 +262,8 @@ export function SlidesStage({
           <IconButton
             icon="trash"
             label={C.removePage(slide.seq)}
-            disabled={busy || deck.slides.length === 1}
-            onClick={() => remove.mutate({ id: deck.id, slideId: slide.id }, { onSuccess: () => select(undefined) })}
+            disabled={busy || deleting || deck.slides.length === 1}
+            onClick={removePage}
           />
           <IconButton icon="plus" label={C.addPage} disabled={busy} onClick={() => setInserting(true)} />
         </div>

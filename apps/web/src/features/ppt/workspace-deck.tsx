@@ -1,7 +1,7 @@
 import { type DeckSlideDTO, DeckStatus, isAttemptActive, type ThemeId } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -11,7 +11,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { PPT_COPY as P } from '../../copy/ppt.ts';
 import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { ResultDetails } from '../assistant/result-details.tsx';
-import { deckPages } from '../assistant/work-position.ts';
+import { rememberDeckPage, useDeckPages } from '../assistant/work-position.ts';
 import { useTabScroll } from '../assistant/workspace-state.ts';
 import { WorkspaceSource } from '../projects/code-source.tsx';
 import { slideTitle } from './deck-status.ts';
@@ -51,16 +51,18 @@ function PagePreview({
 export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
   const data = useQuery(deckQuery(id));
   const { resolved: resolvedTemplate } = useResolvedDeckTemplate(data.data?.templateId);
-  const [pageId, select] = useState(() => deckPages.get(id));
+  const pageId = useDeckPages((pages) => pages[id]?.slideId);
   const generate = useGenerateDeck();
   const scroll = useTabScroll(owner);
   const heading = useRef<HTMLHeadingElement>(null);
   const slides = data.data?.slides ?? [];
-  const selected = Math.max(
-    0,
-    slides.findIndex((s) => s.id === pageId),
-  );
+  const selected = pageId ? slides.findIndex((s) => s.id === pageId) : 0;
   const slide = slides[selected];
+  const previous = useRef(pageId);
+  useLayoutEffect(() => {
+    if (pageId !== previous.current) heading.current?.scrollIntoView({ block: 'nearest' });
+    previous.current = pageId;
+  }, [pageId]);
   const { draft, content } = useSlidePreview(id, slide);
   const savedContent = slide?.content;
   if (data.isError) return <ErrorState error={data.error} onRetry={() => void data.refetch()} />;
@@ -70,9 +72,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
   const busy = !!latest && isAttemptActive(latest.attempt.status);
   const choose = (page: DeckSlideDTO | undefined) => {
     if (!page) return;
-    deckPages.set(id, page.id);
-    select(page.id);
-    heading.current?.scrollIntoView({ block: 'nearest' });
+    rememberDeckPage(id, page.id);
   };
   return (
     <div className={styles.workspaceDeck} ref={scroll}>
@@ -118,7 +118,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
               </div>
             </>
           ) : (
-            <span className="hint">{C.missingSlide}</span>
+            <span role="alert">{C.missingSlide}</span>
           ))}
       </div>
       {deck.slides.length > 0 && (
@@ -167,7 +167,7 @@ export function WorkspaceDeck({ owner, id }: { owner: string; id: string }) {
       )}
       <footer className={styles.deckLinks}>
         <CollaborationOrigin kind="deck" id={id} conversationId={owner} />
-        <Link className="btn sm" to={ROUTES.pptDeck} params={{ deckId: id }} search={{ slide: slide?.id }}>
+        <Link className="btn sm" to={ROUTES.pptDeck} params={{ deckId: id }} search={{ slide: slide?.id ?? pageId }}>
           {C.fullDeck}
         </Link>
       </footer>

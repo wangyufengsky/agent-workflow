@@ -77,6 +77,7 @@ export function TodayView({
   const { data: projects = [] } = useQuery(projectsQuery);
   const handoff = useTodoHandoff();
   const anchor = useSourceAnchor(recordAnchor('todo', targetTodoId ?? ''));
+  const journalAnchor = useSourceAnchor(recordAnchor('journal', date));
   const saveJournal = useSaveJournal();
   const appendJournal = useAppendJournal();
   const upsertTodo = useUpsertTodo();
@@ -350,6 +351,7 @@ export function TodayView({
               </div>
             )}
             <textarea
+              ref={journalReady ? journalAnchor : null}
               className={styles.journalArea}
               value={journalReady ? journalDraft : ''}
               disabled={!journalReady}

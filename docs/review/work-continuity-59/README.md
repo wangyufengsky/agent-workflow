@@ -26,3 +26,11 @@
 - [今日页](tomorrow-light.png)显示同名待办的项目和新建议，只安排勾选项。[已定稿日报](tomorrow-final-dark.png)中已安排的事项不可重复勾选。若[原待办已删除](tomorrow-deleted.png)，提示原因，同批勾选没有部分写入。
 
 见 `workbench-handoff.browser.spec.ts` 和 `workbench-tomorrow.browser.spec.ts`。服务端用临时 SQLite 验证历史建议、原 ID、任务与会话关联。
+
+## 09、10、5A · 按来源和位置打开
+
+- 同一主目录下，对照[当前 Build 对话](build-source-current.png)和[用户主动选择主目录](build-source-main.png)的显示。前者保留工作区 ID，后者发送 `main: true`。原本选择的[隔离目录已释放](source-released.png)或[项目失效](ppt-missing-project-dracula.png)时，界面仍保留问题或主题。
+- [子目录变更](child-diff-codex.png)包含只在该隔离目录中写入的 `ONLY_CHILD_K09`。从两个工作区入口分别用键盘打开变更和现有终端，核对持有会话、目录及工作区 ID。
+- [工作台检索](workbench-results.png)逐条列出同词的工作志和报告。[顺延待办](todo-moved.png)按原 ID 在新日期获得焦点。[原幻灯片已删](deleted-slide.png)时保留返回路径。
+
+见 `assistant-workspace-activity.browser.spec.ts`、`collaboration-materials.browser.spec.ts`、`workspace-results.browser.spec.ts` 和 `unified-navigation.browser.spec.ts`。命令面板在 1024 × 700 窗口等待迟到的 12 条会话命中，确认高亮笔记仍可见，回车打开该笔记。

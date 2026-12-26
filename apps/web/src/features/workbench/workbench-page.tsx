@@ -4,6 +4,7 @@ import { useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { COMMON_COPY } from '../../copy/common.ts';
 import { PERSONAL_WORKBENCH_COPY as C } from '../../copy/personal-workbench.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { ActionMenu } from './action-menu.tsx';
@@ -18,21 +19,38 @@ import styles from './workbench.module.css';
 import { useSaveNote, workbenchTemplatesQuery } from './workbench.queries.ts';
 import { localTodayDate } from './workbench-date.ts';
 import { prepareMemory, prepareTemplate } from './workbench-handoff.tsx';
-import type { WorkbenchLocation } from './workbench-link.tsx';
+import { type WorkbenchLocation, workbenchLocationQuery } from './workbench-link.tsx';
 
 type Tab = 'today' | 'reports' | 'notes';
 
 export function WorkbenchPage() {
   const target = useRouterState({ select: (s) => s.location.state.workbenchRecord });
-  const visit = useRouterState({ select: (s) => s.location.state.assistantReturn });
-  return <Workbench key={visit} target={target} />;
+  const visit = useRouterState({ select: (s) => s.location.state.workVisit });
+  const query = useRouterState({ select: (s) => s.location.state.workbenchSearch });
+  const location = useQuery(workbenchLocationQuery(target, visit));
+  if (target) {
+    if (location.error) return <ErrorState error={location.error} onRetry={() => void location.refetch()} />;
+    if (location.isPending) return <p className="page hint">{COMMON_COPY.loading}</p>;
+    if (!location.data)
+      return (
+        <p className="page hint" role="alert">
+          {C.deletedRecord(C.recordKind[target.kind])}
+        </p>
+      );
+  }
+  return <Workbench key={visit} target={location.data ?? undefined} query={query ?? ''} />;
 }
 
-function Workbench({ target }: { target: WorkbenchLocation | undefined }) {
-  const [tab, setTab] = useState<Tab>(target?.kind === 'note' ? 'notes' : 'today');
-  const [date, setDate] = useState(() => (target?.kind === 'todo' ? target.date : localTodayDate()));
+function Workbench({ target, query }: { target: WorkbenchLocation | undefined; query: string }) {
+  const [tab, setTab] = useState<Tab>(
+    target?.kind === 'note' || query ? 'notes' : target?.kind === 'report' ? 'reports' : 'today',
+  );
+  const [date, setDate] = useState(() => target?.date ?? localTodayDate());
   const [timelineOpen, setTimelineOpen] = useState(true);
-  const [selection, setSelection] = useState<ReportSelection>({ kind: undefined, id: null });
+  const [selection, setSelection] = useState<ReportSelection>({
+    kind: undefined,
+    id: target?.kind === 'report' ? target.id : null,
+  });
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(target?.kind === 'note' ? target.id : null);
   const [dailyId, setDailyId] = useState<string | null>();
   const [captureOpen, setCaptureOpen] = useState(false);
@@ -219,14 +237,7 @@ function Workbench({ target }: { target: WorkbenchLocation | undefined }) {
               generation.leave();
               setSelectedNoteId(id);
             }}
-            onJumpToday={(d) => {
-              if (d) changeDate(d);
-              changeTab('today');
-            }}
-            onJumpReport={(id) => {
-              setSelection({ kind: undefined, id });
-              changeTab('reports');
-            }}
+            initialQuery={query}
             onExtractMemory={prepareMemory}
           />
         )}

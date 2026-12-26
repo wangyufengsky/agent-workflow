@@ -6,6 +6,7 @@ import {
   getAgentsMdOp,
   getProjectOp,
   initGitOp,
+  listDevelopmentWorkspacesOp,
   listProjectsOp,
   type ProjectDetailDTO,
   previewGitInitOp,
@@ -25,6 +26,13 @@ export const projectsQuery = queryOptions({
   queryKey: queryKeys.projects,
   queryFn: async () => (await callOperation(listProjectsOp, {})).items,
 });
+
+export const developmentWorkspacesQuery = (projectId: string, sourceId?: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.developmentWorkspaces(projectId), sourceId ?? null],
+    queryFn: () => callOperation(listDevelopmentWorkspacesOp, { projectId, sourceId }),
+    enabled: !!projectId,
+  });
 
 export const projectQuery = (id: string) =>
   queryOptions({ queryKey: queryKeys.project(id), queryFn: () => callOperation(getProjectOp, { id }) });

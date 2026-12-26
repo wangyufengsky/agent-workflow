@@ -1,4 +1,4 @@
-import { type DevelopmentAgentDTO, DevelopmentRole } from '@aw/shared';
+import { type DevelopmentAgentDTO, DevelopmentRole, DevelopmentWorkspaceKind } from '@aw/shared';
 
 const names = {
   [DevelopmentRole.Plan]: 'Plan',
@@ -135,6 +135,10 @@ export const DEVELOPMENT_COPY = {
   removeHint: '删除后将无法再次选择此 Agent。已选用的对话需先切换角色。',
   pending: '本轮结束后即可切换角色。',
 };
+
+export function workspaceKindLabel(kind: DevelopmentWorkspaceKind) {
+  return kind === DevelopmentWorkspaceKind.Isolated ? DEVELOPMENT_COPY.isolated : DEVELOPMENT_COPY.currentDirectory;
+}
 
 export const DIRECT_COPY = {
   automatic: '自动新建分支',

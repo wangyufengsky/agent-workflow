@@ -17,6 +17,9 @@ import { MOD_KEY } from '../../app/platform.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { CODE_SOURCE_COPY } from '../../copy/code-source.ts';
+import { COMMON_COPY } from '../../copy/common.ts';
+import { DEVELOPMENT_COPY } from '../../copy/development.ts';
 import { PPT_COPY as C } from '../../copy/ppt.ts';
 import { THEME_LABEL } from '../../copy/themes.ts';
 import { resolveTheme } from '../../theme/apply-theme.ts';
@@ -24,7 +27,7 @@ import { designQuery } from '../designs/designs.queries.ts';
 import { gitReviewQuery } from '../git/git.queries.ts';
 import { knowledgeConversationQuery } from '../knowledge/knowledge.queries.ts';
 import { ModelPicker } from '../knowledge/model-picker.tsx';
-import { type CodeChoice, CodeSourcePicker, codeSource } from '../projects/code-source.tsx';
+import { type CodeChoice, CodeSourcePicker, useCodeSource } from '../projects/code-source.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { taskQuery } from '../tasks/tasks.queries.ts';
@@ -89,11 +92,41 @@ function prefilled(search: NewDeckSearch): DeckMaterialInput[] {
   ];
 }
 
+// 仅等待仍在资料栏里的原始引用，移除失效资料后即可继续。
+function useLinkedMaterials(search: NewDeckSearch, materials: readonly DeckMaterialInput[]) {
+  const taskId = materials.find((m) => 'taskId' in m)?.taskId;
+  const conversationId = materials.find((m) => 'conversationId' in m)?.conversationId;
+  const refId = materials.find((m) => 'refId' in m)?.refId;
+  const task = useQuery({ ...taskQuery(taskId ?? ''), enabled: taskId !== undefined });
+  const conversation = useQuery({
+    ...knowledgeConversationQuery(conversationId ?? ''),
+    enabled: conversationId !== undefined,
+  });
+  const isDesign = search.kind === DeckMaterialKind.Design && search.refId !== undefined;
+  const isReview = search.kind === DeckMaterialKind.GitReview && search.refId !== undefined;
+  const design = useQuery({ ...designQuery(refId ?? ''), enabled: isDesign && refId !== undefined });
+  const review = useQuery({ ...gitReviewQuery(refId ?? ''), enabled: isReview && refId !== undefined });
+  const comparison = review.data?.target === GitReviewTarget.Compare;
+  const pending = [task, conversation, design, review].find((query) => query.isEnabled && query.data === undefined);
+  return {
+    pending,
+    projectId:
+      design.data?.projectId ??
+      review.data?.projectId ??
+      task.data?.project.id ??
+      conversation.data?.project.id ??
+      null,
+    title: design.data?.title ?? review.data?.label,
+    brief: isDesign ? C.designBrief : isReview ? (comparison ? C.comparisonBrief : C.reviewBrief) : '',
+    comparison,
+  };
+}
+
 /** 「做一份 PPT」(23 §2.3): brief, material, number of pages, theme and model; the AI writes the outline first. */
 export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const navigate = useNavigate();
   const settings = useSettings();
-  const projects = useQuery(projectsQuery).data ?? [];
+  const projects = useQuery(projectsQuery);
   const templates = useQuery(deckTemplatesQuery).data ?? [];
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [briefDraft, setBrief] = useState<string>();
@@ -111,47 +144,40 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   const [model, setModel] = useState(settings['ai.defaultModel']);
   const create = useCreateDeck();
 
-  const taskId = search.taskId;
-  const conversationId = search.knowledgeConversationId;
-  const prefillTask = useQuery({ ...taskQuery(taskId ?? ''), enabled: taskId !== undefined });
-  const prefillConversation = useQuery({
-    ...knowledgeConversationQuery(conversationId ?? ''),
-    enabled: conversationId !== undefined,
-  });
-  const isDesign = search.kind === DeckMaterialKind.Design && search.refId !== undefined;
-  const isReview = search.kind === DeckMaterialKind.GitReview && search.refId !== undefined;
-  const prefillDesign = useQuery({ ...designQuery(search.refId ?? ''), enabled: isDesign });
-  const prefillReview = useQuery({ ...gitReviewQuery(search.refId ?? ''), enabled: isReview });
-  const source = isDesign ? prefillDesign : isReview ? prefillReview : undefined;
-  const projectHint = projects.find((p) => p.id === search.projectId)?.id;
-  const fromMaterial = projectHint ?? prefillTask.data?.project.id ?? prefillConversation.data?.project.id ?? null;
-  const projectId =
-    chosenProject === undefined ? (source?.data === undefined ? fromMaterial : source.data.projectId) : chosenProject;
+  const linked = useLinkedMaterials(search, materials);
+  const brief = briefDraft ?? linked.brief;
+  // 只有主动选择「不关联项目」才能清空地址中的项目，清单尚未核对时保留原选择。
+  const projectId = chosenProject === undefined ? (search.projectId ?? linked.projectId) : chosenProject;
+  const missing = projectId !== null && !projects.data?.some((p) => p.id === projectId);
+  const materialNotice =
+    linked.pending && (linked.pending.isError ? CODE_SOURCE_COPY.unavailable : COMMON_COPY.loading);
+  const projectNotice = !missing
+    ? undefined
+    : projects.isFetching || projects.isPending
+      ? COMMON_COPY.loading
+      : projects.isError
+        ? CODE_SOURCE_COPY.unavailable
+        : DEVELOPMENT_COPY.unavailableProject;
   const [choice, setChoice] = useState<CodeChoice>();
-  const location = codeSource(projectId, choice);
-  const comparison = prefillReview.data?.target === GitReviewTarget.Compare;
-  const brief =
-    briefDraft ?? (isDesign ? C.designBrief : isReview ? (comparison ? C.comparisonBrief : C.reviewBrief) : '');
-  const hasLinkedMaterial = materials.some(
-    (m) => m.kind === DeckMaterialKind.Design || m.kind === DeckMaterialKind.GitReview,
-  );
-  const sourceUnavailable = hasLinkedMaterial && source?.data === undefined;
-
+  const codeSource = useCodeSource(missing ? null : projectId, choice);
   const chars = typedChars(materials);
   const problem =
-    brief.trim() === ''
+    projectNotice ??
+    materialNotice ??
+    codeSource.problem ??
+    (brief.trim() === ''
       ? C.needBrief
       : chars > DECK_MATERIALS_MAX_CHARS
         ? C.tooMuch(chars, DECK_MATERIALS_MAX_CHARS)
-        : undefined;
+        : undefined);
 
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (problem !== undefined || sourceUnavailable || create.isPending) return;
+    if (problem !== undefined || create.isPending) return;
     create.mutate(
       {
         brief: brief.trim(),
-        ...(projectId === null ? {} : { projectId, ...location }),
+        ...(projectId === null ? {} : { projectId, ...codeSource.location }),
         materials,
         ...(autoCount ? {} : { slideCount: count }),
         theme,
@@ -163,7 +189,10 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
   };
   const materialChars = create.error instanceof ApiError ? create.error.details?.materialChars : undefined;
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      submit();
+    }
   };
 
   return (
@@ -196,19 +225,19 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
           </div>
         </div>
         <MaterialsPicker
-          projects={projects}
+          projects={projects.data ?? []}
+          projectNotice={projectNotice ?? materialNotice}
           projectId={projectId}
           materials={materials}
           onProject={setChosenProject}
           onChange={setMaterials}
-          linkedTitle={prefillDesign.data?.title ?? prefillReview.data?.label}
-          comparison={comparison}
+          linkedTitle={linked.title}
+          comparison={linked.comparison}
         />
-        {projectId && (
-          <CodeSourcePicker projectId={projectId} workspaceId={location.workspaceId} onChange={setChoice} />
-        )}
-        {hasLinkedMaterial && source?.isError && (
-          <ErrorState error={source.error} onRetry={() => void source.refetch()} />
+        <CodeSourcePicker source={codeSource} onChange={setChoice} />
+        {projects.isError && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
+        {linked.pending?.isError && (
+          <ErrorState error={linked.pending.error} onRetry={() => void linked.pending?.refetch()} />
         )}
         <div className="field">
           <span className="label">{C.slideCount}</span>
@@ -296,7 +325,7 @@ export function PptNewPage({ search }: { search: NewDeckSearch }) {
             variant="primary"
             icon="sparkle"
             pending={create.isPending}
-            disabled={problem !== undefined || sourceUnavailable}
+            disabled={problem !== undefined}
           >
             {C.generateOutline}
             <span className="kbd">
