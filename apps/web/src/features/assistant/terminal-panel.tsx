@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Terminal } from '@xterm/xterm';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, apiToken, callOperation } from '../../api/client.ts';
+import { queryKeys } from '../../api/query-keys.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -30,10 +31,9 @@ type Props = {
   onAttach: (file: File) => void;
   onSendText: (text: string) => void;
 };
-const key = (id: string) => ['assistant', id, 'terminals'];
 export function useTerminals(id: string, activeId: string | undefined, enabled: boolean) {
   return useQuery({
-    queryKey: [...key(id), activeId],
+    queryKey: queryKeys.assistantTerminals(id, activeId),
     enabled,
     queryFn: async () => (await callOperation(listAssistantTerminalsOp, { id, activeId })).items,
   });
@@ -53,15 +53,21 @@ export function TerminalPanel(props: Props) {
     mutationFn: () => callOperation(createAssistantTerminalOp, { id }),
     onSuccess: async (t) => {
       select(t.id);
-      await client.invalidateQueries({ queryKey: key(id) });
+      await client.invalidateQueries({ queryKey: queryKeys.assistantTerminals(id) });
     },
   });
-  // 从目录打开时没有标签 ID。仅在本工作区有唯一运行中的终端时直接接回。
+  // 只处理本次目录跳转。普通新标签没有终端 ID，仍须保留选择和新建入口。
   const workspaceId = props.conversation.workspace?.id;
   useEffect(() => {
-    if (current?.kind !== 'terminal' || current.id || list.isFetching || !list.isSuccess || start.isPending) return;
+    if (current?.kind !== 'terminal' || !current.selectRunning || list.isFetching || !list.isSuccess || start.isPending)
+      return;
     const running = list.data.filter((t) => t.running && t.workspaceId === workspaceId);
-    if (running.length === 1 && running[0]) openWorkspaceTab(id, { kind: 'terminal', id: running[0].id });
+    openWorkspaceTab(
+      id,
+      running.length === 1 && running[0]
+        ? { kind: 'terminal', id: running[0].id }
+        : { kind: 'terminal', selectRunning: false },
+    );
   }, [current, id, list.data, list.isFetching, list.isSuccess, start.isPending, workspaceId]);
   const active = current?.kind === 'terminal' ? list.data?.find((t) => t.id === current.id) : undefined;
   const add = (
@@ -150,7 +156,7 @@ function TerminalView({
     },
     onSuccess: async () => {
       if (modal === 'close') closeTab(id, tabKey({ kind: 'terminal', id: terminalId }));
-      await client.invalidateQueries({ queryKey: key(id) });
+      await client.invalidateQueries({ queryKey: queryKeys.assistantTerminals(id) });
       show(undefined);
       setValue('');
     },
@@ -209,7 +215,7 @@ function TerminalView({
         term.onWriteParsed(() => {
           if (submission.current === 'line' && term.buffer.active.cursorX > 0) {
             submission.current = 'idle';
-            void client.invalidateQueries({ queryKey: key(id) });
+            void client.invalidateQueries({ queryKey: queryKeys.assistantTerminals(id) });
           }
         });
         term.parser.registerOscHandler(7, (value) => {
@@ -246,7 +252,7 @@ function TerminalView({
         if (chunk.done) break;
         term.write(chunk.value);
       }
-      if (!signal.aborted && t.running) void client.invalidateQueries({ queryKey: key(id) });
+      if (!signal.aborted && t.running) void client.invalidateQueries({ queryKey: queryKeys.assistantTerminals(id) });
     }
     fail(null);
     void connect().catch((e) => {

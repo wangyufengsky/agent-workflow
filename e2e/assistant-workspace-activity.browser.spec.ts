@@ -11,6 +11,7 @@ import {
 } from '@aw/shared';
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
+import { holdReply } from './collaboration-samples.ts';
 import { buildWorkspace } from './development-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, git, MIN_WINDOW, patchSettings } from './helpers.ts';
@@ -263,6 +264,12 @@ test('10 · 多个持有者都能在工作区选择各自变更，嵌套委派�
   await expect(page.getByRole('complementary', { name: '更改', exact: true })).toContainText('同一工作区的清算规则');
 });
 
+async function startTerminal(request: APIRequestContext, endpoint: string) {
+  const response = await request.post(endpoint, { headers: AUTH, data: {} });
+  await expect(response).toBeOK();
+  return createAssistantTerminalOp.output.parse(await response.json());
+}
+
 test('10 · 两个终端可选原进程，退出后目录直达唯一运行项，历史终端仍可回看', async ({
   page,
   request,
@@ -271,13 +278,8 @@ test('10 · 两个终端可选原进程，退出后目录直达唯一运行项�
   const project = await createProject(request, null);
   const c = await buildWorkspace(request, ownConversation, project.id, 'isolated');
   const endpoint = `${chats}/${c.id}/terminals`;
-  const open = async () => {
-    const response = await request.post(endpoint, { headers: AUTH, data: {} });
-    await expect(response).toBeOK();
-    return createAssistantTerminalOp.output.parse(await response.json());
-  };
-  const first = await open();
-  const second = await open();
+  const first = await startTerminal(request, endpoint);
+  const second = await startTerminal(request, endpoint);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?conversation=${c.id}`);
@@ -313,3 +315,81 @@ test('10 · 两个终端可选原进程，退出后目录直达唯一运行项�
     for (const t of [first, second]) await request.delete(`${endpoint}/${t.id}`, { headers: AUTH });
   }
 });
+
+for (const pending of [false, true]) {
+  const label = pending ? '目录列表未返回时改开新标签' : '从新标签进入';
+  test(`10 · ${label}保留终端选择，目录直达同一进程，关闭视图后仍可自行选择`, async ({
+    page,
+    request,
+    ownConversation,
+  }, info) => {
+    const project = await createProject(request, null);
+    const c = await buildWorkspace(request, ownConversation, project.id, 'direct');
+    const endpoint = `${chats}/${c.id}/terminals`;
+    const terminal = await startTerminal(request, endpoint);
+    const theme = pending ? ThemeId.Dracula : ThemeId.Codex;
+    const directory = async (count = 1) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await (await overview(page, project.name)).getByRole('link', { name: `${count} 个终端` }).press('Enter');
+    };
+    const shell = page.getByRole('region', { name: '终端', exact: true });
+    const choose = shell.getByRole('button', { name: terminal.title, exact: true });
+    const active = page.getByRole('tab', { name: terminal.title, exact: true, selected: true });
+    const expectChoices = async () => {
+      await expect(choose).toBeVisible();
+      await expect(shell.getByRole('button', { name: '新建终端' })).toBeVisible();
+      await expect(shell.locator('.xterm-screen')).toHaveCount(0);
+    };
+    const open = async () => {
+      await page.getByRole('button', { name: '新标签页', exact: true }).click();
+      await page
+        .getByRole('complementary', { name: '新标签页' })
+        .getByRole('button', { name: '终端', exact: true })
+        .click();
+    };
+    try {
+      await patchSettings(request, { 'ui.theme': theme });
+      await page.goto(`/?conversation=${c.id}`);
+      const held = pending ? await holdReply(page, endpoint) : undefined;
+      try {
+        if (held) {
+          await directory();
+          await held.received;
+        }
+        await open();
+      } finally {
+        held?.release();
+      }
+      await expectChoices();
+      await page.setViewportSize(MIN_WINDOW);
+      await shell.getByRole('button', { name: '新建终端' }).press('Shift+Tab');
+      await expect(choose).toBeFocused();
+      await page.screenshot({ path: info.outputPath(`terminal-choices-${theme}.png`), animations: 'disabled' });
+      if (!pending) {
+        // 选择器仍开着，另一个窗口在同一会话启动了第二个进程。
+        const other = await startTerminal(request, endpoint);
+        try {
+          await directory(2);
+          await expect(shell.getByRole('button', { name: other.title, exact: true })).toBeVisible();
+          await expect(choose).toBeVisible();
+          await expect(shell.locator('.xterm-screen')).toHaveCount(0);
+        } finally {
+          await request.delete(`${endpoint}/${other.id}`, { headers: AUTH });
+        }
+      }
+      await directory();
+      await expect(active).toBeVisible();
+      await expect(shell.locator('.xterm-screen')).toBeVisible();
+      await page.getByRole('button', { name: `关闭标签 ${terminal.title}` }).click();
+      await open();
+      await expectChoices();
+      await choose.press('Enter');
+      await expect(active).toBeVisible();
+      await expect(shell.locator('.xterm-screen')).toBeVisible();
+      const list = await request.get(endpoint, { headers: AUTH });
+      expect(listAssistantTerminalsOp.output.parse(await list.json()).items).toEqual([terminal]);
+    } finally {
+      await request.delete(`${endpoint}/${terminal.id}`, { headers: AUTH });
+    }
+  });
+}

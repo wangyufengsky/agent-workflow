@@ -72,9 +72,42 @@ test('5A · 已批准的工作从协作打开，窄窗处理长问题，搜索�
     await expect(stream).toContainText(question, { timeout: TASK_RUN_TIMEOUT_MS });
     await expect(stream.getByTestId('confirmation-card')).toHaveCount(0);
     const notice = page.getByRole('region', { name: '有件事需要你处理' });
+    await expect(notice).toContainText(question);
+    await input.click();
+    await input.fill(note);
+    const nav = page.getByRole('navigation', { name: 'Agent Workflow' });
+    for (const [width, theme] of [
+      [1024, ThemeId.Default],
+      [1440, ThemeId.Codex],
+    ] as const) {
+      await page.setViewportSize({ width, height: 700 });
+      await patchSettings(request, { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const reminder = await inside(notice, width);
+      await inside(notice.getByRole('button', { name: '知道了', exact: true }), width);
+      await inside(input, width);
+      const add = page.getByRole('button', { name: '添加资料与上下文', exact: true });
+      await inside(add, width);
+      await expect(input).toBeFocused();
+      await shot(`notice-${theme}`);
+      expect((await box(page.getByRole('main'))).bottom).toBeLessThanOrEqual(reminder.top);
+      if (width === 1440) expect((await box(nav)).bottom).toBeLessThanOrEqual(reminder.top);
+      await add.click();
+      await expect(page.getByRole('menuitem', { name: '发起协作' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(add).toBeFocused();
+      await input.click();
+    }
+    await nav.getByRole('link', { name: /^今日工作台/ }).click();
+    await expect(page).toHaveURL(/\/workbench/);
+    await expect(notice).toContainText(question);
+    expect((await box(page.getByRole('main'))).bottom).toBeLessThanOrEqual((await box(notice)).top);
+    await nav.getByRole('button', { name: '后退', exact: true }).click();
+    await expect(stream).toContainText(question);
+    await expect(input).toHaveValue(note);
     await notice.getByRole('button', { name: '知道了', exact: true }).click();
     await expect(notice).toBeHidden();
-    await input.fill(note);
+    await expect(input).toHaveValue(note);
     await entry.click();
     const row = work.getByRole('button', { name: /核对重复退款通知/ });
     await expect(work).toContainText('需要你处理');

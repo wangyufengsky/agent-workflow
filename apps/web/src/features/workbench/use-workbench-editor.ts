@@ -33,11 +33,12 @@ export function createWorkbenchEditor<Row extends { updatedAt: number }, Input>(
       if (next) useDrafts.setState({ [key]: next });
       else useDrafts.setState(({ [key]: _saved, ...others }) => others, true);
     }
-    const active = useRef(key);
+    // 保存属于原记录。等保存后才执行的页面操作，还要区分离开再返回的两次访问。
+    const active = useRef<{ key: string } | null>(null);
     useEffect(() => {
-      active.current = key;
+      active.current = { key };
       return () => {
-        active.current = '';
+        active.current = null;
         useDrafts.getState()[key]?.saver.flush();
       };
     }, [key]);
@@ -101,13 +102,14 @@ export function createWorkbenchEditor<Row extends { updatedAt: number }, Input>(
 
     /** 只等待当前编辑器。保存结束前继续输入时，还要等新稿写入。 */
     async function afterSave(continueWith: (saved: Row, stillHere: boolean) => void) {
+      const visit = active.current;
       let saved = row;
       for (let pending = current(); pending; pending = current()) {
         pending.saver.flush();
         saved = await current()?.request;
         if (!saved) return;
       }
-      if (saved) continueWith(saved, active.current === key);
+      if (saved) continueWith(saved, visit?.key === key && active.current === visit);
     }
 
     return {

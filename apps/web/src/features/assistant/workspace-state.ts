@@ -25,7 +25,7 @@ type Location = { left: number; top: number; selection?: [number, number] };
 export type WorkspaceTab = (
   | { kind: Exclude<Panel, 'terminal' | 'browser'> }
   | { kind: 'start'; id: string; input?: string }
-  | { kind: 'terminal'; id?: string; font?: number }
+  | { kind: 'terminal'; id?: string; font?: number; selectRunning?: boolean }
   | { kind: 'browser'; id?: string }
   | { kind: 'preview'; id: string }
   | {
@@ -229,6 +229,9 @@ export function openPanel(id: string, panel: Panel | null) {
   const recent = viewOf(id)
     .tabs.filter((t) => t.kind === panel)
     .sort((a, b) => (b.recent ?? 0) - (a.recent ?? 0))[0];
+  // 目录列表还在加载时，用户可以改从新标签页打开选择器。
+  if (recent?.kind === 'terminal' && recent.selectRunning)
+    return openWorkspaceTab(id, { kind: 'terminal', selectRunning: false });
   openWorkspaceTab(id, recent ?? { kind: panel });
 }
 export function followBrowser(id: string, tabId: string) {

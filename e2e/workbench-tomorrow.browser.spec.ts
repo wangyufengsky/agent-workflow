@@ -268,6 +268,52 @@ test('08 · 等待当前正文保存后安排，定稿时不建项，已定稿�
   }
 });
 
+test('08 · 等待保存时改看另一份再返回，先前的勾选不会替新页面安排待办', async ({ page, request }) => {
+  const date = '2034-02-13';
+  const next = '2034-02-14';
+  await createProject(request, null);
+  const a = await draft(request, date, [{ text: '核实原清单' }, { text: '检查新回执' }]);
+  const b = await draft(request, '2034-02-12', [{ text: '另一份清单' }]);
+  const url = reportUrl(a.id);
+  const writes: number[][] = [];
+  page.on('request', (r) => {
+    if (r.url() === `${url}/arrange`) writes.push(r.postDataJSON().positions);
+  });
+  try {
+    await open(page, request, date);
+    await button(page, '查看报告').click();
+    await button(page, '编辑').click();
+    const held = await holdWrite(page, url, 'PATCH');
+    try {
+      await page.getByRole('textbox', { name: '报告正文' }).fill('保留本次修订');
+      await option(page, '核实原清单').check();
+      await held.sent;
+      await arrange(page).click();
+      await expect(option(page, '核实原清单')).toBeDisabled();
+      await page.getByRole('button', { name: /退款日报.*2034-02-12/ }).click();
+      await expect(option(page, '另一份清单')).toBeVisible();
+      await page.getByRole('button', { name: /退款日报.*2034-02-13/ }).click();
+      await expect(option(page, '核实原清单')).not.toBeChecked();
+      await expect(page.getByText('保存中…', { exact: true })).toBeVisible();
+    } finally {
+      held.release();
+    }
+    expect((await held.response).status()).toBe(200);
+    await expect(page.getByText('保存中…', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('保留本次修订', { exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
+    expect(await todos(request, next)).toEqual([]);
+    await option(page, '检查新回执').check();
+    await arrange(page).click();
+    await expect(option(page, /检查新回执.*已安排/)).toBeDisabled();
+    expect(writes).toEqual([[1]]);
+    expect((await todos(request, next)).map((item) => item.title)).toEqual(['检查新回执']);
+  } finally {
+    await clean(request, a.id, next);
+    await clean(request, b.id);
+  }
+});
+
 test('4A · 报告重排抢先写入，冲突后展示新稿，不把旧选择套给同一位置的新建议', async ({ page, request }) => {
   const date = '2034-02-07',
     next = '2034-02-08';

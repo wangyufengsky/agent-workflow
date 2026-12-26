@@ -94,7 +94,7 @@
   color: var(--muted);
   font-size: var(--fs-xs);
 }
-.noticeHost {
+.noticeHost:not([data-inline]) {
   position: fixed;
   bottom: var(--s-4);
   left: var(--s-4);
@@ -114,4 +114,30 @@
   right: var(--s-4);
   bottom: auto;
   left: auto;
+}
+
+/* 主页和工作台下方保留输入区与侧栏操作，提醒按内容占一行，消失后释放空间。 */
+:global(#root):has(> .noticeHost[data-inline]:not(:empty)) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.noticeHost[data-inline] {
+  flex: none;
+}
+.noticeHost[data-inline] .bubble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-1) var(--s-4);
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.noticeHost[data-inline] p {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-height: 3lh;
+  overflow-y: auto;
 }

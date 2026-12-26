@@ -7,14 +7,13 @@ import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { HOME_COPY } from '../../copy/home.ts';
 import { SESSION_COPY as C } from '../../copy/sessions.ts';
 import styles from './assistant.module.css';
-import { startWork, type WorkRequest } from './transfer-request.ts';
+import { startWork, useWorkOpener, type WorkRequest } from './transfer-request.ts';
 
 type Props = {
   conversation: AssistantConversationDTO | undefined;
   projectId: string | null;
   seq?: number;
   text?: string;
-  close?: () => void;
 };
 
 const WELCOME_ITEMS = [
@@ -41,11 +40,17 @@ const WELCOME_ITEMS = [
   },
 ] as const;
 
-export function WorkChoices({ conversation, projectId, close, seq, text, welcome }: Props & { welcome?: boolean }) {
+export function WorkChoices({
+  conversation,
+  projectId,
+  seq,
+  text,
+  welcome,
+  takeOpener,
+}: Props & { welcome?: boolean; takeOpener?: () => Element | null }) {
   const baseId = useId();
   const start = (kind: WorkRequest['kind']) => {
-    close?.();
-    startWork({ kind, id: conversation?.id, projectId, seq, text });
+    startWork({ kind, id: conversation?.id, projectId, seq, text, opener: takeOpener?.() });
   };
   if (welcome) {
     return (
@@ -90,11 +95,18 @@ export function WorkChoices({ conversation, projectId, close, seq, text, welcome
     </>
   );
 }
-export function StartCollaboration(props: Props & { close: () => void }) {
+export function StartCollaboration({ close, ...props }: Props & { close: () => void }) {
+  const opener = useWorkOpener();
+  function takeOpener() {
+    const source = opener.current;
+    opener.current = null;
+    close();
+    return source;
+  }
   return (
-    <Dialog open title={C.collaborate} description={COLLABORATION_COPY.launchHelp} onOpenChange={props.close}>
+    <Dialog open title={C.collaborate} description={COLLABORATION_COPY.launchHelp} onOpenChange={close}>
       <div className="col">
-        <WorkChoices {...props} />
+        <WorkChoices {...props} takeOpener={takeOpener} />
       </div>
     </Dialog>
   );

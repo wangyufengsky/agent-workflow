@@ -200,7 +200,6 @@
   display: flex;
   flex-direction: column;
 }
-/* The scrolling message stream inside; 「回到最新」floats over its bottom (25 §4.1). */
 .feed {
   overflow-anchor: none;
   flex: 1;
@@ -211,11 +210,8 @@
   gap: var(--s-3);
   padding: var(--s-4) max(var(--s-8), (100% - 792px) / 2) var(--s-5) max(var(--s-5), (100% - 792px) / 2);
 }
-/* 回看时把底部间距让给「回到最新」。按钮出现或消失，最后一条消息的滚动终点不变。 */
-.feed:has(> .message) {
-  padding-block-end: var(--s-12);
-}
-.feed[data-away] {
+/* 消息区外始终给「回到最新」留位，显隐时不裁掉刚滚到下边缘的操作。 */
+.feed[data-history] {
   padding-block-end: 0;
   margin-block-end: var(--s-12);
 }

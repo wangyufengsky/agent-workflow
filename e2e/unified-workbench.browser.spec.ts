@@ -7,14 +7,29 @@ import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, deferredAppTool, git, patchSettings } from './helpers.ts';
 
-async function checkDialog(page: Page, name: string) {
+async function checkDialog(page: Page, name: string, contrastSample: string) {
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeInViewport();
+  // 入场淡入与按钮启用时的颜色过渡都会影响采样。仅等待当前弹窗内的有限动画。
+  await expect
+    .poll(() =>
+      dialog.evaluate((el) =>
+        el
+          .getAnimations({ subtree: true })
+          .some((a) => a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity),
+      ),
+    )
+    .toBe(false);
   const scan = await new AxeBuilder({ page })
     .include('[role="dialog"]')
     .withRules(['aria-valid-attr-value', 'button-name', 'color-contrast', 'label'])
     .analyze();
   expect(scan.violations).toEqual([]);
+  const contrast = scan.passes.find((rule) => rule.id === 'color-contrast');
+  expect(
+    contrast?.nodes.some((node) => node.html.includes(contrastSample)),
+    contrastSample,
+  ).toBe(true);
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath(name), animations: 'disabled' });
 }
@@ -72,7 +87,7 @@ test('高级入口在创建前核对角色和模型，审批不改变只读上�
   await dialog.getByRole('combobox', { name: '模型偏好' }).selectOption('opencode/fake-model');
   await dialog.getByRole('combobox', { name: '思考强度' }).selectOption('v:deep');
   await expect(dialog.getByRole('button', { name: '新建开发对话', exact: true })).toBeInViewport();
-  await checkDialog(page, 'options-light.png');
+  await checkDialog(page, 'options-light.png', '新建开发对话</button>');
   const pending = page.waitForResponse(
     (r) => r.url().endsWith('/assistant/development/conversations') && r.request().method() === 'POST',
   );
@@ -99,7 +114,8 @@ test('高级入口在创建前核对角色和模型，审批不改变只读上�
   await expect(dialog).toContainText('只读分析 · 审阅账单');
   await expect(dialog).toContainText('完全访问');
   await expect(dialog).toContainText('没有会话正在写入');
-  await checkDialog(page, 'scope-light.png');
+  await expect(dialog.getByText('目录占用', { exact: true })).toBeVisible();
+  await checkDialog(page, 'scope-light.png', '目录占用</dt>');
   // Electron 主窗口最小尺寸。长路径与完整基准允许纵向滚动，不能把动作按钮挤出左右边界。
   await page.setViewportSize({ width: 1024, height: 700 });
   const changeMode = dialog.getByRole('button', { name: '工作方式' });
@@ -170,7 +186,8 @@ test('旧链接与 /agents 继续可用，实施前区分工作分支、目标�
   await expect(dialog.getByRole('button', { name: '确认切换到 Build 并实施' })).toBeDisabled();
   await dialog.getByLabel('合并到分支').fill('release');
   await expect(dialog).toContainText('fix/refund → 本地 release → origin/release');
-  await checkDialog(page, 'delivery-dark.png');
+  await expect(dialog.getByRole('button', { name: '确认切换到 Build 并实施' })).toBeEnabled();
+  await checkDialog(page, 'delivery-dark.png', '确认切换到 Build 并实施</button>');
   await page.keyboard.press('Escape');
   await implement.click();
   await expect(dialog.getByLabel('验证通过后')).toHaveValue('local');
