@@ -8,6 +8,8 @@
 
 联合走查时补验主页从直接开始切到问助手。[任务草稿](task-receipt-light.png)和[AI 拆解](task-receipt-dark.png)的回执都暂未返回，已提交的资料仍标明等待状态。回执抵达后，文字、未发附件和焦点仍留在问答框。转交中改过的需求和附件也不会被旧回执清空。
 
+取消协作表单后，键盘焦点回到最初的入口。对照 1024 × 700 下[独立工作区亮色](return-focus-codex.png)和[主目录暗色](return-focus-default.png)的 PPT 按钮及原草稿。见 `assistant-welcome.browser.spec.ts`，另在 `task-transfer.browser.spec.ts` 从助手消息及加号菜单经「发起协作」进入表单，验证取消后仍可就地继续。
+
 ## 02、03、04、2A · 编辑与保存
 
 - PPT [亮色](review-codex.png)与[暗色](review-default.png)显示同页外部修改后的新值与本地输入。见 `workspace-results.browser.spec.ts`。核对保存请求不含未动的要点和讲稿，切页后用原页 ID 重读。

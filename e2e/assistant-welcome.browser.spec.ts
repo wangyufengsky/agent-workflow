@@ -42,6 +42,13 @@ test('新对话选择项目后，三种入口直接打开表单，取消保留�
     await textarea.fill(`${draft}，补充客户信息`);
     await dialog.getByRole('button', { name: '取消' }).click();
     await expect(input).toHaveValue(draft);
+    await expect(button(entry)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(textarea).toHaveValue(`${draft}，补充客户信息`);
+    await textarea.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(button(entry)).toBeFocused();
+    await expect(input).toHaveValue(draft);
     await input.fill('换一条需求');
     await button(entry).click();
     await expect(textarea).toHaveValue('换一条需求');
@@ -157,6 +164,7 @@ for (const kind of ['direct', 'isolated'] as const) {
       await text.fill(draft + entry);
       await dialog.getByRole('button', { name: '取消' }).click();
       await expect(input).toHaveValue(draft);
+      await expect(button(entry)).toBeFocused();
     }
     await checkOwner();
     await page.getByLabel('新对话', { exact: true }).click();
@@ -167,6 +175,12 @@ for (const kind of ['direct', 'isolated'] as const) {
     await page.setViewportSize({ width: 1024, height: 700 });
     await expect(welcome).toBeInViewport();
     await page.screenshot({ path: info.outputPath('narrow.png'), animations: 'disabled' });
+    await button('PPT').press('Enter');
+    await expect(page.getByRole('dialog', { name: '制作 PPT' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button('PPT')).toBeFocused();
+    await expect(button('PPT')).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('return-focus.png'), animations: 'disabled' });
     for (const [entry, title, field] of forms.toReversed()) {
       await button(entry).click();
       const dialog = page.getByRole('dialog', { name: title, exact: true });
