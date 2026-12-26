@@ -183,6 +183,91 @@ test('59-02 分屏只改标题，完整页 AI 更新后保存仍保留要点和�
   await expect(page.getByLabel('结论', { exact: true })).toHaveValue('原路退回');
 });
 
+test('6A · 小窗口中 AI 更新同一组要点，键盘保存前可以看到最新正文和本地稿', async ({ page, request }, info) => {
+  const { project, deck, pages, edit } = await madeDeck(page, request);
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await pages.last().click();
+  await edit.press('Enter');
+  const mine = '核对退款范围 R87\n等待渠道签字，未发群';
+  const bullets = ['全额退款走原支付渠道', '部分退款仍在联调 T65'];
+  await deck.getByLabel('摘要（每行一条）').fill(mine);
+  await deck.getByRole('link', { name: '打开完整 PPT' }).click();
+  const field = page.getByLabel('要点（每行一条）');
+  await expect(field).toHaveValue(mine);
+  await queueWriterTurn(request, project, [
+    { type: 'callTool', name: 'submit_slide', args: { ...secondPage, content: { ...secondPage.content, bullets } } },
+  ]);
+  await page.getByRole('textbox', { name: '让 AI 改' }).fill('只把本页要点展开成两条，注明第二条还在联调。');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+  const discard = page.getByRole('button', { name: '放弃本地修改' });
+  await discard.press('Tab');
+  const save = page.getByRole('button', { name: '保存本页' });
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(field).toHaveValue(mine);
+  const notice = page.getByRole('group', { name: '内容' }).getByRole('status');
+  await expect(notice).toContainText(bullets.join('\n'));
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('slide-update.png'), animations: 'disabled' });
+  await discard.press('Enter');
+  await expect(field).toHaveValue(bullets.join('\n'));
+  await expect(save).toHaveCount(0);
+});
+
+test('6A · 讲稿更新很长时可用键盘看完原文，保存前始终能看到更新提示', async ({ page, request }, info) => {
+  const { deck, pages } = await madeDeck(page, request);
+  await pages.last().click();
+  await deck.getByRole('link', { name: '打开完整 PPT' }).click();
+  await page.setViewportSize({ width: 1024, height: 700 });
+  const script = page.getByLabel('讲稿');
+  await expect(script).toHaveValue(secondPage.notes);
+  const location = new URL(page.url());
+  const url = `${API_BASE}/decks/${location.pathname.split('/').at(-1)}/slides/${location.searchParams.get('slide')}`;
+  const mine = '保留退款流程说明 N82。';
+  await script.fill(mine);
+  const notes = Array.from({ length: 48 }, (_, i) => `复核渠道 ${i + 1} 的实际进度`).join('\n');
+  const response = await request.patch(url, { headers: AUTH, data: { content: { layout: 'bullets' }, notes } });
+  await expect(response).toBeOK();
+  const notice = page.getByRole('group', { name: '内容' }).getByRole('status');
+  await expect(notice).toContainText(notes);
+  await expect(script).toBeFocused();
+  const save = page.getByRole('button', { name: '保存本页' });
+  const discard = page.getByRole('button', { name: '放弃本地修改' });
+  await discard.press('Tab');
+  await expect(save).toBeFocused();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await script.press('Tab');
+  await expect(notice.locator(':focus')).toBeVisible();
+  await page.keyboard.press('End');
+  await expect
+    .poll(() =>
+      notice.evaluate((el) => {
+        const box = document.activeElement;
+        return box && el.contains(box) && box.scrollTop > 0 && box.scrollHeight - box.scrollTop <= box.clientHeight + 1;
+      }),
+    )
+    .toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(discard).toBeFocused();
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(script).toHaveValue(mine);
+  const settings = await request.get(`${API_BASE}/settings`, { headers: AUTH });
+  const theme = (await settings.json())['ui.theme'];
+  try {
+    await patchSettings(request, { 'ui.theme': ThemeId.Dracula });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', ThemeId.Dracula);
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('slide-script.png'), animations: 'disabled' });
+  } finally {
+    await patchSettings(request, { 'ui.theme': theme });
+  }
+  await discard.press('Enter');
+  await expect(script).toHaveValue(notes);
+});
+
 test('59-02 他页更新不中断输入，完整页的旧保存回执不清分屏下一次编辑', async ({ page, request }) => {
   const { deck, edit, title } = await madeDeck(page, request);
   await deck.getByRole('link', { name: '打开完整 PPT' }).click();

@@ -33,12 +33,14 @@ export function SlideChanges({ edited, latest }: { edited: SlideDraftFields; lat
   return (
     <div className={styles.slideChanges} role="status">
       <strong>{latest ? C.pageChanged : C.layoutChanged}</strong>
-      {items.map(({ label, value }) => (
-        <div key={label}>
-          <div className="hint">{label}</div>
-          <div>{value}</div>
-        </div>
-      ))}
+      <div className={styles.changedFields}>
+        {items.map(({ label, value }) => (
+          <div key={label}>
+            <div className="hint">{label}</div>
+            <div>{value}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
