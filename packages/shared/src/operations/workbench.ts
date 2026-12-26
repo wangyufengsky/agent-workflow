@@ -166,7 +166,7 @@ export const saveWorkbenchReportDraftOp = defineOperationContract({
   id: 'workbench.saveReportDraft',
   title: 'op.workbench.saveReportDraft',
   description:
-    'Save a report from workbench_activity with reportKind in this turn. Use report.current.id for updates and report.template.id as templateId. Copy report.projectIds if comparing scopes. Cite evidenceKeys from items, journal:YYYY-MM-DD or todo:<id>. Preserve corrections and restrictions.',
+    'Save a report from workbench_activity with reportKind in this turn. Use report.current.id for updates and report.template.id as templateId. Copy report.projectIds if comparing scopes. Cite evidenceKeys from items, journal:YYYY-MM-DD or todo:<id>. Preserve corrections and restrictions. For report.current.manuallyEdited, call this tool once to show the user the proposed edit for confirmation before writing. Do not ask for a second confirmation in chat',
   assistantOmit: ['updatedAt'],
   input: saveWorkbenchReportDraftInputSchema,
   output: workbenchReportSchema,

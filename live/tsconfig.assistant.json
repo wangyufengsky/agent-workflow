@@ -3,6 +3,7 @@
   "compilerOptions": { "types": ["node"] },
   "include": [
     "assistant-evaluation.ts",
+    "workbench-reports.live.test.ts",
     "assistant-related-work.live.test.ts",
     "assistant-delegation.live.test.ts",
     "assistant-direct.live.test.ts",

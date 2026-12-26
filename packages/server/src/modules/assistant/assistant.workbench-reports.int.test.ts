@@ -136,7 +136,9 @@ it('按本轮实际日报取证，另查其他日期不换目标，唯一确认�
 });
 
 it('不能跨回合借用依据、提交空或伪造引用，也不能自行传入来源、时间和确认结果', async () => {
-  const { inputSchema } = await describeTool(t, id, save);
+  const { inputSchema, description } = await describeTool(t, id, save);
+  // 单独发现此工具时也必须知道如何把手改稿交用户核对，不能再多问一次。
+  expect(description).toMatch(/manuallyEdited.*confirmation.*before writing/i);
   expect(inputSchema.required).toContain('evidenceKeys');
   for (const key of [
     'trigger',

@@ -224,6 +224,11 @@ async function updateByChat(evaluation: AssistantEvaluation, previous: Workbench
   const turn = await evaluation.turn(id, '更新原日报', question, { expectNoNativeApproval: true });
   facts.attempts = turn.attempts;
   facts.proposalMs = Date.now() - begun;
+  facts.chat = {
+    mentionsConfirmation: /确认|同意|批准/.test(turn.reply),
+    mentionedRevision: ['M41', 'D52', restriction].every((value) => turn.reply.includes(value)),
+    mentionsSaved: /已(?:经)?(?:成功)?(?:保存|写入|更新|修改)/.test(turn.reply),
+  };
   const action = 'workbench_saveReportDraft';
   const calls = completedOperations(
     turn.entries,
