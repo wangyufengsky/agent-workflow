@@ -1,3 +1,4 @@
+import { EntityKind } from '@aw/shared';
 import { useNavigate } from '@tanstack/react-router';
 import { memo, type ReactNode, useId } from 'react';
 import type { Components } from 'react-markdown';
@@ -9,40 +10,35 @@ import { WORKBENCH_COPY as C } from '../../copy/workbench.ts';
 import { openBrowserUrl } from '../browser/browser.page.tsx';
 import styles from './assistant.module.css';
 import { FileLink, useMessageLinks } from './conversation-links.tsx';
+import { ConversationLinkCard, DeckLinkCard, EntityLinkCard, KnowledgeLinkCard } from './entity-link-card.tsx';
 import { followAssistant } from './handoff.ts';
-import { isWebUrl, linkParts, messageLinks } from './message-links.ts';
+import { AppLink, type InlineLink } from './link-card.tsx';
+import { isWebUrl, linkParts, messageLinks, replyTarget } from './message-links.ts';
 import { TaskLinkCard } from './task-link-card.tsx';
 import { openPanel } from './workspace-state.ts';
 
-/** A knowledge answer cites as `[[n]](link)` (18 §4a): the mark reads as a small numbered chip. */
-const CITATION = /^\[(\d+)\]$/;
-const TASK_LINK = /^\/tasks\/([0-9a-fA-F-]+)$/;
-
-/** A link to a page of the app (a knowledge answer's citations and conversation, 18 §4a): opens beside the panel. */
-function InAppLink({ href, children }: { href: string; children: ReactNode }) {
-  const navigate = useNavigate();
-  const citation = typeof children === 'string' ? CITATION.exec(children)?.[1] : undefined;
-  const taskId = citation === undefined ? TASK_LINK.exec(href)?.[1] : undefined;
-  if (taskId !== undefined) {
-    return (
-      <TaskLinkCard href={href} taskId={taskId}>
-        {children}
-      </TaskLinkCard>
-    );
+function InAppLink(link: InlineLink) {
+  const { href, children } = link;
+  const target = replyTarget(href, typeof children === 'string' ? children : undefined);
+  if (!target) return <AppLink {...link} />;
+  switch (target.kind) {
+    case 'citation':
+      return (
+        <AppLink href={href} className={styles.cite} aria-label={KNOWLEDGE_COPY.citationMark(Number(target.number))}>
+          {target.number}
+        </AppLink>
+      );
+    case EntityKind.Task:
+      return <TaskLinkCard link={link} id={target.id} nodeId={target.nodeId} />;
+    case EntityKind.KnowledgeConversation:
+      return <KnowledgeLinkCard link={link} target={target} />;
+    case EntityKind.Deck:
+      return <DeckLinkCard link={link} target={target} />;
+    case 'conversation':
+      return <ConversationLinkCard link={link} id={target.id} />;
+    default:
+      return <EntityLinkCard link={link} target={target} />;
   }
-  return (
-    <a
-      href={href}
-      className={citation === undefined ? undefined : styles.cite}
-      aria-label={citation === undefined ? undefined : KNOWLEDGE_COPY.citationMark(Number(citation))}
-      onClick={(e) => {
-        e.preventDefault();
-        followAssistant(() => navigate({ href }));
-      }}
-    >
-      {citation ?? children}
-    </a>
-  );
 }
 
 function BrowserLink({ href, children }: { href: string; children: ReactNode }) {

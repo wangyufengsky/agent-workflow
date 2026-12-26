@@ -977,8 +977,7 @@
 }
 
 /* 一轮只占一行执行入口。详情保留原记录和各自的展开状态。 */
-.execution,
-.delegated {
+.execution {
   color: var(--sub);
   font-size: var(--fs-sm);
   min-width: 0;
@@ -1012,67 +1011,102 @@
   cursor: pointer;
   padding-block: var(--s-1);
 }
-.execution > summary:hover,
-.delegated:hover,
-.material > button:not(:global(.icon-btn)):hover {
+.execution > summary:hover {
   color: var(--ink);
 }
 .execution > .message {
   margin-block-start: var(--s-2);
 }
-.delegated,
-.material > button:not(:global(.icon-btn)),
 .taskStatus,
-.handle > span:last-child {
+.handle > span:last-child,
+.delegated > span:last-child {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
 }
-.job {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  gap: var(--s-1);
-}
-.job > button:first-child {
-  color: var(--accent-ink);
-  text-align: start;
-}
-.delegated {
-  align-self: flex-start;
-  padding-block: var(--s-1);
-  line-height: 1.6;
-  text-align: left;
-}
-.message > .delegated:not(:first-child),
-.message > .material:not(:first-child),
+.message > .work:not(:first-child),
 .message > .task:not(:first-child) {
   margin-top: var(--s-3);
 }
-.delegated svg:first-child,
-.material > button:not(:global(.icon-btn)) svg:first-child {
-  color: var(--accent-ink);
+.work[data-status="run"] {
+  box-shadow: inset 0 0 0 1px var(--run-line);
 }
-.material {
+.work[data-status="wait"] {
+  box-shadow: inset 0 0 0 1px var(--wait-line);
+}
+.materialOpen,
+.delegated,
+.job,
+.job > button:first-child {
+  min-width: 0;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--s-2);
-  font-size: var(--fs-sm);
-}
-.material > button:not(:global(.icon-btn)) {
   text-align: start;
-  overflow-wrap: anywhere;
-  min-width: 0;
-  max-width: 100%;
-  color: var(--sub);
-  padding-block: var(--s-1);
 }
-.material > button:not(:global(.icon-btn)) > span + span {
+.materialOpen,
+.job > button:first-child {
+  flex: 1;
+}
+.materialOpen > svg,
+.jobState {
   flex: none;
 }
-.material > button:not(:global(.icon-btn)):disabled {
-  color: var(--muted);
+.workTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--ink);
+  margin-block: var(--s-1);
+}
+.source {
+  overflow-wrap: anywhere;
+}
+.delegated {
+  flex-wrap: wrap;
+}
+.delegated strong {
+  color: var(--ink);
+}
+.delegated > span:last-child {
+  margin-inline-start: auto;
+  color: var(--accent-ink);
+}
+.jobs {
+  padding: var(--s-1) 0 0;
+  margin: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+.job > button:first-child {
+  min-height: 32px;
+}
+.jobTarget,
+.jobState {
+  color: var(--sub);
+  font-size: var(--fs-xs);
+}
+.jobTarget {
+  max-width: 30%;
+}
+.job > button :global(.dot) {
+  color: var(--idle);
+}
+.job > button[data-status="active"] :global(.dot) {
+  color: var(--run);
+}
+.job > button[data-status="waiting"] :global(.dot) {
+  color: var(--wait);
+}
+.job > button[data-status="completed"] :global(.dot) {
+  color: var(--ok);
+}
+.job > button[data-status="failed"] :global(.dot) {
+  color: var(--danger);
 }
 .task {
   display: grid;
@@ -1124,17 +1158,15 @@
 }
 .taskLine > span:last-child,
 .handle > span:last-child,
-.task svg,
-.material svg,
-.delegated svg {
+.task svg {
   flex: none;
 }
 .taskStatus[data-wait],
-.notice,
 .handle {
   color: var(--warn);
 }
 .taskStatus[data-error],
+.handle[data-problem="true"],
 .problem {
   color: var(--danger);
 }
@@ -1145,6 +1177,11 @@
 }
 .handle:hover > span:last-child {
   text-decoration: underline;
+}
+.materialOpen:hover:not(:disabled) .workTitle,
+.delegated:hover strong,
+.job > button:first-child:hover > span:nth-child(2) {
+  color: var(--accent-ink);
 }
 .track {
   display: flex;

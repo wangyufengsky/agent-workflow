@@ -1,12 +1,17 @@
-/* Uses theme tokens only (scripts/lint-css.mjs). */
-/* Attribute selector [href] beats .markdown a (0,1,1) without !important. */
+/* 用 href 选择器提高权重，避免继承 Markdown 的普通链接样式。 */
 .card[href] {
-  display: flex;
+  display: inline-flex;
+  vertical-align: middle;
   flex-direction: column;
   gap: var(--s-2);
-  width: 100%;
-  max-width: 520px;
-  margin-top: 6px;
+  /* 给引导词和句读留位置，让文中的「和」「。」不独占一行。 */
+  width: max(16rem, 100% - 5em);
+  max-width: min(520px, 100% - var(--s-2));
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--font);
+  margin: var(--s-1);
   padding: var(--s-3);
   border-radius: var(--r-md);
   background: var(--panel);
@@ -60,10 +65,10 @@
 }
 
 .meta {
-  flex: 1;
+  flex: 1 1 8rem;
   min-width: 0;
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--sub);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -71,8 +76,10 @@
 
 .customLabel {
   display: block;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--fs-xs);
-  color: var(--accent);
+  color: var(--accent-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -106,6 +113,36 @@
   transition:
     transform var(--t-fast) var(--ease),
     color var(--t-fast) var(--ease);
+}
+.arrow::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+  margin-right: var(--s-1);
+}
+.detail {
+  color: var(--sub);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.card[data-compact="true"] {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-block: var(--s-2);
+}
+.card[data-compact="true"] .head {
+  max-width: 100%;
+}
+.card[data-compact="true"] .meta {
+  flex-basis: auto;
+  max-width: 10rem;
+}
+.card[data-compact="true"] .titleRow {
+  flex: 1 1 8rem;
 }
 
 .card[href]:hover .arrow {
@@ -166,14 +203,12 @@
   color: var(--muted);
 }
 
-/* Loading state: compact pill card with gentle shimmer */
+/* 查询期间只占一个胶囊，不可用时保留原链接。 */
 .loading[href] {
-  display: inline-flex;
   flex-direction: row;
   align-items: center;
   gap: var(--s-2);
   width: auto;
-  max-width: min(100%, 520px);
   padding: 6px var(--s-3);
   border-radius: var(--r-pill);
   box-shadow: inset 0 0 0 1px var(--line-2);

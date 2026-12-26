@@ -50,7 +50,7 @@ import cards from './cards.module.css';
 import { ChartCard } from './chart-card.tsx';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { PeerMessage } from './collaboration-origin.tsx';
-import { requests } from './collaboration-status.ts';
+import { progressOf, requests, stateOf } from './collaboration-status.ts';
 import { CompactionMarker, useCompactions } from './compaction-history.tsx';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
@@ -166,44 +166,72 @@ function DelegatedTurn({ id, jobs }: { id: string; jobs: Extract<CollaborationDT
   const chats = useQuery({ ...conversationsQuery, enabled: false });
   const open = useOpenWork();
   const summary = COLLABORATION_COPY.turn(jobs.length);
-  const states = Map.groupBy(jobs, (item) =>
-    requests(
-      item,
-      chats.data?.find((child) => child.id === item.childId),
-    )
+  const rows = jobs.map((job) => {
+    const child = chats.data?.find((c) => c.id === job.childId);
+    const pending = requests(job, child);
+    const label = pending
       ? COLLABORATION_COPY.waiting
-      : item.queuePosition
+      : job.queuePosition
         ? WORKBENCH_COPY.queued
-        : COLLABORATION_COPY.state[item.status],
+        : progressOf(job, child);
+    return { job, pending, label, state: stateOf(job, child) };
+  });
+  const states = [...Map.groupBy(rows, (row) => row.label)].map(([name, items]) =>
+    items.length === jobs.length ? name : ENTITY_COPY.delegationState(name, items.length),
   );
-  const status = [...states]
-    .map(([name, items]) => (items.length === jobs.length ? name : ENTITY_COPY.delegationState(name, items.length)))
-    .join(' · ');
   return (
-    <div className={styles.material}>
+    <section className={`${cards.card} ${cards.result} ${styles.work}`}>
       <button
         className={styles.delegated}
         type="button"
         aria-label={summary}
-        aria-description={status}
+        aria-description={states.join(' · ')}
         onClick={() => {
           openPanel(id, 'collaboration');
           visit(id);
         }}
       >
-        <Icon name="team" size="sm" />
-        {summary} · {status}
-        <Icon name="chevRight" size="sm" />
-      </button>
-      {jobs.map((job) => (
-        <span key={job.id} className={styles.job}>
-          <button type="button" className="ellipsis" onClick={() => open(job)} title={job.title}>
-            {job.title}
-          </button>
-          <WorkMenu item={job} />
+        <span className={cards.tile} data-tone="accent">
+          <Icon name="team" />
         </span>
-      ))}
-    </div>
+        <strong>{summary}</strong>
+        {states.map((state) => (
+          <span className={cards.chip} key={state}>
+            {state}
+          </span>
+        ))}
+        <span>
+          {ENTITY_COPY.collaboration}
+          <Icon name="chevRight" size="sm" />
+        </span>
+      </button>
+      <ul className={styles.jobs}>
+        {rows.map(({ job, label, pending, state }) => (
+          <li key={job.id} className={styles.job}>
+            <button
+              type="button"
+              title={job.title}
+              aria-label={job.title}
+              aria-description={[job.targetProjectName, label].filter(Boolean).join(' · ')}
+              data-status={state}
+              onClick={() => open(job)}
+            >
+              <span className={state === 'active' ? 'dot pulse' : 'dot'} aria-hidden="true" />
+              <span className="ellipsis grow">{job.title}</span>
+              {job.targetProjectName && <span className={`ellipsis ${styles.jobTarget}`}>{job.targetProjectName}</span>}
+              {pending > 0 ? (
+                <span className={cards.chip} data-status="pending">
+                  {COLLABORATION_COPY.requests(pending)}
+                </span>
+              ) : (
+                <span className={styles.jobState}>{label}</span>
+              )}
+            </button>
+            <WorkMenu item={job} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -37,7 +37,7 @@ export const DEV_COPY = {
   loaded: '本轮已加载',
   tools: '工具',
   runningTools: '正在运行的工具',
-  related: '关联任务',
+  related: '相关工作',
   none: '暂无',
   error: '最近错误',
   plan: '编辑计划',

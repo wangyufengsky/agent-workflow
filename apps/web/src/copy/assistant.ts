@@ -375,6 +375,19 @@ export const ASSISTANT_SETTINGS_COPY = {
 
 /** Navigation cards of the objects the assistant's calls produced (D66). */
 export const ENTITY_COPY = {
+  reviewFailure: '查看并重试',
+  permission: '等待授权',
+  outlineReady: '大纲已生成，确认后开始逐页制作',
+  confirmOutline: '去确认',
+  pageProgress: (made: number, total: number) => `${made} / ${total} 页`,
+  page: (seq: number, title: string) => `第 ${seq} 页 · ${title}`,
+  turn: (seq: number) => `第 ${seq} 轮`,
+  step: (name: string) => `步骤 · ${name}`,
+  sections: (done: number, total: number) => `${done} / ${total} 节`,
+  collaboration: '查看协作',
+  proposal: '开发工作区方案',
+  branch: '分支',
+  delivery: '交付',
   handle: '去处理',
   task: '开发任务',
   delegationState: (state: string, count: number) => `${count} 项${state}`,

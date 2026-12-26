@@ -17,7 +17,7 @@ function readProp(value: unknown, key: string): unknown {
   return Reflect.get(value, key);
 }
 
-function textOf(node: unknown): string {
+export function textOf(node: unknown): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (Array.isArray(node)) {
     let out = '';

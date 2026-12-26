@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { KnowledgeSourceKind } from '../enums/knowledge.ts';
-import { citationMarkers, classifySource } from './citations.ts';
+import { answerExcerpt, citationMarkers, classifySource } from './citations.ts';
+
+it('问答摘要折叠为一行，去掉引文序号，保留行内代码中的下标', () => {
+  expect(answerExcerpt('**默认**取 `items[2]` [1]。\n\n  可选 [2][3]。')).toBe('默认取 items[2]。 可选。');
+});
 
 const numbers = (answer: string) => citationMarkers(answer).map((m) => m.n);
 

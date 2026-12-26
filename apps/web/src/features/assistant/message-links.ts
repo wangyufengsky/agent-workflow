@@ -1,4 +1,4 @@
-import { readWebsiteRequestSchema } from '@aw/shared';
+import { EntityKind, readWebsiteRequestSchema } from '@aw/shared';
 import type { ExtraProps } from 'react-markdown';
 import { type FileRoot, portablePath } from './file-scope.ts';
 
@@ -98,14 +98,40 @@ type Node = Element['children'][number];
 
 // 模型有时把原件地址写成纯文本或行内代码。只识别应用已有的定位格式，链接文字仍可原样复制。
 const id = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const child = `conversation=${id}&original=true`;
+const entityPaths = {
+  initiatives: EntityKind.Initiative,
+  designs: EntityKind.Design,
+  'git/reviews': EntityKind.GitReview,
+  batches: EntityKind.Batch,
+  schedules: EntityKind.Schedule,
+};
 const workAddresses = [
-  `tasks/${id}(?:/nodes/${id}(?:[?]question=${id})?)?`,
-  `knowledge/${id}(?:[?]turn=${id}(?:&cite=[1-9][0-9]*)?)?`,
-  `ppt/${id}(?:[?]slide=${id})?`,
-  `[?]${child}`,
+  `tasks/(?<task>${id})(?:/nodes/(?<node>${id})(?:[?]question=${id})?)?`,
+  `knowledge/(?<knowledge>${id})(?:[?]turn=(?<turn>${id})(?:&cite=(?<cite>[1-9][0-9]*))?)?`,
+  `ppt/(?<deck>${id})(?:[?]slide=(?<slide>${id}))?`,
+  `[?]conversation=(?<conversation>${id})&original=true`,
+  ...Object.entries(entityPaths).map(([path, kind]) => `${path}/(?<${kind}>${id})`),
 ];
-const address = new RegExp(String.raw`(?<![\w/:?=&#.-])/(?:${workAddresses.join('|')})(?![\w/?=&#-]|\.\w)`, 'gi');
+const workPath = `/(?:${workAddresses.join('|')})`;
+const address = new RegExp(String.raw`(?<![\w/:?=&#.-])${workPath}(?![\w/?=&#-]|\.\w)`, 'gi');
+const wholeAddress = new RegExp(`^${workPath}$`, 'i');
+
+/** 裸路径和 Markdown 链接使用同一套定位规则。数字引文优先，带 cite 的原文链接仍直达引用。 */
+export function replyTarget(href: string, label?: string) {
+  const number = label && /^\[(\d+)\]$/.exec(label)?.[1];
+  if (number) return { kind: 'citation', number } as const;
+  const match = wholeAddress.exec(href)?.groups;
+  if (!match || match.cite) return;
+  if (match.task) return { kind: EntityKind.Task, id: match.task, nodeId: match.node } as const;
+  if (match.knowledge)
+    return { kind: EntityKind.KnowledgeConversation, id: match.knowledge, turnId: match.turn } as const;
+  if (match.deck) return { kind: EntityKind.Deck, id: match.deck, slideId: match.slide } as const;
+  if (match.conversation) return { kind: 'conversation', id: match.conversation } as const;
+  for (const kind of Object.values(entityPaths)) {
+    const id = match[kind];
+    if (id) return { kind, id };
+  }
+}
 
 // 模型有时把会话写成对象路径，也会把任务或文稿页写成主页参数。
 // 只转换类型和完整 ID 明确的本地链接，含其他参数的旧链接仍交给原页面。

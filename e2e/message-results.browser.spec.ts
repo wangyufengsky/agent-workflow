@@ -255,6 +255,7 @@ test('模型创建任务后原卡显示真实问题和进度，处理后更新�
     await page.screenshot({ path: info.outputPath('blocked-task.png'), animations: 'disabled' });
     const requestLink = card.getByRole('link', { name: '查看原请求' });
     await expect(requestLink).toHaveAttribute('href', /\/tasks\/[^/]+\/nodes\/[^?]+\?question=.+/);
+    const node = (await requestLink.getAttribute('href'))?.split('?')[0];
     await card.getByLabel('输入你的回答……').fill('请按比例返还');
     await card.getByRole('button', { name: '提交', exact: true }).click();
     await expect(card).not.toContainText(question);
@@ -266,6 +267,16 @@ test('模型创建任务后原卡显示真实问题和进度，处理后更新�
     await input.press('Enter');
     await expect(stream).toContainText('我查到你提到的任务');
     await expect(card).toHaveCount(1);
+    await queueAssistantTurn(request, [{ type: 'text', text: `查看[**首步**](${node})。` }]);
+    await input.fill('给我首步的链接');
+    await input.press('Enter');
+    const link = stream.getByRole('link', { name: /首步/ });
+    await expect(link).toContainText('步骤 · 定位根因');
+    await expect(link.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2');
+    await expect(link.locator(':not(span)')).toHaveCount(0);
+    await link.click();
+    await expect(page).toHaveURL((url) => url.pathname === node);
+    await expect(page.getByTestId('node-page')).toContainText('定位根因');
   } finally {
     await patchSettings(request, {
       'assistant.alwaysAllow': saved['assistant.alwaysAllow'],
@@ -317,6 +328,9 @@ test('委派行随子会话的授权请求更新，处理后可以复查当时�
   const { items }: { items: { childId: string }[] } = await jobs.json();
   for (const job of items) ownConversation(job.childId);
   await expect(row).toHaveAccessibleDescription('待处理');
+  const job = stream.getByRole('listitem').filter({ hasText: '完善退款说明' });
+  await expect(job.getByRole('button', { name: '更多工作操作' })).toBeVisible();
+  await expect(job).toContainText('待处理 1');
   await row.click();
   await openBeside(
     page.getByRole('complementary', { name: '协作' }).getByTestId('work-row').filter({ hasText: '完善退款说明' }),
