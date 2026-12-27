@@ -2,13 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listCollaborationsOp, ThemeId } from '@aw/shared';
-import { expect } from '@playwright/test';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { holdReply, outline, subject } from './collaboration-samples.ts';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject, patchSettings, queueResearchTurn, queueWriterTurn } from './helpers.ts';
 
-test('本会话的五项协作按状态分组，任务中心打开独立任务不改变归属', async ({ page, request, ownConversation }, info) => {
+const title = '订单退款流程改造';
+const task = '完善退款回调与状态同步';
+const independent = '独立创建的对账单检查';
+
+async function openGroup(page: Page, request: APIRequestContext, ownConversation: (id: string) => void) {
   const project = await createProject(request, null);
   writeFileSync(join(project.repoPath, '说明.md'), '项目约定\n退款资料来自第二行。\n');
   const post = async (path: string, data: Record<string, unknown>) => {
@@ -23,7 +27,6 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   });
   const { id }: { id: string } = await owner.json();
   ownConversation(id);
-  const title = '订单退款流程改造';
   await expect(
     await request.patch(`${API_BASE}/assistant/conversations/${id}`, { headers: AUTH, data: { title } }),
   ).toBeOK();
@@ -44,14 +47,12 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   await expect(choices.getByRole('button', { name: /委派/ })).toHaveCount(0);
   await choices.getByRole('button', { name: '开发任务' }).click();
   const form = page.getByRole('dialog', { name: '转为任务' });
-  const task = '完善退款回调与状态同步';
   await form.getByLabel('需求', { exact: true }).fill(task);
   const transfer = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/assistant/task-transfers'));
   await form.getByRole('button', { name: '保存草稿' }).click();
   const { workflowId } = (await transfer).postDataJSON().task;
   const detail = page.getByRole('complementary', { name: '任务详情' });
   await expect(detail).toContainText(task);
-  const independent = '独立创建的对账单检查';
   await post('/tasks', { projectId: project.id, workflowId, requirement: independent, start: false });
   await tab.click();
   await expect(panel.getByRole('region')).toHaveCount(1);
@@ -121,6 +122,20 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   const summary = await request.get(`${API_BASE}/assistant/collaborations?id=${id}`, { headers: AUTH });
   const items = listCollaborationsOp.output.parse(await summary.json()).items;
   const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const ppt = items.find((item) => item.kind === 'deck');
+  const branch = rail.getByRole('button', { name: /订单退款流程改造 的 5 项工作/ });
+
+  const ui = { input, ownerButton, branch, tree, panel, tab, more, detail, launch };
+  return { project, id, post, items, children, ppt, check, ui };
+}
+
+test('从协作树打开五项原件，在两个同名子会话和原讨论之间保留各自草稿', async ({
+  page,
+  request,
+  ownConversation,
+}, info) => {
+  const { items, ppt, ui } = await openGroup(page, request, ownConversation);
+  const { input, ownerButton, branch, tree, panel } = ui;
   await input.fill('等我看完原文再讨论。');
   const side = page.getByRole('complementary', { name: '应用助手' });
   const opened = new Set<string>();
@@ -153,13 +168,6 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
       ),
     ),
   );
-  const ppt = items.find((item) => item.kind === 'deck');
-  const linkedTask = items.find((item) => item.kind === 'task');
-  const investigation = items.find((item) => item.kind === 'delegation');
-  if (!investigation) throw new Error('Missing delegation');
-  const result = children.get(investigation.childId);
-  if (!result) throw new Error('Missing expected result');
-  const branch = rail.getByRole('button', { name: /订单退款流程改造 的 5 项工作/ });
   await branch.click();
   await expect(branch).toContainText('待处理');
   await expect(branch).not.toHaveAttribute('data-live');
@@ -181,6 +189,26 @@ test('本会话的五项协作按状态分组，任务中心打开独立任务�
   } finally {
     await patchSettings(request, { 'ui.theme': theme });
   }
+});
+
+test('本会话的五项协作按状态分组，任务中心打开独立任务不改变归属', async ({ page, request, ownConversation }) => {
+  const { project, id, post, items, children, ppt, check, ui } = await openGroup(page, request, ownConversation);
+  const { input, ownerButton, branch, tree, panel, tab, more, detail, launch } = ui;
+  // 只给选中的子会话留草稿，后面从消息链接回去时核对原 ID 和原文。
+  await tree
+    .getByRole('button', { name: /退款链路分析.*子会话/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('original') === 'true');
+  const childId = new URL(page.url()).searchParams.get('conversation');
+  const linkedTask = items.find((item) => item.kind === 'task');
+  const investigation = items.find((item) => item.kind === 'delegation' && item.childId === childId);
+  if (investigation?.kind !== 'delegation') throw new Error('Missing delegation');
+  const result = children.get(investigation.childId);
+  if (!result) throw new Error('Missing expected result');
+  await input.fill('只发给子会话的草稿');
+  await ownerButton.click();
+  await input.fill('等我看完原文再讨论。');
   // 工作与文件沿用一个输入框。中文输入法确认候选时不能提前选中工作或发言。
   const row = panel.getByTestId('work-row').filter({ hasText: task });
   await row.getByRole('button', { name: '更多工作操作' }).click();

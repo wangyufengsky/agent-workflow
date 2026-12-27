@@ -2,7 +2,7 @@
 
 [改动说明](../../61-main-conversation-continuity.md) · [修复前的基线与补测](audit.md) · [P0](references.md) · [P1](related-work.md) · [P2](continuations.md)
 
-基线 v2.0.16（`eafbc118`）。四批功能合入主线后，第五批复核联合旅程。正式发布改用 [v2.0.18](https://github.com/wangyufengsky/agent-workflow/releases/tag/v2.0.18)，v2.0.17 只作验证标签。设计初稿和精简稿随第一批合入。
+基线 v2.0.16（`eafbc118`）。四批功能合入主线后，第五批复核联合旅程。正式发布改用 [v2.0.19](https://github.com/wangyufengsky/agent-workflow/releases/tag/v2.0.19)，v2.0.17 和 v2.0.18 保留为验证标签。设计初稿和精简稿随第一批合入。
 
 ## 1. 分批结果
 
@@ -17,6 +17,8 @@
 [首次标签检查](https://github.com/wangyufengsky/agent-workflow/actions/runs/52116554864)在 Linux arm64 暴露了关闭工作环境弹窗时的焦点竞争。用户刚返回输入框，下一帧又把焦点移回入口，快捷键无法发送草稿。修复后仅在焦点落回页面时恢复入口。用浏览器时钟在主页和侧栏复现同一顺序，核对保存角色不发送消息、输入框保留焦点、快捷键只发送一次。组合键发给实际持有焦点的控件。
 
 [发布修复](https://github.com/wangyufengsky/agent-workflow/pull/376)还处理了本机全量检查发现的附件问题。切换到设置页时，主页和侧栏会短暂共存。旧主页先打开文件选择框，选完文件时主页已退出，上传没有发出。现在由已聚焦的输入框打开选择框。按原顺序核对侧栏上传的文件、发送内容和下一份草稿。
+
+[第二次标签检查](https://github.com/wangyufengsky/agent-workflow/actions/runs/52147389076)暴露了两处浏览器用例问题。J11 在任务卡读到新摘要后结束拦截，避免清理任务时继续处理已释放的响应。协作组原用例在 macOS 达到总时限，清理已开始才核对最后一次分组。现在分开验证五项原件与草稿往返、引用与任务归属，两条旅程各自创建完整样本。保留原断言、超时和零重试设置。
 
 ## 2. 从审查到汇报
 
