@@ -41,7 +41,8 @@ async function clipboard(page: Page) {
       completed,
       drain: () => Promise.all(nativeWrites),
       rejected,
-      read: () => native.readText(),
+      // Windows 系统剪贴板读回 CRLF。只在读回时统一换行，写入参数和完成顺序仍逐字核对。
+      read: async () => (await native.readText()).replaceAll('\r\n', '\n'),
       release: gate.resolve,
       set: (mode: 'delay' | 'deny' | 'missing' | 'allow') => {
         const writeText = async (text: string) => {
