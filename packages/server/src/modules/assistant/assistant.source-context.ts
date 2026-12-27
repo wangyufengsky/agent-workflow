@@ -1,22 +1,28 @@
 import { createHash } from 'node:crypto';
+import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import {
   AppError,
   ASSISTANT_CONTEXT_MAX_CHARS,
   type AssistantSource,
+  assistantSourceKey,
   BrowserCaseOutcome,
   databaseCitationLabel,
+  ERROR_HTTP_STATUS,
   ErrorCode,
   InboxKind,
   type KnowledgeConversationDTO,
   KnowledgeTurnStatus,
   knowledgeLink,
 } from '@aw/shared';
+import type { DbExecutor } from '../../core/db/database.ts';
 import type { DesignsService } from '../designs/index.ts';
 import type { FunctionalTestsService } from '../functional-tests/index.ts';
 import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { InboxService } from '../inbox/index.ts';
 import type { KnowledgeService } from '../knowledge/index.ts';
 import type { TasksService } from '../tasks/index.ts';
+import type { OutboxMessage } from './assistant.repo.ts';
+import { createSourceRepo } from './assistant.sources.repo.ts';
 export type Sources = {
   knowledge: KnowledgeService;
   tasks: TasksService;
@@ -198,4 +204,52 @@ export function sourceContext(deps: Sources, s: AssistantSource, previous: strin
       });
     }
   }
+}
+
+// 同一批可能有同一来源的多个位置。只在受理后提交最后一个已送达游标，不改变返回位置。
+export function prepareHandoffs(
+  deps: Sources & { db: DbExecutor; prompts: Prompts },
+  pending: OutboxMessage[],
+  discard: (id: number, error?: AppError) => void,
+) {
+  const repo = createSourceRepo(deps.db);
+  const cursors = new Map<string, string>();
+  const messages: OutboxMessage[] = [];
+  for (const m of pending) {
+    if (m.kind === 'handoff') {
+      const key = assistantSourceKey(m.source);
+      const location = JSON.stringify(m.source);
+      const binding = repo.get(m.source);
+      try {
+        const context = sourceContext(deps, m.source, cursors.get(key) ?? binding?.cursor ?? '');
+        messages.push({
+          ...m,
+          text: renderTemplate(deps.prompts[PromptName.AssistantSourceHandoff], {
+            location,
+            label: context.label,
+            context: context.text,
+          }),
+        });
+        // 问答共用轮次进度。其他来源切换位置后，去重留下的末条不一定是最近一次点击。
+        if (m.source.kind === 'knowledge' || binding?.location === location) cursors.set(key, context.cursor);
+      } catch (error) {
+        if (!(error instanceof AppError) || ERROR_HTTP_STATUS[error.code] !== 404) throw error;
+        discard(m.id, error);
+      }
+      continue;
+    }
+    if (m.knowledge) {
+      // 研究可能在等待投递或受理时结束。交接已含最新答案时无需再送完成回执。
+      const { key, cursor, after } = m.knowledge;
+      const last = cursors.get(key) ?? repo.cursor(key);
+      if (last === cursor || (after && last !== after)) {
+        // 同批交接仍可能提交失败，重合回执随该批一起确认。
+        if (!cursors.has(key)) discard(m.id);
+        continue;
+      }
+      cursors.set(key, cursor);
+    }
+    messages.push(m);
+  }
+  return { messages, cursors };
 }

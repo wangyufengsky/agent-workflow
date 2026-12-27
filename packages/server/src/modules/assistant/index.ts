@@ -1,4 +1,3 @@
-import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   actAssistantBrowserOp,
@@ -51,14 +50,11 @@ import type { DatabaseInvestigations } from '../database-investigations/index.ts
 import type { DecksService } from '../decks/index.ts';
 import type { DocumentProcessor } from '../document-processor/index.ts';
 import type { ExcelScripts } from '../excel/index.ts';
-import type { GitReviewsService } from '../git-reviews/index.ts';
 import type { ImageAnalysis } from '../image-analysis/index.ts';
 import type { InitiativesService } from '../initiatives/index.ts';
-import type { KnowledgeService } from '../knowledge/index.ts';
 import type { Office } from '../office/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { SchedulesService } from '../schedules/index.ts';
-import type { TasksService } from '../tasks/index.ts';
 import type { TeamService } from '../team/index.ts';
 import type { WorkbenchService } from '../workbench/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
@@ -103,21 +99,14 @@ export type AssistantModuleDeps = Omit<
 > & {
   /** Bearer token of `/mcp/assistant`, separate from the execution MCP's (D25). */
   token: string;
-  prompts: Prompts;
-  functionalTests: import('../functional-tests/index.ts').FunctionalTestsService;
-  inbox: import('../inbox/index.ts').InboxService;
-  designs: import('../designs/index.ts').DesignsService;
-  tasks: TasksService;
   projects: ProjectsService;
   roles: import('../roles/index.ts').RolesService;
   workflows: WorkflowsService;
-  knowledge: KnowledgeService;
   decks: DecksService;
   workbench: Pick<WorkbenchService, 'prepareAssistantDraft' | 'saveAssistantReport'>;
   batches: BatchesService;
   schedules: SchedulesService;
   initiatives: InitiativesService;
-  gitReviews: GitReviewsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
   team: TeamService;
   browser: BrowserService;

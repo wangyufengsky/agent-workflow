@@ -26,6 +26,12 @@ export function createSourceRepo(db: DbExecutor) {
         .get();
       return row && decode(row);
     },
+    cursor(key: string) {
+      return db.select({ cursor: sources.cursor }).from(sources).where(eq(sources.key, key)).get()?.cursor ?? '';
+    },
+    advance(key: string, cursor: string) {
+      db.update(sources).set({ cursor }).where(eq(sources.key, key)).run();
+    },
     list(conversationId?: string) {
       return db
         .select()

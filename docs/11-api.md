@@ -899,7 +899,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 ## 助手来源交接
 
-`POST /assistant/source-handoff` 接受 `{source}`，按来源复用或建立助手会话，返回更新后的会话 DTO。`POST /assistant/source-location` 接受相同的稳定定位，读取当前项目及节点原提问。两者仅用于工作区界面。会话 DTO 的 `sources` 按最近交接排序。五种定位见 [47](47-assistant-source-handoff.md)。
+`POST /assistant/source-handoff` 接受 `{source}`，按来源复用或建立助手会话，返回更新后的会话 DTO。`POST /assistant/source-location` 接受相同的稳定定位，读取当前项目及节点原提问。两者仅用于工作区界面。会话 DTO 的 `sources` 按最近交接排序。问答、节点提问、浏览器失败步骤、功能测试执行、Git 审查、设计六类定位见 [47](47-assistant-source-handoff.md)。打开时校验并记住返回位置，重复点击同一待发位置只排一次。发出时按各自定位读取原件。已排队位置失效时，在会话中显示相应的未找到错误，移除该项，其他回执照常投递。
 
 ## 性能优化（48 §4.2）
 
