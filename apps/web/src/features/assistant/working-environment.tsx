@@ -86,8 +86,10 @@ function WorkspaceEnvironment({
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
     show(undefined);
-    // 弹窗卸载后再还原焦点，避免 Radix 把同步聚焦拦回已关闭的对话框。
-    requestAnimationFrame(() => trigger.current?.focus());
+    // 等弹窗卸载后再还原焦点。用户已经回到输入框时，保留新的键盘目标。
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) trigger.current?.focus();
+    });
   };
   const w = c.workspace;
   const live = useQuery(changesQuery(c));

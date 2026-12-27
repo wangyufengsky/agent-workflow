@@ -6,7 +6,7 @@ import {
   initiativeDetailSchema,
   taskDetailSchema,
 } from '@aw/shared';
-import { expect, type Page } from '@playwright/test';
+import { expect, type FileChooser, type Page } from '@playwright/test';
 import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts';
 import { test } from './assistant-fixtures.ts';
 import { holdReply } from './collaboration-samples.ts';
@@ -15,6 +15,7 @@ import { addFromMenu, createProject, patchSettings, pickWorkflow, queueAssistant
 
 for (const surface of ['主页', '侧栏']) {
   test(`${surface}保存工作环境中的角色，不发送原会话的草稿`, async ({ page, request, ownConversation }) => {
+    await page.clock.install({ time: new Date('2031-05-25T10:00:00') });
     const project = await createProject(request, null);
     const created = await request.post(`${API_BASE}/assistant/development/conversations`, {
       headers: AUTH,
@@ -63,8 +64,14 @@ for (const surface of ['主页', '侧栏']) {
       await description.fill('核对已退款的交易');
       await description.press('Enter');
       await expect(dialog).toContainText('核对已退款的交易');
+      // 关闭后立即回到草稿。下一帧恢复弹窗入口焦点时，不能抢走已选中的输入框。
+      await page.clock.pauseAt(new Date('2031-05-25T10:01:00'));
       await dialog.getByRole('button', { name: '关闭', exact: true }).click();
       await expect(dialog).toHaveCount(0);
+      await input.focus();
+      await page.clock.resume();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+      await expect(input).toBeFocused();
       const current = assistantConversationSchema.parse(await (await request.get(url, { headers: AUTH })).json());
       expect.soft(messages).toEqual([]);
       expect.soft(current.usage.turns).toBe(0);
@@ -78,7 +85,7 @@ for (const surface of ['主页', '侧栏']) {
       });
       expect(reply.ok()).toBe(true);
       const sent = page.waitForResponse((res) => res.url() === `${url}/messages` && res.request().method() === 'POST');
-      await input.press('ControlOrMeta+Enter');
+      await page.keyboard.press('ControlOrMeta+Enter');
       expect((await sent).ok()).toBe(true);
       await expect(page.getByText('收到，等你确认', { exact: true })).toBeVisible();
       await expect(input).toHaveValue('');
@@ -90,11 +97,16 @@ for (const surface of ['主页', '侧栏']) {
   });
 }
 
-async function attach(page: Page, name: string) {
+async function chooseFile(page: Page) {
   const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('ControlOrMeta+u');
+  return chooser;
+}
+
+async function attach(page: Page, name: string, selection?: FileChooser) {
+  const chooser = selection ?? (await chooseFile(page));
   const upload = page.waitForResponse((r) => r.url() === `${API_BASE}/attachments` && r.request().method() === 'POST');
-  await (await chooser).setFiles(
+  await chooser.setFiles(
     name.endsWith('.png')
       ? { name, mimeType: 'image/png', buffer: Buffer.from(WHITE_PNG_BASE64, 'base64') }
       : { name, mimeType: 'text/plain', buffer: Buffer.from(name) },
@@ -125,15 +137,23 @@ for (const surface of ['主页', '侧栏']) {
     await page.setViewportSize({ width: 1024, height: 700 });
     await page.goto(`/?conversation=${id}`);
     await expect(page.getByTestId('home-messages')).toBeVisible();
-    if (!home) {
+    // 让用户在设置页加载完成前从侧栏选文件，返回文件时原主页已经退出。
+    const navigation = home ? undefined : await holdReply(page, '**/*.js');
+    if (navigation) {
       await page.keyboard.press('ControlOrMeta+,');
+      await navigation.received;
       await expect(page).toHaveURL(/settings/);
       await page.keyboard.press('ControlOrMeta+j');
     }
     const input = page.getByLabel(home ? '告诉助手，或开始任务' : '发给助手的消息', { exact: true });
     const selected = page.getByRole('button', { name: '移除 图表与流程图' });
     await input.fill('核对第一份');
-    const first = await attach(page, '第一份.txt');
+    const selection = await chooseFile(page);
+    if (navigation) {
+      navigation.release();
+      await expect(page.getByRole('heading', { name: '设置', exact: true })).toBeVisible();
+    }
+    const first = await attach(page, '第一份.txt', selection);
     if (home) await selectChart(page);
     const url = `${API_BASE}/assistant/conversations/${id}/messages`;
     const held = await holdReply(page, url);

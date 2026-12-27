@@ -64,15 +64,18 @@ export function useWorkspaceInput(
   const draftId = assistantDraftId(c, projectId);
   useEffect(() => {
     const attach = () => {
-      const recipient = useUiStore.getState().assistantRecipient;
-      if (recipient && recipient.id !== draftId && !input.current?.matches(':focus')) return;
-      if (recipient && recipient.id === draftId && document.activeElement?.closest('main textarea')) return;
-      if (input.current && !input.current.closest('[inert],[aria-hidden="true"]') && !input.current.disabled)
-        pickFile();
+      const field = input.current;
+      if (!field || field.disabled || field.closest('[inert],[aria-hidden="true"]')) return;
+      // 换页时主页与侧栏可能同时存在。文件选择框只能由当前输入框打开。
+      const active = document.activeElement;
+      if (active?.hasAttribute('data-assistant-input')) {
+        if (active !== field) return;
+      } else if (useUiStore.getState().assistantRecipient && field.closest('main')) return;
+      pickFile();
     };
     window.addEventListener('aw:attach', attach);
     return () => window.removeEventListener('aw:attach', attach);
-  }, [input, pickFile, draftId]);
+  }, [input, pickFile]);
   const items: AddMenuItem[] = [
     { icon: 'sparkle', label: SESSION_COPY.skill, onSelect: () => slash.openSkills() },
     {
@@ -279,6 +282,7 @@ export function useWorkspaceInput(
     },
     props: {
       ...slash.props,
+      'data-assistant-input': true,
       onBlur: () => {
         slash.props.onBlur();
         at(null);
