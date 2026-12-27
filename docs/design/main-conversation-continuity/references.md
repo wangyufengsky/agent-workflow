@@ -4,7 +4,7 @@
 
 ## 1. 普通消息
 
-[读取器](../../../packages/server/src/modules/assistant/assistant.work-reader.ts) 当前在入队前把协作正文留在闭包，`prepare()` 只重读待办和笔记。按[现有发送约定](../../11-api.md)改三处，复用 [assistant.service.ts](../../../packages/server/src/modules/assistant/assistant.service.ts) 已有的调用位置。
+[读取器](../../../packages/server/src/modules/assistant/assistant.work-reader.ts) 只把定位和发送时需要核对的关联留到执行阶段。按[发送约定](../../11-api.md)复用 [assistant.service.ts](../../../packages/server/src/modules/assistant/assistant.service.ts) 已有的调用位置。
 
 1. **入队。** 先校验格式、归属、权限和位置，首次无效不写发言。保留原始定位、顺序及待办原关联。单项 `delegationId` 仍限直接父会话。此时取到的协作正文不留作本轮发送内容。
 2. **获得执行资格。** 把 `readRelated()` 和单项委派结果读取放到准备阶段，按当前会话与可见下级批量取数。页面和个人记录沿用既有重读。用户改了同一页的标题就用新标题，任务取消就显示已取消。明确指定的版本不得换成最新版。
@@ -24,7 +24,7 @@
 
 ## 3. 来源交接与重启
 
-[47 的交接](../../47-assistant-source-handoff.md)现在打开即渲染并推进游标。沿用原来源键、导航位置及[待发消息的 JSON 封装](../../../packages/server/src/modules/assistant/assistant.repo.ts)，新增交接类型，保存经校验的 `AssistantSource`。普通回执继续走原路径。
+[47 的交接](../../47-assistant-source-handoff.md)沿用来源键、导航位置及[待发消息的 JSON 封装](../../../packages/server/src/modules/assistant/assistant.repo.ts)。`handoff` 保存经校验的 `AssistantSource`，只在实际投递时生成正文。普通回执继续走原路径。
 
 - 打开时核对来源、选择接收会话并保存返回位置。队列中同一位置的重复点击合并，两个不同位置各自保留，不能只读最后的导航位置。
 - 真正投递时调用 [sourceContext()](../../../packages/server/src/modules/assistant/assistant.source-context.ts)。六类交接沿用原定位规则，覆盖问答引用、节点问题、浏览器失败步骤、功能测试执行与报告版本、审查发现、设计章节或交易图。
@@ -33,6 +33,6 @@
 
 ## 4. PPT 同页覆盖
 
-[现有改页操作](../../../packages/server/src/modules/decks/decks.service.ts)能用旧提议覆盖批准前的人工编辑。助手提出整页替换时，由服务端记住目标 `deckId + slideId` 和该页当时的编辑基准，随原审批卡保存。优先复用该页已有的变更标识，实际保存时在原写事务内核对。
+[改页操作](../../../packages/server/src/modules/decks/decks.service.ts)在原写入事务中核对目标页。助手提出整页替换时，由服务端记住目标 `deckId + slideId` 和该页当时的编辑基准，随原审批卡保存。基准使用该页的 `updatedAt`。升级前缺少基准的旧审批需先重读目标页再提议。
 
-未改变就照常提交。原页已删按失效处理。同页已被修改时，保留新稿并提示“这页在提议后改过，请查看新稿后再提交”。只改其它页不影响批准。普通阅读不加版本锁，未发生冲突时不增加确认。审批结果仍由[原审批流程](../../../packages/server/src/modules/assistant/assistant.confirmations.ts)记录。
+未改变就照常提交。原页已删按失效处理。同页已被修改时，保留新稿并提示“这页在提议后改过，或提议缺少原稿版本。请查看新稿后再提交。”只改其他页不影响批准。普通阅读不加版本锁，未发生冲突时不增加确认。审批结果仍由[原审批流程](../../../packages/server/src/modules/assistant/assistant.confirmations.ts)记录。
