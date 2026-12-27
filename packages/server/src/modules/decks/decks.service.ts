@@ -412,6 +412,10 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
     materialProject: (materials: CreateDeckRequest['materials']) => materialProject(materials, materialSources),
     blankDir,
     get: detail,
+    slideUpdatedAt(id: string, slideId: string) {
+      mustFind(id);
+      return mustFindSlide(repo.listSlides(id), slideId).updatedAt;
+    },
 
     /** A page of PPTs, most recently updated first (23 §8). */
     list(
@@ -633,7 +637,7 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       id: string,
       slideId: string,
       edit:
-        | ({ author: 'assistant' } & SlideVersion)
+        | ({ author: 'assistant'; expectedUpdatedAt: number | undefined } & SlideVersion)
         | { author: 'user'; content: SlideEdits; notes: string | undefined },
     ): DeckDTO {
       const deck = mustFind(id);
@@ -641,7 +645,12 @@ export function createDecksService(deps: DecksServiceDeps, templates?: DeckTempl
       assertOutlineStage(deck, true);
       return change(deck, (now) => {
         const slide = mustFindSlide(repo.listSlides(id), slideId);
-        if (edit.author === 'assistant') return writePage(slide, edit, now, 'remember');
+        if (edit.author === 'assistant') {
+          // 升级前的待批卡没有基准，也需要重新查看原页。
+          if (edit.expectedUpdatedAt !== slide.updatedAt)
+            throw new AppError(ErrorCode.DeckSlideChanged, 'Slide changed after the proposal', { slideId });
+          return writePage(slide, edit, now, 'remember');
+        }
         if (!slide.content || slide.content.layout !== edit.content.layout)
           throw notNow('This page no longer uses the edited layout', { slideId });
         const merged = slideContentSchema.safeParse(applySlideEdits(slide.content, edit.content));

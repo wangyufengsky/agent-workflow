@@ -228,11 +228,9 @@ export function resolveWorkReferences(
     allowed: (name: string) => boolean;
   },
 ) {
-  const related = readRelated(
-    work,
-    id,
-    refs.filter((ref) => !personalRef(ref)),
-  );
+  const related = refs.filter((ref) => !personalRef(ref));
+  // 入队只保留定位。名额或工作区释放时，原件和可见下级都可能已经变化。
+  readRelated(work, id, related);
   const personal = refs.filter(personalRef);
   function read() {
     if (!personal.length) return [];
@@ -263,11 +261,12 @@ export function resolveWorkReferences(
   function prepare() {
     const selected = read();
     const records = selected.values();
-    const existing = related.values();
+    const existing = readRelated(work, id, related).values();
     return {
       items: refs.map((ref) => (personalRef(ref) ? records.next().value : existing.next().value)),
       // 正文已参与本轮长度预算。准备期间又改动或删除时，不能带着旧资料发出消息。
       verify() {
+        readRelated(work, id, related);
         if (read().some((item, index) => item.updatedAt !== selected[index]?.updatedAt))
           throw new AppError(ErrorCode.AssistantTransferChanged, 'Selected record changed during preparation');
       },

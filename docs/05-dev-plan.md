@@ -806,3 +806,7 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 ## 对话流统一卡片（60）
 
 [60 详细设计](60-conversation-cards.md) 的 P0、P1、P2 已实现。P0 按轮采集会话文件并提供工作台、下载和桌面操作。P1 覆盖知识问答、PPT、委派和工作区方案。P2 统一站内业务链接，右栏按更新顺序展示相关工作。验收包括 J13、C04、指定步骤和文稿页的跳转、删除态、五主题与窄窗走查。
+
+## 主会话工作引用、原件定位与条件接续（61）
+
+**设计已精简，待实施。** [61 实施稿](61-main-conversation-continuity.md) 附 [v2.0.16 实测与补测](design/main-conversation-continuity/audit.md)。P0 修复失效引用、交接与待办误挂，保护审批期间手工编辑的 PPT 页。P1 补齐 Git 审查、项目设计、需求计划、批次和定时任务的原讨论往返。P2 在任务交付、指定回归通过后唤醒原会话一次。按[分批验收清单](design/main-conversation-continuity/acceptance.md)连续交付。

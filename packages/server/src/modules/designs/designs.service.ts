@@ -120,6 +120,7 @@ export function createDesignsService(deps: Deps) {
   }
   return {
     ...queries,
+    getRecord: designById,
     async staleness(id: string, commitSha?: string) {
       const design = designById(id);
       const repoPath = design.projectId === null ? null : projects.getRepository(design.projectId).repoPath;

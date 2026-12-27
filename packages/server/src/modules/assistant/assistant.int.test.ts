@@ -24,6 +24,7 @@ import {
   startGitReviewOp,
   TranscriptEntryKind,
   type TranscriptPage,
+  updateTeamIdentityOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -225,6 +226,7 @@ describe('助手对话（A-02、A-03）', () => {
   it('用户在团队的成员页时，本轮数据写明项目与成员（33 §5.3）', async () => {
     const { project } = await addProject(t);
     const c = await newConversation();
+    await t.call(updateTeamIdentityOp, { id: project.id, email: 'zs@corp.com', displayName: '张三' });
     await say(c.id, '他这个月做了什么？', {
       page: 'team_member',
       params: { projectId: project.id, teamMember: 'zs@corp.com' },
@@ -281,6 +283,27 @@ describe('助手对话（A-02、A-03）', () => {
     expect(t.fake.prompts.at(-1)?.text).toContain(
       `the AI review of ${review.label} in the Git console of project "${project.name}" (review id ${review.id}`,
     );
+  });
+
+  it('设计、成员和任务中的明确位置缺失时拒绝发言', async () => {
+    const { project } = await addProject(t);
+    const task = await createTask(t, { projectId: project.id, workflow: 'feature', start: false });
+    const { id } = await newConversation();
+    const positions: AssistantPageRef[] = [
+      { page: 'design_workbench', params: { designId: 'missing' } },
+      { page: 'team_member', params: { projectId: project.id, teamMember: 'missing@example.org' } },
+      { page: 'task', params: { taskId: task.id, artifactVersionId: '123e4567-e89b-42d3-a456-426614174000' } },
+      { page: 'task', params: { taskId: task.id, testExecutionId: 'missing' } },
+    ];
+    for (const context of positions) {
+      const response = await t.call(sendAssistantMessageOp, { id, text: '核对这条记录', context });
+      expect(response.status, context.page).toBe(404);
+      expect(response.body).toMatchObject({
+        error: { code: context.page === 'design_workbench' ? ErrorCode.DesignNotFound : ErrorCode.NotFound },
+      });
+    }
+    expect((await transcript(id)).entries).toEqual([]);
+    expect(t.fake.prompts).toEqual([]);
   });
 
   it('所在页面指向不存在的任务时不发送（TASK_NOT_FOUND）', async () => {

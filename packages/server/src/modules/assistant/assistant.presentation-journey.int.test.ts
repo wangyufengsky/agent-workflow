@@ -7,12 +7,14 @@ import {
   AttemptStatus,
   askFromConversationOp,
   collaborationSourceOp,
+  confirmAssistantCallOp,
   createConversationOp,
   createDeckFromConversationOp,
   createTaskOp,
   DeckStatus,
   DevelopmentRole,
   EntityKind,
+  ErrorCode,
   generateDeckOp,
   getDeckOp,
   getKnowledgeOp,
@@ -229,4 +231,33 @@ it('从 PPT 第 2 页回查下级会话和问答，再按结论改原页，同�
   expect(saved.slides.filter((s) => s.id !== second.id)).toEqual(original.slides.filter((s) => s.id !== second.id));
   expect(await deck(original.id)).toEqual(saved);
   expect(await state()).toEqual(before);
+});
+
+it.each([true, false])('批准整页替换仅在目标页改过时提示重新核对 · 同页 %s', async (same) => {
+  const { knowledge } = await evidence();
+  const doc = await presentation(knowledge.id, '本期');
+  const [cover, page] = doc.slides;
+  if (!cover || !page) throw new Error('Missing slides');
+  const content = { layout: SlideLayout.Bullets, title: '助手提议', bullets: ['申请后开启'] };
+  await requestApproval(
+    t,
+    id,
+    updateSlideOp,
+    { id: doc.id, slideId: page.id, content, notes: '新稿' },
+    { text: '更新第二页' },
+  );
+  const [card] = await pendingApprovals(t, id);
+  if (!card) throw new Error('Missing approval');
+  const manual = await t.call(updateSlideOp, {
+    id: doc.id,
+    slideId: same ? page.id : cover.id,
+    content: { layout: same ? SlideLayout.Bullets : SlideLayout.Cover, title: '人工保存' },
+  });
+  expect(manual.status).toBe(200);
+  const { body } = await t.call(confirmAssistantCallOp, { id: card.id });
+  await t.fake.settled();
+  expect(body.result).toMatchObject(same ? { ok: false, error: { code: ErrorCode.DeckSlideChanged } } : { ok: true });
+  const saved = await deck(doc.id);
+  expect(saved.slides[same ? 1 : 0]?.content).toMatchObject({ title: '人工保存' });
+  if (!same) expect(saved.slides[1]?.content).toEqual(content);
 });
