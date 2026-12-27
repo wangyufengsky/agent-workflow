@@ -809,4 +809,4 @@ C01–C05 已实现。主 Agent 已独立走通五项协作、重启和在另一
 
 ## 主会话工作引用、原件定位与条件接续（61）
 
-**设计已精简，待实施。** [61 实施稿](61-main-conversation-continuity.md) 附 [v2.0.16 实测与补测](design/main-conversation-continuity/audit.md)。P0 修复失效引用、交接与待办误挂，保护审批期间手工编辑的 PPT 页。P1 补齐 Git 审查、项目设计、需求计划、批次和定时任务的原讨论往返。P2 在任务交付、指定回归通过后唤醒原会话一次。按[分批验收清单](design/main-conversation-continuity/acceptance.md)连续交付。
+**已完成，纳入 v2.0.17。** [61 实施稿](61-main-conversation-continuity.md) 附 [v2.0.16 实测与补测](design/main-conversation-continuity/audit.md)。P0 修复失效引用、交接与待办误挂，保护审批期间手工编辑的 PPT 页。P1 补齐 Git 审查、项目设计、需求计划、批次和定时任务的原讨论往返。P2 在任务交付、指定回归通过后唤醒原会话一次。[分批与联合验收](design/main-conversation-continuity/acceptance.md)记录实际行为、升级检查与验证边界。

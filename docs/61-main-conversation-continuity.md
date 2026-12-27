@@ -1,12 +1,12 @@
 # 61 · 主会话里的工作引用、原件定位与条件接续
 
-**精简实施稿**　2026-12-27　基线 v2.0.16（`eafbc118`）　P0 工作引用与来源交接、P1 五类相关工作、P2 一次性条件接续均已实现，待联合验收
+**精简实施稿 · 已完成**　2026-12-27　基线 v2.0.16（`eafbc118`）　P0 工作引用与来源交接、P1 五类相关工作、P2 一次性条件接续均已通过联合验收，纳入 v2.0.17
 
 [基线实测与补测](design/main-conversation-continuity/audit.md) · [P0 引用与交接](design/main-conversation-continuity/references.md) · [P1 相关工作](design/main-conversation-continuity/related-work.md) · [P2 条件接续](design/main-conversation-continuity/continuations.md) · [分批实施与验收](design/main-conversation-continuity/acceptance.md)
 
 ## 1. 这次解决什么
 
-主会话已能发起任务、委派、问答和制稿。下一步让用户能放心引用原件、从原讨论找回工作，并在指定条件满足后自动继续一次。
+主会话已能发起任务、委派、问答和制稿。用户可以直接引用原件、从原讨论找回工作，并在指定条件满足后让原会话自动继续一次。
 
 | 优先级 | 用户操作 | 预期结果 |
 | --- | --- | --- |
@@ -21,4 +21,4 @@
 - **等待只负责唤醒。** [56](56-session-collaboration.md) 暂缓的 C 本次只做一次性条件等待。卡片的“已唤醒”表示请求已送达，是否改好 PPT 以原操作回执为准。原有工作流继续负责执行和验收。
 - **只解决实际问题。** 复用 [57](57-unified-main-agent.md) 的权限和工作区、[59](59-work-continuity.md) 的草稿与返回、[60](60-conversation-cards.md) 的卡片和现有待发队列。普通聊天不多一步确认。
 
-基线 53 项中有 9 项显式引用失效后仍发送。另做的 4 项补测确认，命令执行期间仍可能删除原件，旧改页提议也能覆盖用户刚保存的内容。为此保留发送前的有效性检查和目标页冲突提示。具体取舍见 [P0](design/main-conversation-continuity/references.md)。
+修复前的 53 项基线中有 9 项显式引用失效后仍发送。另做的 4 项补测确认，命令执行期间仍可能删除原件，旧改页提议也能覆盖用户刚保存的内容。为此保留发送前的有效性检查和目标页冲突提示。具体取舍见 [P0](design/main-conversation-continuity/references.md)。
