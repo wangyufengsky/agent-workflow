@@ -143,6 +143,8 @@ test('J11 对助手说开始任务 → 确认卡片 → 任务运行', async ({ 
   const taskCard = panel.getByTestId('entity-card');
   await expect(taskCard).toContainText('助手开的任务：退款金额少算了运费');
   await expect(taskCard).toContainText('执行中');
+  // 已读到新摘要。结束本次拦截，打开和清理任务时的刷新由页面正常处理。
+  await page.unrouteAll({ behavior: 'wait' });
   await taskCard.getByRole('button', { name: '打开' }).click();
   await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
   await expect(page.getByRole('heading', { name: '助手开的任务：退款金额少算了运费' })).toBeVisible();
