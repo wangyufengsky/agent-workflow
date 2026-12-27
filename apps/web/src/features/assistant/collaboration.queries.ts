@@ -63,6 +63,8 @@ export function refreshCollaborations(
 ) {
   const matches = (item: CollaborationDTO) => {
     if (kind === 'conversation') return item.kind === 'delegation' && item.childId === id;
+    // 批内任务更新沿用 task.updated。任务摘要不含批次 ID，已打开的批次一起核对进度。
+    if (kind === 'task' && item.kind === 'batch') return true;
     if (kind === 'attempt') return 'attemptId' in item && item.attemptId === id;
     return item.kind === kind && item.id === id;
   };

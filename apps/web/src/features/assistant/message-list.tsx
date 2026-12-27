@@ -383,6 +383,11 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         !work &&
         (ctx.loadingWork || (fresh && ctx.refreshingWork)) &&
         (entry.data.kind === EntityKind.Task ||
+          entry.data.kind === EntityKind.GitReview ||
+          entry.data.kind === EntityKind.Design ||
+          entry.data.kind === EntityKind.Initiative ||
+          entry.data.kind === EntityKind.Batch ||
+          entry.data.kind === EntityKind.Schedule ||
           entry.data.kind === EntityKind.Deck ||
           entry.data.kind === EntityKind.KnowledgeConversation)
       )

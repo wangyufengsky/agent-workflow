@@ -25,7 +25,6 @@ import {
   OperationRisk,
   startGitReviewOp,
 } from '@aw/shared';
-import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { DecksService } from '../decks/index.ts';
 import { mergeSource, resolveCommit } from '../git/index.ts';
@@ -58,16 +57,16 @@ export function assertWorkProject(
   input: Record<string, unknown>,
 ) {
   if (!projectId || contract.risk === OperationRisk.Read) return;
-  const field = contract.refs?.taskId === InputRef.Task ? 'taskId' : 'id';
+  const field =
+    contract.refs?.reviewId === InputRef.GitReview
+      ? 'reviewId'
+      : contract.refs?.taskId === InputRef.Task
+        ? 'taskId'
+        : 'id';
   const kind = contract.refs?.[field];
-  if (
-    kind !== InputRef.Task &&
-    kind !== InputRef.Deck &&
-    kind !== InputRef.KnowledgeConversation &&
-    kind !== InputRef.InboxItem
-  )
-    return;
-  const project = assistant.work.projectOf(kind, z.string().parse(input[field]));
+  const id = input[field];
+  if (!kind || typeof id !== 'string') return;
+  const project = assistant.work.projectOf(kind, id);
   if (project && project !== projectId)
     throw new AppError(ErrorCode.McpToolNotAllowed, 'Use the original work in the target project');
 }

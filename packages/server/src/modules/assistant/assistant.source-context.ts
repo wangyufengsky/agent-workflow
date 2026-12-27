@@ -191,7 +191,14 @@ export function sourceContext(deps: Sources, s: AssistantSource, previous: strin
         section = s.targetKind === 'section';
       const target = section
         ? required(d.sections.find((v) => v.id === s.targetId && v.selected))
-        : required(d.diagrams.find((v) => v.id === s.targetId));
+        : required(
+            d.diagrams.find(
+              (v) =>
+                v.id === s.targetId &&
+                v.kind === 'business_flow' &&
+                d.sections.some((section) => section.selected && section.id === v.sectionId),
+            ),
+          );
       return snapshot(d.projectId, d.title + ' · ' + target.title, (section ? '章节 · ' : '交易 · ') + target.title, {
         designId: d.id,
         baseline: d.commitSha,

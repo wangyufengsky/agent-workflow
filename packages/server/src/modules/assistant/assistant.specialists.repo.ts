@@ -11,6 +11,7 @@ export function reviewProgress(db: DbExecutor, ids: string[]) {
   return db
     .select({
       id: reviews.id,
+      projectId: reviews.projectId,
       project: projects.name,
       label: reviews.label,
       status: attempts.status,

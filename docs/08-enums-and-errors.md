@@ -839,6 +839,8 @@ class AppError extends Error {
 
 协作摘要的 `kind` 复用实体 `task`、`knowledge_conversation`、`deck` 和独立委派标识 `delegation`。状态分别取 `TaskStatus`、`KnowledgeTurnStatus`、`DeckStatus`、`AssistantTurnStatus`。委派的正整数 `queuePosition` 表示仍在排队。
 
+[61](61-main-conversation-continuity.md) 增加五类协作摘要。`git_review` 沿用审查执行对应的 `AssistantTurnStatus`，`design`、`initiative`、`schedule` 分别沿用 `DesignStatus`、`InitiativeStatus`、`ScheduleStatus`。`batch` 从成员任务的 `TaskDisplayGroup` 汇总，先提示待验收，再区分进行中和已结束。已结束时分别显示失败、全部成功或含取消。
+
 委派结束结果沿用 `AssistantTurnStatus`，未结束为 null。个人标签显示 read、control 或 manual，分别代表只读、可操作和用户接管。未授权时无记录。外部 MCP 连接状态沿用 `ExternalMcpStatus`，与会话启用状态分开。LSP 状态为 configured、connected、disabled 或 error，诊断分 error、warning、information、hint 四级。
 
 | 错误码 | HTTP | 处理方式 |

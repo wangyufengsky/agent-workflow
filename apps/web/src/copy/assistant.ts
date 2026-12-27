@@ -282,6 +282,11 @@ export const CONFIRMATION_COPY = {
   created: '已创建，未收到完整回执。',
   unavailable: '已记录创建结果，当前无法找到对应内容。',
   locate: {
+    git_review: '查看已发起的审查',
+    design: '查看已创建的设计',
+    initiative: '查看已创建的计划',
+    batch: '查看已创建的批次',
+    schedule: '查看已创建的定时任务',
     task: '查看已创建的任务',
     deck: '查看已创建的 PPT',
     knowledge_conversation: '查看已创建的问答',

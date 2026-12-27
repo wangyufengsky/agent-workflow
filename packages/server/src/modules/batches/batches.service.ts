@@ -117,8 +117,20 @@ export function createBatchesService({ db, unit, clock, log, settings, workflows
     return { taskId: item.task.id, taskKey: item.task.key, target: item.target, ...result };
   }
 
+  function summaries(page: Batch[]) {
+    const links = repo.links(page.map((b) => b.id));
+    const byTask = new Map(tasks.summariesOf(links.map((l) => l.taskId)).map((t) => [t.id, t]));
+    return page.map((batch) =>
+      summary(
+        batch,
+        links.filter((l) => l.batchId === batch.id).map((l) => byTask.get(l.taskId) ?? missingTask(l)),
+      ),
+    );
+  }
+
   return {
     detail,
+    summariesOf: (ids: string[]) => summaries(repo.byIds(ids)),
 
     /** A page of batches with their progress (20 §7): one query for the batches, one for their tasks. */
     list({ projectId, limit, cursor }: ListBatchesQuery): { items: BatchSummaryDTO[]; nextCursor: string | null } {
@@ -128,14 +140,7 @@ export function createBatchesService({ db, unit, clock, log, settings, workflows
         limit: limit + 1,
       });
       const page = rows.slice(0, limit);
-      const links = repo.links(page.map((b) => b.id));
-      const byTask = new Map(tasks.summariesOf(links.map((l) => l.taskId)).map((t) => [t.id, t]));
-      const items = page.map((batch) =>
-        summary(
-          batch,
-          links.filter((l) => l.batchId === batch.id).map((l) => byTask.get(l.taskId) ?? missingTask(l)),
-        ),
-      );
+      const items = summaries(page);
       const last = page.at(-1);
       return { items, nextCursor: rows.length > limit && last !== undefined ? String(last.seq) : null };
     },

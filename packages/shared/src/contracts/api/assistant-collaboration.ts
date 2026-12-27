@@ -2,18 +2,47 @@ import { z } from 'zod';
 import { MCP_ASSISTANT_TOOL_PREFIX } from '../../constants/opencode.ts';
 import { AssistantToolName, assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
 import { deckStatusSchema } from '../../enums/deck.ts';
+import { designStatusSchema } from '../../enums/design.ts';
 import { DevelopmentRole, DevelopmentWorkspaceKind } from '../../enums/development.ts';
 import { EntityKind } from '../../enums/entity.ts';
+import { initiativeStatusSchema } from '../../enums/initiative.ts';
 import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
-import { taskStatusSchema } from '../../enums/task.ts';
+import { scheduleStatusSchema } from '../../enums/schedule.ts';
+import { taskDisplayGroupSchema, taskStatusSchema } from '../../enums/task.ts';
 import { errorCodeSchema } from '../../errors/codes.ts';
+import { sourceDesignTargetSchema, sourceReviewTabSchema } from './assistant-source.ts';
 import { workspaceChangesSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { questionPayloadSchema } from './inbox.ts';
 
 const key = z.string().trim().min(1);
+const businessRefs = [
+  z.strictObject({
+    kind: z.literal(EntityKind.GitReview),
+    id: key,
+    tab: sourceReviewTabSchema.optional(),
+    findingId: key.optional(),
+  }),
+  z
+    .strictObject({
+      kind: z.literal(EntityKind.Design),
+      id: key,
+      targetKind: sourceDesignTargetSchema.optional(),
+      targetId: key.optional(),
+    })
+    .refine((ref) => !!ref.targetKind === !!ref.targetId, {
+      path: ['targetId'],
+      message: 'Select both target kind and ID',
+    }),
+  z.strictObject({ kind: z.literal(EntityKind.Initiative), id: key, itemId: key.optional() }),
+  z.strictObject({ kind: z.literal(EntityKind.Batch), id: key, taskId: key.optional() }),
+  z.strictObject({ kind: z.literal(EntityKind.Schedule), id: key, runId: key.optional() }),
+] as const;
+export type BusinessReference = z.infer<(typeof businessRefs)[number]>;
+
 /** 只保存稳定定位，原始结果由服务端在发送时读取。 */
 export const workReferenceSchema = z.discriminatedUnion('kind', [
+  ...businessRefs,
   z.strictObject({ kind: z.literal(EntityKind.Deck), id: key, slideId: key.optional() }),
   z
     .strictObject({
@@ -171,7 +200,17 @@ export const workspaceDiagnosticsSchema = z.object({
 });
 export type WorkspaceDiagnosticsDTO = z.infer<typeof workspaceDiagnosticsSchema>;
 
-const sourceKind = z.enum([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
+const sourceKind = z.enum([
+  EntityKind.Task,
+  EntityKind.KnowledgeConversation,
+  EntityKind.Deck,
+  EntityKind.GitReview,
+  EntityKind.Design,
+  EntityKind.Initiative,
+  EntityKind.Batch,
+  EntityKind.Schedule,
+]);
+export type CollaborationSourceKind = z.infer<typeof sourceKind>;
 export const collaborationSourceInput = z.object({ kind: sourceKind, id: key });
 export const collaborationSourceSchema = z.object({
   conversationId: key,
@@ -199,6 +238,38 @@ export function specialistTool(name: string) {
 }
 
 export const collaborationSchema = z.discriminatedUnion('kind', [
+  summary.extend({
+    kind: z.literal(EntityKind.GitReview),
+    projectId: key,
+    status: assistantTurnStatusSchema,
+    processSeq: z.int().positive().optional(),
+  }),
+  summary.extend({ kind: z.literal(EntityKind.Design), projectId: key.nullable(), status: designStatusSchema }),
+  summary.extend({
+    kind: z.literal(EntityKind.Initiative),
+    projectId: key,
+    status: initiativeStatusSchema,
+    key,
+    done: z.int(),
+    total: z.int(),
+  }),
+  summary.extend({
+    kind: z.literal(EntityKind.Batch),
+    projectId: key,
+    status: taskDisplayGroupSchema,
+    key,
+    ended: z.int(),
+    succeeded: z.int(),
+    failed: z.int(),
+    review: z.int(),
+    total: z.int(),
+  }),
+  summary.extend({
+    kind: z.literal(EntityKind.Schedule),
+    projectId: key,
+    status: scheduleStatusSchema,
+    nextRunAt: z.number().nullable(),
+  }),
   summary.extend({
     kind: z.literal('specialist'),
     seq: z.int().positive(),
@@ -239,6 +310,7 @@ export const collaborationSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type CollaborationDTO = z.infer<typeof collaborationSchema>;
+export type BusinessWork = Extract<CollaborationDTO, { kind: BusinessReference['kind'] }>;
 export const delegateWorkInputSchema = z.strictObject({
   goal: key,
   expected: key,

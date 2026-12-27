@@ -4,6 +4,7 @@ import { ROUTE_IDS } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { GIT_REVIEW_COPY } from '../../copy/git-review.ts';
+import { CollaborationOrigin } from '../assistant/collaboration-origin.tsx';
 import { projectQuery } from '../projects/projects.queries.ts';
 import { useSettings } from '../settings/settings.queries.ts';
 import { resolveDesignImpactTarget } from './design-impact-target.ts';
@@ -25,6 +26,7 @@ export function DesignWorkbenchPage() {
   if (query.isError)
     return (
       <div className="page">
+        <CollaborationOrigin kind="design" id={designId} />
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       </div>
     );
@@ -49,7 +51,12 @@ export function DesignWorkbenchPage() {
     );
   }
   return design.outlineConfirmedAt === null ? (
-    <DesignOutline key={designId} design={design} model={model} />
+    <DesignOutline
+      key={designId}
+      design={design}
+      model={model}
+      targetId={targetKind === 'section' ? targetId : undefined}
+    />
   ) : (
     <DesignWorkbench
       key={`${designId}:${initialTarget === undefined ? '' : targetKey(initialTarget)}:${visit ?? ''}`}

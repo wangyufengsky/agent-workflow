@@ -86,6 +86,7 @@ import {
 import { decidePermission, type PermissionReviewer } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillsService } from '../skills/index.ts';
+import type { BusinessDeps } from './assistant.business-work.ts';
 import {
   agentForScope,
   agentName,
@@ -115,8 +116,8 @@ import { AssistantPermissions, type PermissionTurn } from './assistant.permissio
 import { renderTurnPrompt, turnReferences } from './assistant.prompt.ts';
 import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
-import { createConversationSearch } from './assistant.search.ts';
-import { prepareHandoffs, type Sources } from './assistant.source-context.ts';
+import { createConversationSearch, isBusinessCreation } from './assistant.search.ts';
+import { prepareHandoffs } from './assistant.source-context.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
 import { specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
@@ -130,7 +131,7 @@ import { createWorkReader, resolveWorkReferences } from './assistant.work-reader
 import type { WorkspacePermissions } from './assistant.workspace-mcp.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { confirmationSource, confirmedUserSource, readAssistantHistory, sourceTodo } from './assistant-history.ts';
-export type AssistantServiceDeps = Sources & {
+export type AssistantServiceDeps = BusinessDeps & {
   prompts: Prompts;
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
@@ -1881,10 +1882,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     refreshSources: index.refresh,
     specialistWork(id: string) {
       const c = repo.findConversation(id);
-      if (!c) return [];
+      if (!c) return;
       const state = liveOf(id);
-      state.specialists ??= specialistHistory(transcriptFile(c), id, db);
-      return state.specialists.list(state.turn?.firstSeq);
+      state.specialists ??= specialistHistory(transcriptFile(c), id);
+      return { items: state.specialists.list(state.turn?.firstSeq), reviews: state.specialists.reviewRefs };
     },
     nextTranscriptSeq: (id: string) => transcripts.nextSeq(get(id)),
     update({ id, title, pinned, archived, modelPreference, agentId }: UpdateConversationRequest) {
@@ -2340,14 +2341,23 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (contract.id === createTaskOp.id)
         linkTask(id, createTaskOp.output.pick({ id: true, project: true }).parse(output), sourceSeq);
       const entity = producedEntity(contract, output);
-      if (entity !== undefined) {
+      if (entity === undefined) return;
+      const c = get(id);
+      unit.transact(() => {
+        if (isBusinessCreation(entity.kind, contract.id))
+          work.addSource({
+            kind: entity.kind,
+            id: entity.id,
+            conversationId: id,
+            seq: sourceSeq ?? transcripts.nextSeq(c),
+          });
         transcripts.append(
-          get(id),
+          c,
           [{ kind: TranscriptEntryKind.EntityRef, data: entity, operationId: contract.id, sourceSeq }],
           unit.afterRollback,
         );
         unit.afterCommit(() => publish(id));
-      }
+      });
     },
 
     recordTransfer(id: string, taskId: string, title: string, sourceSeq?: number) {

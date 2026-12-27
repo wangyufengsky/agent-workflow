@@ -17,10 +17,12 @@ import { PeerMessage } from './collaboration-origin.tsx';
 import { groupOf, groups, kindOf, problemOf, progressOf, requests, stateOf, workFor } from './collaboration-status.ts';
 import { titleOf } from './conversation-menu.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
+import { locateMessage } from './reading-position.ts';
 import { StartCollaboration, WorkChoices } from './session-start.tsx';
 import { startTransfer } from './transfer-request.ts';
 import { WorkMenu } from './work-menu.tsx';
 import { useOpenWork } from './work-navigation.ts';
+import { revealConversation } from './workspace-state.ts';
 import { tabIcon, tabLabels } from './workspace-tabs.tsx';
 
 const marks = { waiting: 'alert', active: 'clock', completed: 'check', stopped: 'stop', failed: 'alert' } as const;
@@ -42,7 +44,13 @@ function WorkRow({ item, child }: { item: CollaborationDTO; child: AssistantConv
         data-testid="work-title"
         className={s.work}
         data-state={state}
-        onClick={(event) => openWork(item, { source: event.currentTarget })}
+        onClick={(event) => {
+          if (item.kind === 'git_review' && item.processSeq) {
+            revealConversation(item.conversationId, event.currentTarget);
+            return locateMessage(item.conversationId, String(item.processSeq), true);
+          }
+          openWork(item, { source: event.currentTarget });
+        }}
       >
         <span className={s.symbol} data-kind={kind}>
           <Icon name={tabIcon[kind]} size="lg" />

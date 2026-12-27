@@ -46,8 +46,9 @@ export const getScheduleOp = defineOperationContract({
   ...common,
   id: 'schedules.get',
   title: 'op.schedules.get',
-  description: 'A scheduled task with its latest runs: when each ran, whether it started a task, was skipped or failed',
-  input: byId,
+  description:
+    'A scheduled task with its latest runs, plus the requested runId when older. Each run shows its outcome and resulting task',
+  input: byId.extend({ runId: z.string().min(1).optional() }),
   output: scheduleDetailSchema,
   refs: { id: InputRef.Schedule },
   risk: OperationRisk.Read,

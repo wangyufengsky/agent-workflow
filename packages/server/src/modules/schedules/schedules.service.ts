@@ -143,9 +143,15 @@ export function createSchedulesService({
     });
   }
 
-  function detail(id: string): ScheduleDetailDTO {
+  function detail(id: string, runId?: string): ScheduleDetailDTO {
     const schedule = get(id);
     const runs = repo.runs(id, SCHEDULE_RUNS_SHOWN);
+    // 原链接可能比最近的运行更早。额外带回这一条，不改变最新运行，也不借用其他定义下的记录。
+    if (runId && !runs.some((r) => r.id === runId)) {
+      const selected = repo.findRun(id, runId);
+      if (!selected) throw new AppError(ErrorCode.NotFound, 'Run does not belong to this schedule');
+      runs.push(selected);
+    }
     const byTask = taskSummaries(runs);
     const [dto] = toDtos([schedule]);
     if (dto === undefined) throw new Error(`No DTO for schedule ${id}`);

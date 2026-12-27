@@ -92,7 +92,7 @@ it('按对象和真实尝试定位，更新同一任务的问题不会新开标�
   );
 });
 
-it('审查事件只更新包含对应专员的会话，其他会话和全局列表不补读', async () => {
+it('一次性专员的进度只更新所属会话，其他会话和全局列表不补读', async () => {
   const client = new QueryClient();
   const owner = collaborationsQuery('one').queryKey;
   client.setQueryData(owner, { items: [{ ...task, kind: 'specialist', id: 'review' }] });
@@ -105,6 +105,19 @@ it('审查事件只更新包含对应专员的会话，其他会话和全局列�
   await refreshCollaborations(client, 'specialist', 'review');
   expect(client.getQueryState(owner)?.isInvalidated).toBe(true);
   for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+  client.clear();
+});
+
+it('审查报告和审查专员合并后，报告进度同时更新工作树、原会话和搜索结果', async () => {
+  const client = new QueryClient();
+  const owner = collaborationsQuery('one').queryKey;
+  const other = collaborationsQuery('other').queryKey;
+  const shared = [owner, allCollaborationsQuery.queryKey, collaborationSearchQuery('Git').queryKey];
+  for (const key of shared) client.setQueryData(key, { items: [{ ...task, kind: 'git_review', id: 'review' }] });
+  client.setQueryData(other, { items: [{ ...task, kind: 'git_review', id: 'different' }] });
+  await refreshCollaborations(client, 'git_review', 'review');
+  for (const key of shared) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
   client.clear();
 });
 

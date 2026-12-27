@@ -57,6 +57,9 @@ export function createBatchesRepo(db: DbExecutor) {
       const bt = batchTasksTable;
       return db.select({ id: bt.batchId }).from(bt).where(eq(bt.taskId, taskId)).get()?.id;
     },
+    byIds(ids: string[]) {
+      return select(inArray(b.id, ids)).all().map(toBatch);
+    },
     find(id: string): Batch | undefined {
       const row = select(eq(b.id, id)).get();
       return row === undefined ? undefined : toBatch(row);

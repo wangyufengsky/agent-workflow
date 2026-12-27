@@ -63,12 +63,15 @@ export function createCollaborationSources(
     implement(listCollaborationsOp, ({ id, query }) => {
       const term = query?.toLowerCase();
       const work: CollaborationDTO[] = assistant.work.list(id ? [id] : undefined, !!id);
-      if (id) work.push(...assistant.specialistWork(id));
+      const specialists = id && assistant.specialistWork(id);
+      if (specialists) {
+        for (const item of work)
+          if (item.kind === EntityKind.GitReview) item.processSeq = specialists.reviews.get(item.id);
+        work.push(...specialists.items);
+      }
       const items = work.filter(
         (item) =>
-          !term ||
-          item.title.toLowerCase().includes(term) ||
-          (item.kind === EntityKind.Task && item.key.toLowerCase().includes(term)),
+          !term || item.title.toLowerCase().includes(term) || ('key' in item && item.key.toLowerCase().includes(term)),
       );
       const messages = id ? repo.messages(id) : [];
       return { items: items.sort((a, b) => b.updatedAt - a.updatedAt), ...(messages.length && { messages }) };

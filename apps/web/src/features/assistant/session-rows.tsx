@@ -185,6 +185,7 @@ export function NestedDelegationRow({
   );
 }
 
+import { tabIcon } from './workspace-tabs.tsx';
 export function NestedWorkRow({
   item,
   active,
@@ -198,8 +199,7 @@ export function NestedWorkRow({
 }) {
   const tone = stateOf(item);
   const kind = kindOf(item);
-  const title = item.kind === 'task' ? `${item.key} ${item.title}` : item.title;
-  const icon = { task: 'list', deck: 'slides', knowledge: 'book', delegation: 'team' } as const;
+  const title = 'key' in item ? `${item.key} ${item.title}` : item.title;
   const label = item.kind === 'delegation' ? COL.savedResult : COL.kindLabel[kind];
   return (
     <div className={styles.treeItem} data-active={active || undefined}>
@@ -211,7 +211,7 @@ export function NestedWorkRow({
         onClick={open}
       >
         <span className={styles.treeIcon} data-tone={tone} aria-hidden="true">
-          <Icon name={icon[kind]} size="sm" />
+          <Icon name={tabIcon[kind]} size="sm" />
         </span>
         <span className={`${styles.treeTitle} ellipsis`}>{title}</span>
         <span className={styles.treeTag} data-kind={kind} data-waiting={tone === 'waiting' || undefined}>

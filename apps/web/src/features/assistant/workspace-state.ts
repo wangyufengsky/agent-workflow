@@ -1,6 +1,7 @@
 import {
   type AssistantConversationDTO,
   type AssistantWorkspaceDTO,
+  type BusinessReference,
   DevelopmentWorkspaceKind,
   DevelopmentWorkspaceStatus,
   getWorkspaceChangesOp,
@@ -35,6 +36,7 @@ export type WorkspaceTab = (
       inboxId?: string | undefined;
       node?: { id: string; tab: NodeTab } | undefined;
     }
+  | { kind: BusinessReference['kind']; id: string; title?: string | undefined; businessRef: BusinessReference }
   | { kind: 'delegation'; id: string; title?: string | undefined }
   | {
       kind: 'knowledge' | 'deck';
@@ -175,7 +177,11 @@ export function openWorkspaceTab(id: string, tab: WorkspaceTab) {
   const previous = next[index];
   if (previous?.kind === 'diff' && item.kind === 'diff' && (previous.side !== item.side || previous.turn !== item.turn))
     delete item.scroll;
-  if ((tab.kind === 'task' && (tab.inboxId || tab.node)) || (tab.kind === 'knowledge' && tab.citation))
+  if (
+    'businessRef' in tab ||
+    (tab.kind === 'task' && (tab.inboxId || tab.node)) ||
+    (tab.kind === 'knowledge' && tab.citation)
+  )
     delete item.scroll;
   if (index >= 0) next[index] = item;
   if (start >= 0 && index !== start && tab.kind !== 'start') next.splice(start, 1, ...(index < 0 ? [item] : []));

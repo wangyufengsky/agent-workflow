@@ -808,3 +808,17 @@
   gap: var(--s-3);
   font-size: var(--fs-sm);
 }
+
+.excerpt {
+  white-space: pre-wrap;
+  color: var(--sub);
+}
+.rootCard select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+:global([data-work-visit]:focus) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

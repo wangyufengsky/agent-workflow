@@ -37,7 +37,7 @@ function roleName(key: BuiltinRoleKey) {
 }
 
 // 临时会话在返回后释放。首次查看时从原对话逐页恢复，此后只接收追加事件，不缓存参数和输出。
-export function specialistHistory(file: string, conversationId: string, db: DbExecutor) {
+export function specialistHistory(file: string, conversationId: string) {
   const calls = new Map<string, Specialist>();
   const reviewRefs = new Map<string, number>();
   function append(entries: TranscriptEntry[]) {
@@ -89,29 +89,30 @@ export function specialistHistory(file: string, conversationId: string, db: DbEx
   } while (before !== undefined);
   return {
     append,
+    reviewRefs,
     list(firstSeq: number | undefined) {
       const items = Array.from(calls.values(), (item) =>
         item.status === AssistantTurnStatus.Running && (firstSeq === undefined || item.seq < firstSeq)
           ? { ...item, status: AssistantTurnStatus.Aborted }
           : item,
       );
-      // 审查有独立的执行记录，主回合结束后仍可能排队、提交报告或被停止。
-      for (const review of reviewProgress(db, [...reviewRefs.keys()])) {
-        const seq = reviewRefs.get(review.id);
-        if (seq === undefined) throw new Error('Missing review source');
-        items.push({
-          kind: 'specialist',
-          id: review.id,
-          conversationId,
-          seq,
-          title: `Git ${roleName(BuiltinRoleKey.Reviewer)} · ${review.project} · ${review.label}`,
-          updatedAt: review.finishedAt ?? review.createdAt,
-          status: reviewStatus[review.status],
-          problem: review.problem,
-          inboxIds: [],
-        });
-      }
       return items;
     },
   };
+}
+
+// 审查本身就是工作。进度跟随独立执行，专员过程仍能从创建卡查看。
+export function reviewSummaries(db: DbExecutor, ids: string[]) {
+  return reviewProgress(db, ids).map(
+    (review): Omit<Extract<CollaborationDTO, { kind: 'git_review' }>, 'conversationId' | 'seq'> => ({
+      kind: EntityKind.GitReview,
+      id: review.id,
+      projectId: review.projectId,
+      title: `Git ${roleName(BuiltinRoleKey.Reviewer)} · ${review.project} · ${review.label}`,
+      updatedAt: review.finishedAt ?? review.createdAt,
+      status: reviewStatus[review.status],
+      problem: review.problem,
+      inboxIds: [],
+    }),
+  );
 }

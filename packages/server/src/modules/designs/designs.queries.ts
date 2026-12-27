@@ -126,6 +126,17 @@ export function createReadyDesignKnowledgeReader(repo: DesignQueryDeps['repo'], 
 
 export function createDesignQueries({ repo, projects, attempts, inbox, runs: designRuns }: DesignQueryDeps) {
   return {
+    summariesOf(ids: string[]) {
+      const designs = repo.byIds(ids);
+      const status = designStatuses(repo, attempts, designs);
+      return designs.map((d) => ({
+        id: d.id,
+        title: d.title,
+        projectId: d.projectId,
+        status: status(d),
+        updatedAt: d.updatedAt,
+      }));
+    },
     search(projectId: string, input: SearchDesignsInput) {
       const { templateKey, designId } = input;
       if (designId !== undefined && repo.findDesign(designId)?.projectId !== projectId)

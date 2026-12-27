@@ -123,6 +123,14 @@ export function createSchedulesRepo(db: DbExecutor) {
         .values({ ...run, error: run.error === null ? null : JSON.stringify(run.error) })
         .run();
     },
+    findRun(scheduleId: string, id: string) {
+      const row = db
+        .select()
+        .from(r)
+        .where(and(eq(r.scheduleId, scheduleId), eq(r.id, id)))
+        .get();
+      return row && toRun(row);
+    },
     /** A schedule's latest runs, newest first. */
     runs(scheduleId: string, limit: number): ScheduleRun[] {
       return db

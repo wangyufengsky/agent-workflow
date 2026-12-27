@@ -18,9 +18,9 @@
 | 批次 `batches.create` | `batch` 用批次 ID，可带 `taskId` | 按批内任务定位，排序不影响选择。区分已结束、成功、失败和待验收 |
 | 定时任务 `schedules.create` | `schedule` 用定义 ID，可带 `runId` | 校验运行归属，可找到详情最近几行之外的旧运行。定义、一次触发和实际任务各自展示 |
 
-## 3. 改哪些地方
+## 3. 实现与核对
 
-1. 沿用 [创建来源回调](../../../packages/server/src/modules/assistant/assistant.collaboration-sources.ts) 和审批流程。登记五种创建操作，取返回对象 ID 与发起消息序号。复用原实体卡，审查专员保留过程入口，工作列表按类型和 ID 只计一次。计划、批次和定时运行内部产生的任务仍挂在所属业务下。
-2. 扩展 [历史提取](../../../packages/server/src/modules/assistant/assistant.search.ts) 的 `creationRecords`。只有可确认是本会话创建的实体记录才补来源，使用 `operationId` 和 `sourceSeq` 或原创建卡序号。原有来源不覆盖，普通链接和反向交接不作创建证据。参照 [0073](../../../packages/server/migrations/0073_collaboration_sources.sql) 用一次迁移重置 `search_bytes`，复用现有按需索引。用旧库样本确认首次查询开销。
+1. 在 [成功操作记录](../../../packages/server/src/modules/assistant/assistant.service.ts) 中复用现有来源写入和审批流程。登记五种创建操作，取返回对象 ID 与发起消息序号。复用原实体卡，审查专员保留过程入口，工作列表按类型和 ID 只计一次。计划、批次和定时运行内部产生的任务仍挂在所属业务下。
+2. 扩展 [历史提取](../../../packages/server/src/modules/assistant/assistant.search.ts) 的 `creationRecords`。只有可确认是本会话创建的实体记录才补来源，使用 `operationId` 和 `sourceSeq` 或原创建卡序号。原有来源不覆盖，普通链接和反向交接不作创建证据。参照 [0073](../../../packages/server/migrations/0073_collaboration_sources.sql) 用 [0091](../../../packages/server/migrations/0091_business_creation_sources.sql) 重置 `search_bytes`，复用现有按需索引。在含五张旧创建卡的 0090 样本上，批量读取进度后的首次查询耗时约 24 毫秒，再查约 4 毫秒，五项来源与卡片序号一致。此数字只描述该小样本。
 3. 将同一定位贯通相关工作、树、搜索、消息卡、分屏、专页和返回入口。`list_related_work` 默认仅查当前会话，按需包含可见下级。只返回摘要和站内链接，详情按需加载。
 4. “问主助手”显示接收会话，保留草稿并加入可移除的定位标签。用户发送前不调用模型。“回原讨论”优先跳到发起消息。目标已删则提示失效，仍可回原话。来源会话已删不影响独立成果。

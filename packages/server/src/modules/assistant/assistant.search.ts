@@ -2,8 +2,14 @@ import { statSync } from 'node:fs';
 import {
   askKnowledgeOp,
   assistantToolName,
+  type BusinessReference,
+  createBatchOp,
+  createDesignOp,
+  createInitiativeOp,
+  createScheduleOp,
   EntityKind,
   MCP_ASSISTANT_TOOL_PREFIX,
+  startGitReviewOp,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -34,6 +40,18 @@ const askReceipt = z
   })
   .pipe(z.object({ status: z.literal('researching'), knowledge_conversation_id: z.string().min(1) }));
 
+const businessCreations = new Map<EntityKind, string>([
+  [EntityKind.GitReview, startGitReviewOp.id],
+  [EntityKind.Design, createDesignOp.id],
+  [EntityKind.Initiative, createInitiativeOp.id],
+  [EntityKind.Batch, createBatchOp.id],
+  [EntityKind.Schedule, createScheduleOp.id],
+]);
+// 即时登记与旧卡补录共用创建证据，打开和更新同一个对象不能改变归属。
+export function isBusinessCreation(kind: EntityKind, operation?: string): kind is BusinessReference['kind'] {
+  return operation !== undefined && businessCreations.get(kind) === operation;
+}
+
 function creationRecords(id: string, entries: TranscriptEntry[]): Origin[] {
   const asked = new Set<string>();
   for (const e of entries) {
@@ -51,7 +69,13 @@ function creationRecords(id: string, entries: TranscriptEntry[]): Origin[] {
   for (const entry of entries) {
     if (entry.kind !== TranscriptEntryKind.EntityRef) continue;
     const { kind, id: entityId } = entry.data;
-    if (kind !== EntityKind.Deck && kind !== EntityKind.Task && kind !== EntityKind.KnowledgeConversation) continue;
+    if (
+      kind !== EntityKind.Deck &&
+      kind !== EntityKind.Task &&
+      kind !== EntityKind.KnowledgeConversation &&
+      !isBusinessCreation(kind, entry.operationId)
+    )
+      continue;
     if (
       kind === EntityKind.KnowledgeConversation &&
       (entry.operationId === undefined ? !asked.has(entityId) : entry.operationId !== askKnowledgeOp.id)

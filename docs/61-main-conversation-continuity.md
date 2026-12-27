@@ -1,6 +1,6 @@
 # 61 · 主会话里的工作引用、原件定位与条件接续
 
-**精简实施稿**　2026-12-27　基线 v2.0.16（`eafbc118`）　设计已修订，产品尚未实施
+**精简实施稿**　2026-12-27　基线 v2.0.16（`eafbc118`）　已完成 P0 工作引用与来源交接、P1 五类相关工作，P2 待实施
 
 [基线实测与补测](design/main-conversation-continuity/audit.md) · [P0 引用与交接](design/main-conversation-continuity/references.md) · [P1 相关工作](design/main-conversation-continuity/related-work.md) · [P2 条件接续](design/main-conversation-continuity/continuations.md) · [分批实施与验收](design/main-conversation-continuity/acceptance.md)
 

@@ -23,8 +23,11 @@ export const schedulesQuery = (filter: ScheduleFilter = {}) =>
     queryFn: async () => (await callOperation(listSchedulesOp, { ...filter })).items,
   });
 
-export const scheduleQuery = (id: string) =>
-  queryOptions({ queryKey: queryKeys.schedule(id), queryFn: () => callOperation(getScheduleOp, { id }) });
+export const scheduleQuery = (id: string, runId?: string) =>
+  queryOptions({
+    queryKey: runId ? ([...queryKeys.schedule(id), runId] as const) : queryKeys.schedule(id),
+    queryFn: () => callOperation(getScheduleOp, { id, runId }),
+  });
 
 /** SSE `schedule.updated` (22 §9): a schedule was created, changed, ran or was deleted. */
 export const refreshSchedules = (qc: QueryClient, scheduleId: string) =>

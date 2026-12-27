@@ -82,7 +82,15 @@ it('审批请求和取消不计作专员。确认后跟随审查本身，主会�
     .entries.find((e) => e.kind === TranscriptEntryKind.EntityRef && e.data.kind === EntityKind.GitReview);
   expect(ref).toMatchObject({ operationId: startGitReviewOp.id, data: { id: review.id } });
   expect(await list()).toMatchObject([
-    { kind: 'specialist', id: review.id, conversationId: id, seq: ref?.seq, status: AssistantTurnStatus.Running },
+    {
+      kind: EntityKind.GitReview,
+      id: review.id,
+      conversationId: id,
+      seq: t.app.services.assistant.history(id).entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)
+        ?.seq,
+      processSeq: ref?.seq,
+      status: AssistantTurnStatus.Running,
+    },
   ]);
   expect((await t.call(stopGitReviewOp, { reviewId: review.id })).body.status).toBe(AttemptStatus.Aborted);
   await t.fake.settled();
@@ -123,7 +131,7 @@ it('页面发起和读取已有报告不计入，助手生成的报告跨页和�
   const review = (await t.call(getGitReviewOp, { reviewId: item.id })).body;
   expect(review).toMatchObject({ status: AttemptStatus.Succeeded, summary: '报告内容不进入协作摘要' });
   expect(item).toMatchObject({
-    kind: 'specialist',
+    kind: EntityKind.GitReview,
     status: AssistantTurnStatus.Completed,
     updatedAt: review.finishedAt,
   });

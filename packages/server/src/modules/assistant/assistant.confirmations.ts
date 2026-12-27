@@ -45,12 +45,15 @@ import { assistantOperationPolicy } from './assistant.operation-risk.ts';
 import { assertWorkDetail, assertWorkProject, operationTarget } from './assistant.operation-target.ts';
 import { type Confirmation, createAssistantRepo } from './assistant.repo.ts';
 import { reviewScope, scopeReview } from './assistant.review-scope.ts';
+import { isBusinessCreation } from './assistant.search.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
 
 const collaborationKinds = new Set<EntityKind>([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
 const isCreation = (impl: OperationImpl) =>
-  impl.contract.produces !== undefined && collaborationKinds.has(impl.contract.produces.kind);
+  impl.contract.produces !== undefined &&
+  (collaborationKinds.has(impl.contract.produces.kind) ||
+    isBusinessCreation(impl.contract.produces.kind, impl.contract.id));
 function toolOf({ operationId, input }: Confirmation) {
   if (operationId !== delegateConversationOp.id) return assistantToolName(operationId);
   return input.targetProjectId ? AssistantToolName.SessionSpawn : AssistantToolName.DelegateWork;

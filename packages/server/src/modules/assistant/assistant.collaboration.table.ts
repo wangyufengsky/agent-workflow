@@ -1,4 +1,10 @@
-import { type AssistantTurnStatus, type DevelopmentRole, delegationCallSchema, type PermissionMode } from '@aw/shared';
+import {
+  type AssistantTurnStatus,
+  type CollaborationSourceKind,
+  type DevelopmentRole,
+  delegationCallSchema,
+  type PermissionMode,
+} from '@aw/shared';
 import { customType, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 import { assistantConversationsTable } from './assistant.table.ts';
@@ -81,7 +87,7 @@ export const assistantMcpGrantsTable = sqliteTable(
 export const assistantCollaborationSourcesTable = sqliteTable(
   'assistant_collaboration_sources',
   {
-    kind: text('kind').$type<'task' | 'knowledge_conversation' | 'deck'>().notNull(),
+    kind: text('kind').$type<CollaborationSourceKind>().notNull(),
     id: text('id').notNull(),
     conversationId: text('conversation_id').notNull(),
     seq: integer('seq').notNull(),

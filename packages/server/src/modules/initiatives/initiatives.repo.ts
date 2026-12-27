@@ -15,7 +15,11 @@ import {
 import { and, asc, desc, eq, inArray, isNull, lt, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
+import { attemptsTable as attempts } from '../attempts/index.ts';
+import { deliveriesTable as deliveries } from '../delivery/index.ts';
 import { projectsTable } from '../projects/index.ts';
+import { tasksTable as tasks } from '../tasks/index.ts';
+import { workflowsTable as workflows } from '../workflows/index.ts';
 import {
   initiativeCoverageVersionsTable,
   initiativeItemsTable,
@@ -148,6 +152,55 @@ export function createInitiativesRepo(db: DbExecutor) {
         })
         .run();
       return seq;
+    },
+    // 相关工作只取判断计划进度所需的事实，避免按计划、工作包逐个加载详情。
+    progress(ids: string[]) {
+      const runs = initiativeRunsTable;
+      const attemptsByPlan = db
+        .select({ id: runs.initiativeId, status: attempts.status })
+        .from(runs)
+        .innerJoin(attempts, eq(attempts.id, runs.attemptId))
+        .where(inArray(runs.initiativeId, ids))
+        .orderBy(asc(runs.seq))
+        .all();
+      const items = db
+        .select({
+          id: it.initiativeId,
+          phase: it.phase,
+          droppedAt: it.droppedAt,
+          mergeConfirmedAt: it.mergeConfirmedAt,
+          task: { status: tasks.status },
+          deliverable: workflows.deliverable,
+          lastDelivery: {
+            status: deliveries.status,
+            strategy: deliveries.strategy,
+            targetBranch: deliveries.targetBranch,
+          },
+        })
+        .from(it)
+        .leftJoin(tasks, eq(tasks.id, it.taskId))
+        .leftJoin(workflows, eq(workflows.id, tasks.workflowId))
+        .leftJoin(
+          deliveries,
+          eq(
+            deliveries.id,
+            db
+              .select({ id: deliveries.id })
+              .from(deliveries)
+              .where(eq(deliveries.taskId, tasks.id))
+              .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
+              .limit(1),
+          ),
+        )
+        .where(inArray(it.initiativeId, ids))
+        .all();
+      return {
+        latest: new Map(attemptsByPlan.map((r) => [r.id, r.status])),
+        items: Map.groupBy(items, (item) => item.id),
+      };
+    },
+    byIds(ids: string[]) {
+      return select(inArray(i.id, ids)).all().map(toInitiative);
     },
     find(id: string): Initiative | undefined {
       const row = select(eq(i.id, id)).get();

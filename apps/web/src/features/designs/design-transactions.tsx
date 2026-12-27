@@ -1,3 +1,4 @@
+import { BusinessOrigin } from '../assistant/collaboration-origin.tsx';
 import './site-assets/transaction-reader.css';
 import {
   type DesignDiagramNode,
@@ -340,6 +341,12 @@ export function TransactionReport({
           <header className="tx-heading">
             <div>
               <h2>{active.title}</h2>
+              <BusinessOrigin
+                compact
+                target={{ kind: 'design', id: design.id, targetKind: 'transaction', targetId: active.diagramId }}
+                title={design.title}
+                position={active.title}
+              />
               <SourceEntry
                 source={{
                   kind: 'design',

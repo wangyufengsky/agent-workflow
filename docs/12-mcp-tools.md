@@ -751,6 +751,8 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 [56](56-session-collaboration.md) 的 `list_related_work` 是 `session-followup` 主题的直连只读工具，模型调用时无需先查目录。服务端从本次工具调用的受信会话开始，复用协作摘要查询。返回 `{ items }`，每项含 kind、id、title、conversationId、status、pending、problem 和可打开的 href。任务另有 key、stage、done、total 和问题定位，文稿有页数，委派有 childId、目标项目名、排队位置与清理标记。委派停下来等发起会话答复时另标 `waitingForReply: true`，不计入用户审批数。结果不含完整页面、问答正文、表单和执行日志。全局协作 HTTP 查询留给界面。
 
+[61](design/main-conversation-continuity/related-work.md) 让同一清单也返回审查、设计、计划、批次和定时任务的摘要。需要核对原件时按现有授权查 `gitReviews_get`、`designs_get`、`initiatives_get`、`batches_get` 和 `schedules_get`。审查按报告 ID 核实原始基准和发现，设计按章节或交易图 ID 定位，工作包按 ID 找到当前阶段和 key，批次按成员任务 ID 定位，历史触发可将 `runId` 传给定时任务详情。引用或打开原件不授予新权限。项目会话不能据此修改另一项目的工作，接受风险仍由用户决定。
+
 缺少证据时再按需读 `tasks_get`、`decks_get`、`knowledge_get` 或 `session_read`。补问沿用 `session_send`、`knowledge_followUp`，按要求改稿沿用 `decks_reviseSlides`。修订异步进行，编辑器展示进度。完成时不额外唤醒主助手。需要按原文填写或先确认整页具体措辞时，用 `decks_updateSlide` 提交完整的 `content` 和 `notes`，同样保留上一次保存的版本。服务端在提议时保存该页的 `updatedAt`，写入事务内检查。审批期间目标页已改或旧卡缺少基准时，保留当前稿并返回 `DECK_SLIDE_CHANGED`，原页已删除则返回 `DECK_SLIDE_NOT_FOUND`。其他页的单独编辑不影响批准。只提交修改字段的接口限手工编辑，主助手仍需完整说明整页改动。未预授权且采用询问模式时，原审批卡展示本次请求。只读及计划角色的工作明细和补问限本讨论及可见下级。绑定项目的会话不能凭跨项目调查改动另一项目的文稿、任务、请求或追问该项目的问答。验收、写入和交付仍执行原有审批。整理清单可直接在聊天给出草稿。`requirements_replace` 申请审批前先复用任务可编辑性检查。正在执行的任务返回 `REQUIREMENTS_NOT_EDITABLE`，不生成无法执行的确认卡。
 
 当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。

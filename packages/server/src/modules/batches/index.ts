@@ -7,3 +7,5 @@ export function createBatchesModule(deps: BatchesServiceDeps) {
   const service = createBatchesService(deps);
   return { service, operations: batchesOperations(service) };
 }
+
+export { batchesTable } from './batches.table.ts';

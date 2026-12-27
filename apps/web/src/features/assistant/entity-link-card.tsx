@@ -148,6 +148,7 @@ export function EntityLinkCard({
     case EntityKind.Initiative:
       return (
         <LinkCard
+          position={target}
           link={link}
           query={initiativeQuery(id)}
           describe={(data) => ({
@@ -169,6 +170,7 @@ export function EntityLinkCard({
     case EntityKind.Design:
       return (
         <LinkCard
+          position={target}
           link={link}
           query={designQuery(id)}
           describe={(data) => ({
@@ -182,6 +184,7 @@ export function EntityLinkCard({
     case EntityKind.GitReview:
       return (
         <LinkCard
+          position={target}
           link={link}
           query={gitReviewQuery(id)}
           describe={(data) => ({
@@ -200,6 +203,7 @@ export function EntityLinkCard({
     case EntityKind.Batch:
       return (
         <LinkCard
+          position={target}
           link={link}
           query={batchQuery(id)}
           describe={(data) => ({
@@ -218,8 +222,9 @@ export function EntityLinkCard({
     case EntityKind.Schedule:
       return (
         <LinkCard
+          position={target}
           link={link}
-          query={scheduleQuery(id)}
+          query={scheduleQuery(id, target.runId)}
           describe={(data) => ({
             title: data.title,
             badge: <StatusBadge tone={STATUS_TONE.schedule[data.status]} label={SCHEDULE_STATUS_LABEL[data.status]} />,

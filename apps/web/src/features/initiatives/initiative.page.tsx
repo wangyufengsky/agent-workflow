@@ -27,6 +27,12 @@ import {
   INITIATIVE_ITEM_STATUS_LABEL,
   INITIATIVE_TEMPLATES_COPY,
 } from '../../copy/initiatives.ts';
+import {
+  BusinessOrigin,
+  CollaborationOrigin,
+  MissingWorkPosition,
+  useWorkFocus,
+} from '../assistant/collaboration-origin.tsx';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import { BreakdownStatus, hasOpenItems, RebreakdownButton, RefineButton, Understanding } from './breakdown-panel.tsx';
@@ -176,14 +182,22 @@ function ItemActions({ initiative, item }: { initiative: InitiativeDetailDTO; it
 }
 
 function ItemRow({ initiative, item }: { initiative: InitiativeDetailDTO; item: InitiativeItemDTO }) {
+  const { itemId } = route.useSearch();
+  const focus = useWorkFocus(itemId);
   return (
-    <tr data-testid="initiative-item">
+    <tr data-testid="initiative-item" tabIndex={-1} ref={itemId === item.id ? focus : undefined}>
       <td>
         <span className="section-title">{item.title}</span>
         <span className={styles.note}>
           <span className="mono">{item.key}</span> · {item.workflowName ?? item.workflow}
           {item.dependsOn.length > 0 && ` · ${C.dependsOn(item.dependsOn)}`}
         </span>
+        <BusinessOrigin
+          compact
+          target={{ kind: 'initiative', id: initiative.id, itemId: item.id }}
+          title={initiative.title}
+          position={item.key + ' · ' + item.title}
+        />
         {item.startError !== null && (
           <span className={styles.error}>
             {C.startError}
@@ -301,6 +315,7 @@ function Phase({ initiative, index }: { initiative: InitiativeDetailDTO; index: 
 /** An initiative (34 §5): its phases and work packages, each work package's task, and the gates between phases. */
 export function InitiativePage() {
   const { initiativeId } = route.useParams();
+  const { itemId } = route.useSearch();
   const initiative = useQuery(initiativeQuery(initiativeId));
   const [editing, setEditing] = useState(false);
   const confirm = useConfirmInitiative();
@@ -310,6 +325,7 @@ export function InitiativePage() {
   if (initiative.isError) {
     return (
       <div className="page narrow">
+        <CollaborationOrigin kind="initiative" id={initiativeId} />
         <ErrorState error={initiative.error} onRetry={() => void initiative.refetch()} />
       </div>
     );
@@ -357,6 +373,8 @@ export function InitiativePage() {
           onConfirm={() => remove.mutate(i.id, { onSuccess: () => void navigate({ to: ROUTES.initiatives }) })}
         />
       </div>
+      <BusinessOrigin target={{ kind: 'initiative', id: i.id }} title={i.title} />
+      {itemId && !i.items.some((v) => v.id === itemId) && <MissingWorkPosition />}
       <section className="card pad col">
         <InitiativeProgress initiative={i} />
         <details>
