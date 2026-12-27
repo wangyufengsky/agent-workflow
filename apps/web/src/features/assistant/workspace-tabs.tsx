@@ -17,6 +17,11 @@ import s from './workspace-tabs.module.css';
 
 export const tabIcon = {
   collaboration: 'users',
+  git_review: 'git',
+  design: 'file',
+  initiative: 'list',
+  batch: 'layers',
+  schedule: 'clock',
   task: 'list',
   knowledge: 'book',
   deck: 'slides',
@@ -91,7 +96,13 @@ export function WorkspaceTabs({
           const title = tabLabel(tab, names);
           const on = key === active;
           return (
-            <div role="presentation" key={key} className={s.tab} data-selected={on || undefined}>
+            <div
+              role="presentation"
+              key={key}
+              className={s.tab}
+              data-business={'businessRef' in tab || undefined}
+              data-selected={on || undefined}
+            >
               <button
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData('application/x-aw-tab', key)}

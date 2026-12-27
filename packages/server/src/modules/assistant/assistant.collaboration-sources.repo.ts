@@ -2,11 +2,16 @@ import { EntityKind, InboxStatus, InputRef, type WorkReference } from '@aw/share
 import { and, count, eq, inArray, isNotNull, max, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { attemptsTable as attempts } from '../attempts/index.ts';
+import { batchesTable as batches } from '../batches/index.ts';
 import { decksTable as decks, deckRunsTable as runs, deckSlidesTable as slides } from '../decks/index.ts';
+import { projectDesignsTable as designs } from '../designs/index.ts';
+import { gitReviewsTable as reviews } from '../git-reviews/index.ts';
 import { inboxItemsTable as inbox } from '../inbox/index.ts';
+import { initiativesTable as initiatives } from '../initiatives/index.ts';
 import { knowledgeConversationsTable as topics, knowledgeTurnsTable as turns } from '../knowledge/index.ts';
 import { nodesTable as nodes } from '../nodes/index.ts';
 import { projectsTable as projects } from '../projects/index.ts';
+import { schedulesTable as schedules } from '../schedules/index.ts';
 import { tasksTable as tasks } from '../tasks/index.ts';
 import {
   assistantDelegationsTable as jobs,
@@ -59,6 +64,17 @@ export function collaborationRepo(db: DbExecutor) {
     },
     projectOf(kind: InputRef, id: string) {
       switch (kind) {
+        case InputRef.GitReview:
+          return db.select({ project: reviews.projectId }).from(reviews).where(eq(reviews.id, id)).get()?.project;
+        case InputRef.Design:
+          return db.select({ project: designs.projectId }).from(designs).where(eq(designs.id, id)).get()?.project;
+        case InputRef.Initiative:
+          return db.select({ project: initiatives.projectId }).from(initiatives).where(eq(initiatives.id, id)).get()
+            ?.project;
+        case InputRef.Batch:
+          return db.select({ project: batches.projectId }).from(batches).where(eq(batches.id, id)).get()?.project;
+        case InputRef.Schedule:
+          return db.select({ project: schedules.projectId }).from(schedules).where(eq(schedules.id, id)).get()?.project;
         case InputRef.Deck:
           return db.select({ project: decks.projectId }).from(decks).where(eq(decks.id, id)).get()?.project;
         case InputRef.Task:
@@ -217,6 +233,16 @@ export function collaborationRepo(db: DbExecutor) {
       return { rows, steps };
     },
     // 旧库可能已保存问答或文稿、来源和材料，却没有首轮执行。保留对象供用户打开和继续。
+    schedules(ids: string[]) {
+      const { id, title, projectId, status, nextRunAt, updatedAt } = schedules;
+      return ids.length
+        ? db
+            .select({ id, title, projectId, status, nextRunAt, updatedAt })
+            .from(schedules)
+            .where(inArray(id, ids))
+            .all()
+        : [];
+    },
     topics(topicIds: string[]) {
       if (!topicIds.length) return [];
       const latest = db

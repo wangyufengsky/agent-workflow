@@ -1,4 +1,5 @@
 import {
+  type BusinessWork,
   type CollaborationDTO,
   EntityKind,
   type EntityRef,
@@ -30,7 +31,7 @@ import { projectQuery } from '../projects/projects.queries.ts';
 import { scheduleQuery } from '../schedules/schedules.queries.ts';
 import { rolesQuery, taskQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
 import styles from './cards.module.css';
-import { problemOf } from './collaboration-status.ts';
+import { problemOf, progressOf } from './collaboration-status.ts';
 import { byDetail, byList, type Presence } from './entity-presence.ts';
 import { followAssistant } from './handoff.ts';
 import { DeckResult, KnowledgeResult } from './material-result.tsx';
@@ -41,10 +42,12 @@ import { useOpenWork } from './work-navigation.ts';
 function Shell({
   entity,
   presence,
+  work,
   task,
 }: {
   entity: EntityRef;
   presence: Presence;
+  work?: BusinessWork;
   task?: TaskDetailDTO | undefined;
 }) {
   const navigate = useNavigate();
@@ -88,6 +91,7 @@ function Shell({
         <Button size="sm" disabled={deleted} onClick={open}>
           {C.open}
         </Button>
+        {work && <WorkMenu item={work} />}
       </div>
       {presence.state === 'error' && <ErrorState error={presence.error} />}
     </section>
@@ -174,6 +178,21 @@ export function EntityCard({ entity, work }: { entity: EntityRef; work?: Collabo
         open={(inboxId) => open(work, inboxId ? { inboxId } : {})}
         problem={problemOf(work)}
         menu={<WorkMenu item={work} />}
+      />
+    );
+  if (
+    work &&
+    (work.kind === 'design' ||
+      work.kind === 'git_review' ||
+      work.kind === 'batch' ||
+      work.kind === 'initiative' ||
+      work.kind === 'schedule')
+  )
+    return (
+      <Shell
+        work={work}
+        entity={entity}
+        presence={{ state: 'present', status: <span className="hint">{progressOf(work)}</span> }}
       />
     );
   switch (entity.kind) {

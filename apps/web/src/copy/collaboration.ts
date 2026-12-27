@@ -1,4 +1,5 @@
 import { AssistantTurnStatus } from '@aw/shared';
+import { TABS_COPY } from './workspace-tabs.ts';
 export const COLLABORATION_COPY = {
   exchanges: '会话往来',
   peer: (outgoing: boolean, project: string, title: string) => `${outgoing ? '发给' : '来自'} · ${project} / ${title}`,
@@ -147,7 +148,32 @@ export const COLLABORATION_COPY = {
   liveCount: (count: number) => `${count} 进行中`,
   waitingCount: (count: number) => `${count} 待处理`,
   totalCount: (count: number) => `${count} 项协作`,
+  batchProgress: (v: { ended: number; total: number; succeeded: number; failed: number; review: number }) =>
+    `已结束 ${v.ended}/${v.total} · 成功 ${v.succeeded} · 失败 ${v.failed} · 待验收 ${v.review}`,
+  positionMissing: '这个位置已失效，请回原讨论核对，或重新选择。',
+  workOverview: '概览',
+  fullReport: '整份报告',
+  openOriginal: '打开原件',
+  choosePosition: '选择引用位置',
+  viewProcess: '查看评审过程',
+  reviewBaseline: (from: string, to: string | null) =>
+    `审查基准 · ${from.slice(0, 8)} → ${to?.slice(0, 8) ?? '工作区'}`,
+  tab: { overview: '概览', findings: '审查发现', impacts: '影响范围', regression: '回归建议' },
+  refPosition: {
+    findingId: '审查发现',
+    section: '章节',
+    transaction: '交易图',
+    itemId: '工作包',
+    taskId: '批内任务',
+    runId: '触发记录',
+  },
+  businessItem: (key: string, title: string, phase: number) => `第 ${phase} 阶段 · ${key} · ${title}`,
   kindLabel: {
+    git_review: TABS_COPY.git_review,
+    design: TABS_COPY.design,
+    initiative: TABS_COPY.initiative,
+    batch: TABS_COPY.batch,
+    schedule: TABS_COPY.schedule,
     delegation: '子会话',
     knowledge: '知识问答',
     task: '开发任务',

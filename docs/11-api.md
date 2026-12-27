@@ -475,6 +475,11 @@ type AttemptDTO = AttemptSummaryDTO & {
 | `deck` | 文稿 ID，可带 `slideId` |
 | `knowledge_conversation` | 问答线程 ID，可带 `turnId`。从 1 开始的 `cite` 须同时提供 `turnId` |
 | `task` | 任务 ID，可带当前计划中的 `nodeId` |
+| `git_review` | 报告 ID，可带 `tab` 或 `findingId`。选中发现时定位 findings |
+| `design` | 设计 ID，可成对传 `targetKind`（section 或 transaction）和 `targetId`。章节须选中，交易图须属于该设计已选章节 |
+| `initiative` | 计划 ID，可带 `itemId`。工作包按 ID 定位，阶段从当前原件取得 |
+| `batch` | 批次 ID，可带属于该批次的 `taskId` |
+| `schedule` | 定义 ID，可带属于该定义的 `runId` |
 | `delegation` | 委派 ID，读取已记录的委派结果 |
 | `todo`、`note` | 个人待办或笔记 ID，交给同一项目的主会话。无项目记录送入未指定项目的主会话 |
 
@@ -584,7 +589,7 @@ N2a 实现组合模板，N2b 加入 AI 拆解（`templateKey` 省略时）、重
 | --- | --- | --- | --- | --- |
 | GET | `/schedules?projectId` | `schedules.list` | read | `{ items: ScheduleDTO[] }`，按创建时间倒序，不分页 |
 | POST | `/schedules` | `schedules.create` | write | `{ projectId, workflowKey, requirement, frequency, baseBranch? }` → 201 `ScheduleDetailDTO`；只用 `fixed` 流程（否则 400 `VALIDATION_FAILED`，`path: ['workflowKey']`）；基础分支须存在（`GIT_BASE_BRANCH_NOT_FOUND`）；`produces: schedule` |
-| GET | `/schedules/:id` | `schedules.get` | read | `ScheduleDetailDTO`（最近 `SCHEDULE_RUNS_SHOWN` 次运行）；404 `SCHEDULE_NOT_FOUND` |
+| GET | `/schedules/:id?runId` | `schedules.get` | read | `ScheduleDetailDTO`。默认取最近 `SCHEDULE_RUNS_SHOWN` 次运行。可选的 `runId` 不在其中时追加指定记录。定义缺失返回 404 `SCHEDULE_NOT_FOUND`，运行缺失或不属于该定义返回 404 `NOT_FOUND` |
 | PATCH | `/schedules/:id` | `schedules.update` | write | `{ workflowKey?, requirement?, frequency?, baseBranch? }`（`baseBranch: null` 恢复默认分支，项目不能改）；改频率且启用中时重算 `nextRunAt` |
 | POST | `/schedules/:id/pause` | `schedules.pause` | write | `active → paused`；非法转换 409 `STATE_TRANSITION_INVALID` |
 | POST | `/schedules/:id/resume` | `schedules.resume` | write | `paused → active`，从现在起算下一次；关闭该定时任务的 `schedule_failure` 条目 |
@@ -996,8 +1001,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | GET /assistant/task-transfers | 任务与来源定位、标题、状态、来源是否可用 | 读 |
 | GET /assistant/task-transfers/target | 项目、流程、可选对话 id 和可选 ref。首次新建可在创建对话前预览项目基准。返回 ref、commit、revision、roles、bound、changes。未指定 ref 时，开发对话读取当前工作区 HEAD，分离时 ref 为完整提交。通用对话与已释放目录使用项目默认分支 | 读 |
 | POST /assistant/task-transfers | source 包含 id、可选 seq、requestId、revision、可选 ref、skills、workspaceFiles，task 使用任务创建输入。从回复发起时，默认带上该回复正文与对应用户消息的附件和 Skill 版本，其他轮资料可手动追加。版本过期仍需改选当前版本或移除。从输入草稿发起时仅默认使用草稿资料。未指定回复且无输入草稿时，按整段讨论交接，沿用已加载的附件与 Skill，提交前可删改。201 返回任务详情，同源同请求键复用已有任务。沿用默认基准时仍省略 ref，手选时传所选引用。重新解析的 ref、commit 或角色等与预览版本不符时返回 409 ASSISTANT_TRANSFER_CHANGED，基准详情含当前 ref、commit | 写 |
-| GET /assistant/collaborations | `assistant.listCollaborations` 传对话 id 或 query。按会话列出工作，或跨对话查标题和任务编号。可同时传两者。返回 `{ items: CollaborationDTO[], messages?: SessionMessageDTO[] }`。委派项含目标项目名 targetProjectName，文稿项含可空的 projectId。任务 questions 提供 id、title 及可空的 nodeId，指定对话时还带原问题 payload 以复用回答表单。全局列表省略表单与一次性专员。指定 id 且有往来时，messages 按发送顺序列出 id、peerId、peerTitle、projectName（通用对话为空）、outgoing、content、expectReply、createdAt | 读 |
-| GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck | 读 |
+| GET /assistant/collaborations | `assistant.listCollaborations` 传对话 id 或 query。按会话列出工作，或跨对话查标题及任务、计划、批次编号。可同时传两者。返回 `{ items: CollaborationDTO[], messages?: SessionMessageDTO[] }`。委派项含目标项目名 targetProjectName，文稿项含可空的 projectId。任务 questions 提供 id、title 及可空的 nodeId，指定对话时还带原问题 payload 以复用回答表单。全局列表省略表单与一次性专员。指定 id 且有往来时，messages 按发送顺序列出 id、peerId、peerTitle、projectName（通用对话为空）、outgoing、content、expectReply、createdAt | 读 |
+| GET /assistant/collaborations/source | `assistant.collaborationSource` 传 kind、id，返回 `{ source: { conversationId, seq, available } 或 null }`。无来源为 null，来源已删时 available 为 false。支持 task、knowledge_conversation、deck、git_review、design、initiative、batch、schedule | 读 |
 | POST /assistant/collaborations/knowledge | `assistant.askFromConversation` 传 `{ source: { id, seq? }, question }`。question 复用知识提问输入，201 返回原问答详情 | 写 |
 | POST /assistant/collaborations/decks | `assistant.createDeckFromConversation` 传 `{ source: { id, seq? }, deck }`。deck 复用 PPT 创建输入，201 返回原 PPT 详情 | 写 |
 | GET C/delegations | 父 ID 和各委派的子会话、目标、预期、目录、角色、是否隔离（isolated）、workspaceId / workspaceReleased 与当前结果。`direct: true` 表示单独绑定目标项目主目录。`session_spawn` 委派返回 targetProjectId | 读 |
@@ -1025,6 +1030,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 - `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。
 - `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。旧对象没有首轮时 attemptId 为 null，状态为 failed，problem 分别为 KNOWLEDGE_NOT_STARTED、DECK_NOT_STARTED，不虚构执行或待办。问答列表保留原条目，turnCount 为 0，详情可由用户继续。两种旧记录直接请求停止均返回对应的 409。
 - `delegation` 含 childId、removed 和 queuePosition。queuePosition 有值就显示真实排队位置。已清理子对话仍保留父方的委派记录。
+- `git_review`、`design`、`initiative`、`batch`、`schedule` 含 projectId，设计允许为空。审查、设计和需求计划的 `attemptId` 指向当前活动执行，无活动时为空。`inboxIds` 只含该执行仍开放的续作提问和权限请求。审查有专员调用时，按会话查询附带 `processSeq` 定位过程，只计一份报告。计划含 key、done 和 total。批次含 key、ended、succeeded、failed、review 和 total，已结束数包括取消。定时任务含可空的 nextRunAt。
 - `specialist` 仅在指定对话 id 时返回。助手调用图像处理员、文档处理员或数据库分析员时，每次调用对应一项。id 由会话 ID 和调用序号组成，seq 定位原工具记录，title 为角色名。执行中为 running，按回执标记 completed 或 failed。轮次结束仍无回执时为 aborted。摘要不含参数和输出，problem 为 null，inboxIds 为空。跨对话搜索不扫描每个会话的专员调用。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。

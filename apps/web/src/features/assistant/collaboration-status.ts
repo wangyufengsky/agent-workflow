@@ -4,15 +4,20 @@ import {
   type CollaborationDTO,
   DeckStatus,
   ErrorCode,
+  InitiativeStatus,
   KnowledgeTurnStatus,
+  ScheduleStatus,
   TASK_DISPLAY_GROUP,
   TaskStatus,
   type WorkReference,
 } from '@aw/shared';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { DESIGN_STATUS_LABEL } from '../../copy/designs.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
+import { INITIATIVE_STATUS_LABEL, INITIATIVES_COPY } from '../../copy/initiatives.ts';
 import { KNOWLEDGE_COPY } from '../../copy/knowledge.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
+import { SCHEDULE_STATUS_LABEL } from '../../copy/schedules.ts';
 import { TASK_COPY, TASK_DISPLAY_LABEL } from '../../copy/tasks.ts';
 import { NodeTab } from '../task-detail/node-tab.ts';
 import { locateMessage } from './reading-position.ts';
@@ -45,7 +50,15 @@ export function requests(item: CollaborationDTO, child?: Child) {
 
 export function stateOf(item: CollaborationDTO, child?: Child) {
   if (requests(item, child) || awaitingReply(item, child)) return 'waiting';
+  if (item.kind === 'schedule' && item.status === ScheduleStatus.Paused) return 'stopped';
+  if (item.kind === 'batch' && item.review > 0) return 'waiting';
   switch (item.status) {
+    case InitiativeStatus.BreakdownFailed:
+      return 'failed';
+    case InitiativeStatus.Done:
+      return 'completed';
+    case InitiativeStatus.PhaseDone:
+    case InitiativeStatus.DraftReady:
     case DeckStatus.OutlineReady:
     case TaskStatus.PlanReview:
     case TaskStatus.Review:
@@ -94,7 +107,11 @@ export function problemOf(item: CollaborationDTO) {
   if (item.kind === 'delegation') return delegationProblem(item.status);
   if (item.problem === ErrorCode.KnowledgeNotStarted || item.problem === ErrorCode.DeckNotStarted)
     return ERROR_COPY[item.problem];
-  return item.problem && ERROR_COPY[item.problem] + C.recover[item.kind];
+  if (!item.problem) return null;
+  const message = ERROR_COPY[item.problem];
+  return item.kind === 'deck' || item.kind === 'knowledge_conversation' || item.kind === 'task'
+    ? message + C.recover[item.kind]
+    : message;
 }
 
 export function progressOf(item: CollaborationDTO, child?: Child) {
@@ -111,6 +128,15 @@ export function progressOf(item: CollaborationDTO, child?: Child) {
       return KNOWLEDGE_COPY.status[item.status];
     case 'deck':
       return [PPT_COPY.status[item.status], item.slides > 0 && PPT_COPY.pages(item.slides)].filter(Boolean).join(' · ');
+    case 'batch':
+      return C.batchProgress(item);
+    case 'design':
+      return DESIGN_STATUS_LABEL[item.status];
+    case 'initiative':
+      return INITIATIVE_STATUS_LABEL[item.status] + ' · ' + INITIATIVES_COPY.progress(item.done, item.total);
+    case 'schedule':
+      return SCHEDULE_STATUS_LABEL[item.status];
+    case 'git_review':
     case 'specialist':
       return C.state[item.status];
     case 'delegation':
@@ -141,5 +167,16 @@ export function openCollaboration(item: CollaborationDTO, inboxId?: string, posi
       title,
       citation: { turn: position.turnId, cite: position.cite },
     });
-  openWorkspaceTab(conversationId, { kind: kindOf(item), id, title });
+  if (item.kind === 'knowledge_conversation' || item.kind === 'deck' || item.kind === 'delegation')
+    return openWorkspaceTab(conversationId, {
+      kind: item.kind === 'knowledge_conversation' ? 'knowledge' : item.kind,
+      id,
+      title,
+    });
+  openWorkspaceTab(conversationId, {
+    kind: item.kind,
+    id,
+    title,
+    businessRef: position?.kind === item.kind ? position : { kind: item.kind, id },
+  });
 }

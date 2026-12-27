@@ -82,6 +82,11 @@ export function useSessionRail(onVisit: () => void) {
         item.conversationId === selected.id && tab && 'id' in tab && tab.kind === kindOf(item) && tab.id === item.id
       );
     return (
+      (item.kind === 'design' && page.designId === item.id) ||
+      (item.kind === 'git_review' && page.gitReviewId === item.id) ||
+      (item.kind === 'initiative' && page.initiativeId === item.id) ||
+      (item.kind === 'batch' && page.batchId === item.id) ||
+      (item.kind === 'schedule' && page.scheduleId === item.id) ||
       (item.kind === 'deck' && page.deckId === item.id) ||
       (item.kind === 'knowledge_conversation' && page.knowledgeConversationId === item.id) ||
       (item.kind === 'task' && page.taskId === item.id)

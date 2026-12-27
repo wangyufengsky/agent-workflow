@@ -20,6 +20,7 @@ import {
   SCHEDULE_OUTCOME_LABEL,
   SCHEDULE_TRIGGER_LABEL,
 } from '../../copy/schedules.ts';
+import { BusinessOrigin, CollaborationOrigin, useWorkFocus } from '../assistant/collaboration-origin.tsx';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import { NextRun, ScheduleBadge, workflowName } from './schedule-status.tsx';
 import styles from './schedules.module.css';
@@ -87,7 +88,9 @@ function DeleteSchedule({ schedule }: { schedule: ScheduleDetailDTO }) {
 /** A schedule (22 §7): how often and when next, its actions, the task in progress and the run history. */
 export function SchedulePage() {
   const { scheduleId } = route.useParams();
-  const schedule = useQuery(scheduleQuery(scheduleId));
+  const { runId } = route.useSearch();
+  const focus = useWorkFocus(runId);
+  const schedule = useQuery(scheduleQuery(scheduleId, runId));
   const run = useRunSchedule();
   const pause = usePauseSchedule();
   const resume = useResumeSchedule();
@@ -95,6 +98,7 @@ export function SchedulePage() {
   if (schedule.isError) {
     return (
       <div className="page narrow">
+        <CollaborationOrigin kind="schedule" id={scheduleId} />
         <ErrorState error={schedule.error} onRetry={() => void schedule.refetch()} />
       </div>
     );
@@ -112,6 +116,7 @@ export function SchedulePage() {
         </div>
         <ScheduleBadge schedule={s} />
       </div>
+      <BusinessOrigin target={{ kind: 'schedule', id: s.id }} title={s.title} />
       <section className="card pad col">
         <span className="section-title">{frequencyText(s.frequency)}</span>
         <NextRun schedule={s} />
@@ -175,8 +180,18 @@ export function SchedulePage() {
             </thead>
             <tbody>
               {s.runs.map((r) => (
-                <tr key={r.id} data-testid="schedule-run">
-                  <td>{formatDateTime(r.createdAt)}</td>
+                <tr key={r.id} data-testid="schedule-run" ref={runId === r.id ? focus : undefined} tabIndex={-1}>
+                  <td>
+                    {formatDateTime(r.createdAt)}
+                    <div>
+                      <BusinessOrigin
+                        compact
+                        target={{ kind: 'schedule', id: s.id, runId: r.id }}
+                        title={s.title}
+                        position={formatDateTime(r.createdAt)}
+                      />
+                    </div>
+                  </td>
                   <td>
                     {SCHEDULE_TRIGGER_LABEL[r.trigger]}
                     {r.trigger === ScheduleRunTrigger.CatchUp && (

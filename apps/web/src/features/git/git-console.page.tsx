@@ -1,6 +1,6 @@
 import type { ProjectDTO } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { Link, Navigate } from '@tanstack/react-router';
+import { Link, Navigate, useSearch } from '@tanstack/react-router';
 import { ROUTES } from '../../app/routes.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -8,6 +8,7 @@ import { PathText } from '../../components/path-text.tsx';
 import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
 import { GIT_COPY as C } from '../../copy/git.ts';
 import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
+import { CollaborationOrigin, MissingWorkPosition } from '../assistant/collaboration-origin.tsx';
 import { projectQuery, projectsQuery } from '../projects/projects.queries.ts';
 import styles from './git.module.css';
 import { gitLastCommitQuery, gitReviewQuery, gitReviewsQuery, gitStatusQuery } from './git.queries.ts';
@@ -136,20 +137,31 @@ export function GitConsolePage() {
  * workbench.
  */
 export function GitReviewRedirect({ reviewId }: { reviewId: string }) {
+  const { reportTab, findingId } = useSearch({ strict: false });
   const review = useQuery(gitReviewQuery(reviewId));
   if (review.isError) {
     return (
       <div className="page">
+        <CollaborationOrigin kind="git_review" id={reviewId} />
         <ErrorState error={review.error} />
       </div>
     );
   }
   if (review.data === undefined) return <p className="page hint">{COMMON_COPY.loading}</p>;
+  if (findingId && !review.data.findings.some((f) => f.id === findingId))
+    return (
+      <div className="page">
+        <CollaborationOrigin kind="git_review" id={reviewId} />
+        <MissingWorkPosition />
+      </div>
+    );
   return (
     <Navigate
       to={ROUTES.gitProject}
       params={{ projectId: review.data.projectId }}
-      search={reviewSearch(review.data)}
+      search={{ ...reviewSearch(review.data), reportTab: findingId ? 'findings' : reportTab }}
+      hash={findingId ? 'finding-' + findingId : ''}
+      state={{ workVisit: crypto.randomUUID() }}
       replace
     />
   );

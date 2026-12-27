@@ -13,6 +13,7 @@ import {
   getInitiativeOp,
   getTaskOp,
   type InitiativeDetailDTO,
+  listInitiativesOp,
   listInitiativeTemplatesOp,
   openInitiativePhaseOp,
   ServerEventType,
@@ -197,6 +198,11 @@ describe('组合模板（34 §15）', () => {
 
     const after = await detail(created.id);
     expect(after).toMatchObject({ status: 'in_progress', openedPhase: 2 });
+    expect((await t.call(listInitiativesOp, {})).body.items.find((i) => i.id === after.id)).toMatchObject({
+      status: after.status,
+      doneCount: after.doneCount,
+      itemCount: after.itemCount,
+    });
     expect(items(after)).toEqual([
       ['design', 'satisfied', 'T-1'],
       ['build', 'in_task', 'T-2'],
@@ -314,6 +320,11 @@ describe('阶段与解锁（34 §5.3–§5.4，D134）', () => {
     await settled();
     const merged = await detail(created.id);
     expect(merged).toMatchObject({ status: 'phase_done', openedPhase: 1 });
+    expect((await t.call(listInitiativesOp, {})).body.items.find((i) => i.id === merged.id)).toMatchObject({
+      status: merged.status,
+      doneCount: merged.doneCount,
+      itemCount: merged.itemCount,
+    });
     expect(items(merged)).toEqual([
       ['a', 'satisfied', 'T-1'],
       ['b', 'phase_closed', null],

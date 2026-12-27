@@ -70,6 +70,11 @@ it('裸工作地址和行内问答引用可打开，保留代码块、原链接�
     `/git/reviews/${id}`,
     `/batches/${id}`,
     `/schedules/${id}`,
+    `/designs/${id}?targetKind=section&targetId=${turn}`,
+    `/initiatives/${id}?itemId=${turn}`,
+    `/git/reviews/${id}?reportTab=findings&findingId=finding-2`,
+    `/batches/${id}?taskId=${turn}`,
+    `/schedules/${id}?runId=${turn}`,
   ];
   const markup = messageLinks(index)();
   const line = (value: string) => ({ type: 'text' as const, value });
@@ -106,6 +111,18 @@ it('数字引文始终保留小标记，只有明确的对象地址才展开并�
   expect(replyTarget(`/ppt/${id}?slide=${part}`)).toEqual({ kind: 'deck', id, slideId: part });
   expect(replyTarget(`/tasks/${id}/nodes/${part}`)).toEqual({ kind: 'task', id, nodeId: part });
   expect(replyTarget(`/?conversation=${id}&original=true`)).toEqual({ kind: 'conversation', id });
+  expect(replyTarget(`/git/reviews/${id}?reportTab=findings&findingId=finding-2`)).toEqual({
+    kind: 'git_review',
+    id,
+    tab: 'findings',
+    findingId: 'finding-2',
+  });
+  expect(replyTarget(`/designs/${id}?targetKind=transaction&targetId=flow-9`)).toEqual({
+    kind: 'design',
+    id,
+    targetKind: 'transaction',
+    targetId: 'flow-9',
+  });
   for (const [path, kind] of [
     ['initiatives', 'initiative'],
     ['designs', 'design'],

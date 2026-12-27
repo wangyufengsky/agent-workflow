@@ -1075,6 +1075,8 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 
 `0073_collaboration_sources` 新增轻量定位表和委派 source_seq，旧委派保留空定位。原 `assistant_search` 只保存可见文字，`assistant_sources` 还含从业务页交给助手的反向关系，都无法证明对象由哪条讨论创建。因此迁移将旧库 search_bytes 置零，首次查询才从 JSONL 按既有历史页增量提取正文和来源。删除对话前先完成该对话的增量索引。不会复制业务状态、提示、答案或演示文稿内容。
 
+`0091_business_creation_sources` 沿用 0073 的按需索引，重新将 `search_bytes` 置零。`gitReviews.start`、`designs.create`、`initiatives.create`、`batches.create`、`schedules.create` 的成功实体卡须同时匹配创建操作和实体类型。来源定位优先取 `sourceSeq`，老记录缺失该值时定位创建卡自身的 `seq`。同一对象保持已有来源。普通链接、查看、更新、专页交接和内部生成的任务都不补记为发起。
+
 `0079_cross_session_collaboration` 增加委派的可空目标项目列和会话消息表。每次发送在同一事务内插入消息、向双方历史追加仅带消息 ID 的系统条目、写入收件会话 outbox（kind 为 peer，sourceId 为消息 ID）。自动唤醒读取本批最高 auto_hop。子会话按轮更新最近的结果，本轮发给父会话的主动消息优先于自动回传。
 
 `0074_retained_delegation_source` 保留原有委派行，解除 parent_id 的删除级联。清理父会话时，在同一事务中清空委派卡的消息定位、目标、预期、目录、执行者、结果与错误。子会话仍可查阅，保留父子标识及角色和权限上限。若父级或祖先已收紧授权，按删除时的实际范围收紧子委派上限，不恢复原先较宽的授权。仅选项目的上级也按权限档位保留限制。两侧都已删除但仍有后代时保留已清空正文的关系，最后一个依赖它的会话删除后一起清理。迁移前已级联删除的关联无法凭标题恢复。

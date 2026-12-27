@@ -27,6 +27,7 @@ import { Tabs } from '../../components/tabs.tsx';
 import { GIT_COPY as C } from '../../copy/git.ts';
 import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
 import { PPT_COPY } from '../../copy/ppt.ts';
+import { BusinessOrigin } from '../assistant/collaboration-origin.tsx';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { designQuery, designStalenessQuery } from '../designs/designs.queries.ts';
 import styles from './git.module.css';
@@ -159,6 +160,12 @@ function Finding({
               </option>
             ))}
           </select>
+          <BusinessOrigin
+            compact
+            target={{ kind: 'git_review', id: reviewId, tab: 'findings', findingId: finding.id }}
+            title={finding.title}
+            position={R.status[finding.status]}
+          />
           <SourceEntry
             source={{ kind: 'review', id: reviewId, tab: 'findings', findingId: finding.id }}
             anchor={'finding-' + finding.id}
@@ -297,6 +304,7 @@ export function ReviewResult({
   return (
     <>
       <div className={report.toolbar}>
+        <BusinessOrigin target={{ kind: 'git_review', id: review.id, tab }} title={review.label} position={R[tab]} />
         <SourceEntry source={{ kind: 'review', id: review.id, tab }} />
         <Link
           to={ROUTES.deckNew}

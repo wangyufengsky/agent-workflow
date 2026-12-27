@@ -90,6 +90,9 @@ export function createDesignsRepo(db: DbExecutor) {
     insertDesign(design: ProjectDesign): void {
       db.insert(designs).values(fromDesign(design)).run();
     },
+    byIds(ids: string[]) {
+      return db.select().from(designs).where(inArray(designs.id, ids)).all().map(toDesign);
+    },
     findDesign(id: string): ProjectDesign | undefined {
       const row = db.select().from(designs).where(eq(designs.id, id)).get();
       return row === undefined ? undefined : toDesign(row);

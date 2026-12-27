@@ -92,7 +92,7 @@ it('按对象和真实尝试定位，更新同一任务的问题不会新开标�
   );
 });
 
-it('审查事件只更新包含对应专员的会话，其他会话和全局列表不补读', async () => {
+it('一次性专员的进度只更新所属会话，其他会话和全局列表不补读', async () => {
   const client = new QueryClient();
   const owner = collaborationsQuery('one').queryKey;
   client.setQueryData(owner, { items: [{ ...task, kind: 'specialist', id: 'review' }] });
@@ -105,6 +105,20 @@ it('审查事件只更新包含对应专员的会话，其他会话和全局列�
   await refreshCollaborations(client, 'specialist', 'review');
   expect(client.getQueryState(owner)?.isInvalidated).toBe(true);
   for (const key of untouched) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+  client.clear();
+});
+
+it('审查报告和审查专员合并后，报告进度同时更新工作树、原会话和搜索结果', async () => {
+  const client = new QueryClient();
+  const owner = collaborationsQuery('one').queryKey;
+  const other = collaborationsQuery('other').queryKey;
+  const shared = [owner, allCollaborationsQuery.queryKey, collaborationSearchQuery('Git').queryKey];
+  for (const key of shared)
+    client.setQueryData(key, { items: [{ ...task, kind: 'git_review', id: 'review', attemptId: 'review-run' }] });
+  client.setQueryData(other, { items: [{ ...task, kind: 'git_review', id: 'different', attemptId: 'different-run' }] });
+  await refreshCollaborations(client, 'git_review', 'review');
+  for (const key of shared) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
   client.clear();
 });
 
@@ -237,12 +251,20 @@ it('等待归属期间的读取错误由原摘要展示，不额外请求', asyn
   }
 });
 
-it('没有任务 ID 的待处理事件根据尝试刷新问答或 PPT 及其来源，其他会话保持不变', async () => {
+it('没有任务 ID 的待处理事件根据尝试刷新问答、PPT 或设计及其来源，其他会话保持不变', async () => {
   const client = new QueryClient();
   const owner = collaborationsQuery('one').queryKey;
   const other = collaborationsQuery('two').queryKey;
   const question = queryKeys.knowledgeConversation('qa');
   const deck = queryKeys.deck('slides');
+  const design = queryKeys.design('spec');
+  const designOwner = collaborationsQuery('three').queryKey;
+  client.setQueryData(designOwner, {
+    items: [
+      { ...task, kind: 'design', id: 'spec', conversationId: 'three', status: 'generating', attemptId: 'chapter' },
+    ],
+  });
+  client.setQueryData(design, { id: 'spec' });
   client.setQueryData(owner, {
     items: [{ ...task, kind: 'knowledge_conversation', id: 'qa', status: 'researching', attemptId: 'inquiry' }],
   });
@@ -269,6 +291,11 @@ it('没有任务 ID 的待处理事件根据尝试刷新问答或 PPT 及其来�
   await refreshCollaborations(client, 'attempt', 'outline');
   expect(client.getQueryState(other)?.isInvalidated).toBe(true);
   expect(client.getQueryState(deck)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(designOwner)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(design)?.isInvalidated).toBe(false);
+  await refreshCollaborations(client, 'attempt', 'chapter');
+  expect(client.getQueryState(designOwner)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(design)?.isInvalidated).toBe(true);
   client.clear();
 });
 

@@ -18,6 +18,12 @@ import { Markdown } from '../../components/markdown.tsx';
 import { toast } from '../../components/toast.tsx';
 import { BATCH_DELIVERY_NOTE, BATCHES_COPY as C } from '../../copy/batches.ts';
 import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
+import {
+  BusinessOrigin,
+  CollaborationOrigin,
+  MissingWorkPosition,
+  useWorkFocus,
+} from '../assistant/collaboration-origin.tsx';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import { BatchProgress } from './batch-progress.tsx';
 import styles from './batches.module.css';
@@ -86,11 +92,14 @@ function DeliverAll({ batch }: { batch: BatchDetailDTO }) {
 /** A batch (20 §4): progress, every target's task with its state, and delivering the ones waiting for review. */
 export function BatchPage() {
   const { batchId } = route.useParams();
+  const { taskId } = route.useSearch();
+  const focus = useWorkFocus(taskId);
   const batch = useQuery(batchQuery(batchId));
   if (batch.isPending) return <p className="page hint">{COMMON_COPY.loading}</p>;
   if (batch.isError) {
     return (
       <div className="page narrow">
+        <CollaborationOrigin kind="batch" id={batchId} />
         <ErrorState error={batch.error} onRetry={() => void batch.refetch()} />
       </div>
     );
@@ -109,6 +118,8 @@ export function BatchPage() {
         </div>
         <DeliverAll batch={b} />
       </div>
+      <BusinessOrigin target={{ kind: 'batch', id: b.id }} title={b.title} />
+      {taskId && !b.items.some((v) => v.task.id === taskId) && <MissingWorkPosition />}
       <section className="card pad col">
         <BatchProgress batch={b} />
       </section>
@@ -126,8 +137,23 @@ export function BatchPage() {
             {b.items.map((item) => {
               const note = item.lastDelivery === null ? undefined : BATCH_DELIVERY_NOTE[item.lastDelivery.status];
               return (
-                <tr key={item.position} data-testid="batch-item">
-                  <td className={styles.target}>{item.target}</td>
+                <tr
+                  key={item.task.id}
+                  data-testid="batch-item"
+                  ref={taskId === item.task.id ? focus : undefined}
+                  tabIndex={-1}
+                >
+                  <td className={styles.target}>
+                    {item.target}
+                    <div>
+                      <BusinessOrigin
+                        compact
+                        target={{ kind: 'batch', id: b.id, taskId: item.task.id }}
+                        title={b.title}
+                        position={item.task.key + ' · ' + item.target}
+                      />
+                    </div>
+                  </td>
                   <td>
                     <Link to={ROUTES.task} params={{ taskId: item.task.id }}>
                       <span className="mono">{item.task.key}</span> · {item.task.title}

@@ -15,7 +15,7 @@ export function schedulesOperations(schedules: SchedulesService) {
   return [
     implement(listSchedulesOp, (query) => ({ items: schedules.list(query) })),
     implement(createScheduleOp, (input) => schedules.create(input)),
-    implement(getScheduleOp, ({ id }) => schedules.detail(id)),
+    implement(getScheduleOp, ({ id, runId }) => schedules.detail(id, runId)),
     implement(updateScheduleOp, (input) => schedules.update(input)),
     implement(pauseScheduleOp, ({ id }) => schedules.pause(id)),
     implement(resumeScheduleOp, ({ id }) => schedules.resume(id)),

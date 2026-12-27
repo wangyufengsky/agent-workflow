@@ -1,4 +1,4 @@
-import { EntityKind, readWebsiteRequestSchema } from '@aw/shared';
+import { EntityKind, readWebsiteRequestSchema, sourceDesignTargetSchema, sourceReviewTabSchema } from '@aw/shared';
 import type { ExtraProps } from 'react-markdown';
 import { type FileRoot, portablePath } from './file-scope.ts';
 
@@ -98,19 +98,16 @@ type Node = Element['children'][number];
 
 // 模型有时把原件地址写成纯文本或行内代码。只识别应用已有的定位格式，链接文字仍可原样复制。
 const id = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const entityPaths = {
-  initiatives: EntityKind.Initiative,
-  designs: EntityKind.Design,
-  'git/reviews': EntityKind.GitReview,
-  batches: EntityKind.Batch,
-  schedules: EntityKind.Schedule,
-};
 const workAddresses = [
   `tasks/(?<task>${id})(?:/nodes/(?<node>${id})(?:[?]question=${id})?)?`,
   `knowledge/(?<knowledge>${id})(?:[?]turn=(?<turn>${id})(?:&cite=(?<cite>[1-9][0-9]*))?)?`,
   `ppt/(?<deck>${id})(?:[?]slide=(?<slide>${id}))?`,
   `[?]conversation=(?<conversation>${id})&original=true`,
-  ...Object.entries(entityPaths).map(([path, kind]) => `${path}/(?<${kind}>${id})`),
+  `initiatives/(?<initiative>${id})(?:[?]itemId=(?<itemId>${id}))?`,
+  `batches/(?<batch>${id})(?:[?]taskId=(?<taskId>${id}))?`,
+  `schedules/(?<schedule>${id})(?:[?]runId=(?<runId>${id}))?`,
+  `designs/(?<design>${id})(?:[?]targetKind=(?<targetKind>section|transaction)&targetId=(?<targetId>[a-z0-9_-]+))?`,
+  `git/reviews/(?<review>${id})(?:[?]reportTab=(?<tab>overview|findings|impacts|regression)(?:&findingId=(?<findingId>finding-[0-9]+))?)?`,
 ];
 const workPath = `/(?:${workAddresses.join('|')})`;
 const address = new RegExp(String.raw`(?<![\w/:?=&#.-])${workPath}(?![\w/?=&#-]|\.\w)`, 'gi');
@@ -127,10 +124,23 @@ export function replyTarget(href: string, label?: string) {
     return { kind: EntityKind.KnowledgeConversation, id: match.knowledge, turnId: match.turn } as const;
   if (match.deck) return { kind: EntityKind.Deck, id: match.deck, slideId: match.slide } as const;
   if (match.conversation) return { kind: 'conversation', id: match.conversation } as const;
-  for (const kind of Object.values(entityPaths)) {
-    const id = match[kind];
-    if (id) return { kind, id };
-  }
+  if (match.initiative) return { kind: EntityKind.Initiative, id: match.initiative, itemId: match.itemId } as const;
+  if (match.batch) return { kind: EntityKind.Batch, id: match.batch, taskId: match.taskId } as const;
+  if (match.schedule) return { kind: EntityKind.Schedule, id: match.schedule, runId: match.runId } as const;
+  if (match.design)
+    return {
+      kind: EntityKind.Design,
+      id: match.design,
+      targetKind: sourceDesignTargetSchema.optional().parse(match.targetKind?.toLowerCase()),
+      targetId: match.targetId,
+    } as const;
+  if (match.review)
+    return {
+      kind: EntityKind.GitReview,
+      id: match.review,
+      tab: sourceReviewTabSchema.optional().parse(match.tab?.toLowerCase()),
+      findingId: match.findingId,
+    } as const;
 }
 
 // 模型有时把会话写成对象路径，也会把任务或文稿页写成主页参数。

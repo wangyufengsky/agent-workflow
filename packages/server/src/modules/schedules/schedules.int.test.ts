@@ -11,6 +11,7 @@ import {
   resumeScheduleOp,
   runScheduleOp,
   SCHEDULE_CHECK_INTERVAL_MS,
+  SCHEDULE_RUNS_SHOWN,
   type ScheduleDetailDTO,
   type ScheduleFrequency,
 } from '@aw/shared';
@@ -72,6 +73,28 @@ const detail = async (id: string) => (await t.call(getScheduleOp, { id })).body;
 const openInbox = async () => (await t.call(listInboxOp, { status: InboxStatus.Open })).body.items;
 
 describe('定时任务：到点运行（22 §4）', () => {
+  it('定时详情按原运行 ID 找到最近记录之外的触发，不接受别的定义下的运行', async () => {
+    await open();
+    const { project } = await addProject(t, { checkCommand: null });
+    const schedule = await createSchedule(project.id, { frequency: { kind: 'hourly', everyHours: 1, time: '00:00' } });
+    queueReview(1);
+    const review = taskReaches(t, 'review');
+    await passTime(HOUR);
+    await review;
+    await t.fake.settled();
+    const first = (await detail(schedule.id)).runs[0];
+    if (!first?.task) throw new Error('Expected a task from the first run');
+    for (let i = 0; i < SCHEDULE_RUNS_SHOWN; i++) await passTime(HOUR);
+    const recent = await detail(schedule.id);
+    expect(recent.runs).toHaveLength(SCHEDULE_RUNS_SHOWN);
+    expect(recent.runs.map((r) => r.id)).not.toContain(first.id);
+    const selected = (await t.call(getScheduleOp, { id: schedule.id, runId: first.id })).body;
+    expect(selected.lastRun).toEqual(recent.lastRun);
+    expect(selected.runs).toContainEqual(first);
+    const other = await createSchedule(project.id);
+    expect((await t.call(getScheduleOp, { id: other.id, runId: first.id })).status).toBe(404);
+  });
+
   it('到点开一个普通任务（不确认计划），结果在「需要你处理」待合并；第二天上一次还没合并，跳过并记录', async () => {
     await open();
     const { project } = await addProject(t, { checkCommand: null });

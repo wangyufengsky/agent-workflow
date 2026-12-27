@@ -14,6 +14,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { DESIGN_WORKBENCH_COPY as C } from '../../copy/design-workbench.ts';
 import { RUNTIME_STATUS_LABEL } from '../../copy/runtime.ts';
+import { BusinessOrigin } from '../assistant/collaboration-origin.tsx';
 import { SourceEntry } from '../assistant/source-entry.tsx';
 import { runtimeQuery } from '../runtime/runtime.queries.ts';
 import { DesignIncrementalDrawer } from './design-incremental-drawer.tsx';
@@ -126,6 +127,10 @@ export function DesignWorkbench({ design, model, repoPath, initialTarget, catalo
   const section = requested.kind === 'overview' ? undefined : selected.find(({ id }) => id === requested.sectionId);
   const currentTarget: ReadingTarget =
     requested.kind === 'overview' || section !== undefined ? requested : { kind: 'overview' };
+  const transaction =
+    currentTarget.kind === 'diagram'
+      ? design.diagrams.find((d) => d.id === currentTarget.diagramId && d.kind === 'business_flow')
+      : undefined;
   const candidateId = active?.id ?? latest?.id;
   const panelOpen =
     panel?.runId === candidateId && panel?.active === busy
@@ -195,6 +200,17 @@ export function DesignWorkbench({ design, model, repoPath, initialTarget, catalo
         reviewPending={review.isPending}
         stopPending={stop.isPending}
         runtimeLabel={runtimeLabel}
+      />
+      <BusinessOrigin
+        target={
+          transaction
+            ? { kind: 'design', id: design.id, targetKind: 'transaction', targetId: transaction.id }
+            : section
+              ? { kind: 'design', id: design.id, targetKind: 'section', targetId: section.id }
+              : { kind: 'design', id: design.id }
+        }
+        title={design.title}
+        position={transaction?.title ?? section?.title}
       />
       {stale !== undefined && (
         <div className={`banner warn ${styles.staleNotice}`}>

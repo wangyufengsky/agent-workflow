@@ -232,40 +232,61 @@ export function createInitiativesService({
     }
   }
 
-  function statusOf(initiative: Initiative, items: readonly ItemView[]): InitiativeStatus {
-    const latest = latestRun(initiative.id);
-    return initiativeStatusOf({
-      run: latest === undefined ? null : { active: !isTerminalState(attemptMachine, latest.attempt.status) },
-      breakdownRev: initiative.breakdownRev,
-      confirmedRev: initiative.confirmedRev,
-      openedPhase: initiative.openedPhase,
-      phaseCount: initiative.phases.length,
-      items: items.map((item) => ({ phase: item.phase, done: isDone(item.dto.status) })),
-    });
+  function itemProgress(items: readonly ItemView[]) {
+    return items.map((item) => ({ phase: item.phase, done: isDone(item.dto.status) }));
   }
 
-  function summary(initiative: Initiative, items: readonly ItemView[]): InitiativeSummaryDTO {
+  function statusOf(initiative: Initiative, items: readonly ItemView[]): InitiativeStatus {
+    return summary(initiative, itemProgress(items), latestRun(initiative.id)?.attempt.status).status;
+  }
+
+  function summary(
+    initiative: Initiative,
+    items: { phase: number; done: boolean }[],
+    latest: AttemptDTO['status'] | undefined,
+  ): InitiativeSummaryDTO {
     return {
       id: initiative.id,
       key: `${INITIATIVE_KEY_PREFIX}${initiative.seq}`,
       title: initiative.title,
       project: { id: initiative.projectId, name: initiative.projectName },
       template: initiative.template,
-      status: statusOf(initiative, items),
+      status: initiativeStatusOf({
+        ...initiative,
+        phaseCount: initiative.phases.length,
+        items,
+        run: latest === undefined ? null : { active: !isTerminalState(attemptMachine, latest) },
+      }),
       phaseCount: initiative.phases.length,
       openedPhase: initiative.openedPhase,
       itemCount: items.length,
-      doneCount: items.filter((item) => isDone(item.dto.status)).length,
+      doneCount: items.filter((item) => item.done).length,
       createdAt: initiative.createdAt,
       updatedAt: initiative.updatedAt,
     };
+  }
+
+  function summaries(page: Initiative[]) {
+    if (!page.length) return [];
+    const progress = repo.progress(page.map((i) => i.id));
+    return page.map((i) => {
+      const items = (progress.items.get(i.id) ?? []).map((row) => ({
+        phase: row.phase,
+        done: isInitiativeItemDone(row, i.baseBranch),
+      }));
+      const run = progress.latest.get(i.id);
+      return {
+        ...summary(i, items, run?.status),
+        attemptId: run && !isTerminalState(attemptMachine, run.status) ? run.attemptId : null,
+      };
+    });
   }
 
   function detail(id: string): InitiativeDetailDTO {
     const initiative = get(id);
     const items = views(initiative);
     return {
-      ...summary(initiative, items),
+      ...summary(initiative, itemProgress(items), latestRun(initiative.id)?.attempt.status),
       requirement: initiative.requirement,
       baseBranch: initiative.baseBranch,
       confirmItemPlans: initiative.confirmItemPlans,
@@ -717,6 +738,9 @@ export function createInitiativesService({
 
   return {
     detail,
+    summariesOf(ids: string[]) {
+      return summaries(repo.byIds(ids));
+    },
     /** Resolves once every reconcile under way has finished (tests, shutdown). */
     async settled(): Promise<void> {
       while (running.size > 0) await Promise.all(running.values());
@@ -747,7 +771,7 @@ export function createInitiativesService({
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
-        items: page.map((initiative) => summary(initiative, views(initiative))),
+        items: summaries(page).map(({ attemptId: _attemptId, ...row }) => row),
         nextCursor: rows.length > limit && last !== undefined ? String(last.seq) : null,
       };
     },

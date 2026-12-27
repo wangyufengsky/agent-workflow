@@ -148,7 +148,7 @@
 | --- | --- | --- | --- | --- |
 | GET | `/schedules?projectId` | `schedules.list` | read | `{ items: ScheduleDTO[] }`，按创建时间倒序，不分页（定时任务数量有限） |
 | POST | `/schedules` | `schedules.create` | write | `{ projectId, workflowKey, requirement, frequency, baseBranch? }` → 201 `ScheduleDetailDTO`；只用固定流程；检查基础分支存在；`produces: schedule` |
-| GET | `/schedules/:id` | `schedules.get` | read | `ScheduleDetailDTO`；404 `SCHEDULE_NOT_FOUND` |
+| GET | `/schedules/:id?runId` | `schedules.get` | read | `ScheduleDetailDTO`。默认取最近 `SCHEDULE_RUNS_SHOWN` 次运行。可选的 `runId` 不在其中时追加指定记录。定义缺失返回 404 `SCHEDULE_NOT_FOUND`，运行缺失或不属于该定义返回 404 `NOT_FOUND` |
 | PATCH | `/schedules/:id` | `schedules.update` | write | `{ workflowKey?, requirement?, frequency?, baseBranch? }`（`baseBranch: null` 恢复默认）→ `ScheduleDetailDTO`；改频率时重算下一次运行 |
 | POST | `/schedules/:id/pause` | `schedules.pause` | write | `active → paused` |
 | POST | `/schedules/:id/resume` | `schedules.resume` | write | `paused → active`，关闭该定时任务的 `schedule_failure` 条目 |

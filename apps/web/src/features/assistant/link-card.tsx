@@ -12,7 +12,9 @@ import { useOpenWork } from './work-navigation.ts';
 import { openWorkspaceTab } from './workspace-state.ts';
 
 export type InlineLink = { href: string; children: ReactNode };
-type Position = Extract<WorkReference, { kind: 'deck' | 'knowledge_conversation' | 'task' }>;
+type Position =
+  | import('@aw/shared').BusinessReference
+  | Extract<WorkReference, { kind: 'deck' | 'knowledge_conversation' | 'task' }>;
 
 /** 只接管普通左键。原始 href 保留给复制、组合键、中键和带问题定位的节点链接。 */
 export function AppLink({

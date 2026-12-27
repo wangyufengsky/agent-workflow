@@ -26,6 +26,10 @@
   border-radius: var(--r-sm);
   padding-left: var(--s-2);
 }
+.strip > .tab[data-business] {
+  flex-shrink: 1;
+  min-width: 5rem;
+}
 .tab:hover,
 .option:hover {
   background: var(--fill-2);

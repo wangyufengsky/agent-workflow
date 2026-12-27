@@ -411,6 +411,7 @@ const gitProjectRoute = createRoute({
 const gitReviewRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.gitReview,
+  validateSearch: z.object({ reportTab: sourceReviewTabSchema.optional(), findingId: z.string().optional() }),
   component: function GitReviewRoute() {
     const { reviewId } = gitReviewRoute.useParams();
     return (
@@ -555,6 +556,24 @@ const assistantMemoryRoute = createRoute({
 });
 const companionRoute = createRoute({ getParentRoute: () => rootRoute, path: COMPANION_PATH, component: CompanionPage });
 
+const batchRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: ROUTES.batch,
+  validateSearch: z.object({ taskId: z.string().optional() }),
+  component: BatchPage,
+});
+const initiativeRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: ROUTES.initiative,
+  validateSearch: z.object({ itemId: z.string().optional() }),
+  component: InitiativePage,
+});
+const scheduleRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: ROUTES.schedule,
+  validateSearch: z.object({ runId: z.string().optional() }),
+  component: SchedulePage,
+});
 const routeTree = rootRoute.addChildren([
   companionRoute,
   onboardingRoute,
@@ -568,12 +587,12 @@ const routeTree = rootRoute.addChildren([
     nodeRoute,
     page(ROUTES.batches, BatchesPage),
     batchNewRoute,
-    page(ROUTES.batch, BatchPage),
+    batchRoute,
     page(ROUTES.initiatives, InitiativesPage),
-    page(ROUTES.initiative, InitiativePage),
+    initiativeRoute,
     page(ROUTES.schedules, SchedulesPage),
     scheduleNewRoute,
-    page(ROUTES.schedule, SchedulePage),
+    scheduleRoute,
     page(ROUTES.scheduleEdit, EditSchedulePage),
     page(ROUTES.inbox, InboxPage),
     projectsRoute,

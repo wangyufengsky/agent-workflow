@@ -29,6 +29,7 @@ import { previewQuery } from '../preview/preview.queries.ts';
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
 import { AttemptLinks, AttemptView } from './browser-activity.tsx';
 import { BrowserSurface } from './browser-surface.tsx';
+import { BusinessDetail } from './business-detail.tsx';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { DelegationDetail } from './collaboration-delegation.tsx';
 import { MaterialDetail } from './collaboration-materials.tsx';
@@ -213,6 +214,11 @@ export function WorkspaceRail({ conversation: c }: Props) {
           {tab.kind === 'collaboration' && (
             <div ref={scroll} className={s.column}>
               <CollaborationPanel conversation={c} />
+            </div>
+          )}
+          {'businessRef' in tab && (
+            <div className={s.column} ref={scroll}>
+              <BusinessDetail tab={tab} conversationId={c.id} />
             </div>
           )}
           {tab.kind === 'delegation' && (

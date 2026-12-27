@@ -16,6 +16,7 @@ import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { DESIGN_WORKBENCH_COPY } from '../../copy/design-workbench.ts';
 import { DESIGNS_COPY as C, DESIGN_SECTION_LABEL, DESIGN_STATUS_LABEL } from '../../copy/designs.ts';
+import { BusinessOrigin, MissingWorkPosition, useWorkFocus } from '../assistant/collaboration-origin.tsx';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import { InboxCard } from '../inbox/inbox-card.tsx';
 import { WorkspaceSource } from '../projects/code-source.tsx';
@@ -125,7 +126,16 @@ function Snapshot({ design }: { design: DesignDTO }) {
   );
 }
 
-export function DesignOutline({ design, model }: { design: DesignDTO; model: string | null }) {
+export function DesignOutline({
+  design,
+  model,
+  targetId,
+}: {
+  design: DesignDTO;
+  model: string | null;
+  targetId?: string | undefined;
+}) {
+  const focus = useWorkFocus(targetId);
   const update = useUpdateDesignOutline();
   const optimize = useReviseDesignOutline();
   const generate = useGenerateDesign();
@@ -171,6 +181,8 @@ export function DesignOutline({ design, model }: { design: DesignDTO; model: str
           {C.back}
         </Link>
       </header>
+      <BusinessOrigin target={{ kind: 'design', id: design.id }} title={design.title} />
+      {targetId && !design.sections.some((v) => v.id === targetId && v.selected) && <MissingWorkPosition />}
       <Snapshot design={design} />
       {readOnly && <p className="hint">{C.absentProject}</p>}
       <section className={`card pad col ${styles.outline}`}>
@@ -192,7 +204,12 @@ export function DesignOutline({ design, model }: { design: DesignDTO; model: str
         </div>
         <ol className={styles.chapters}>
           {design.sections.map((section, index) => (
-            <li key={section.id} className={styles.chapterRow}>
+            <li
+              key={section.id}
+              className={styles.chapterRow}
+              tabIndex={-1}
+              ref={targetId === section.id && section.selected ? focus : undefined}
+            >
               <label className="check">
                 <input
                   type="checkbox"
@@ -212,6 +229,14 @@ export function DesignOutline({ design, model }: { design: DesignDTO; model: str
                 patch={(changes) => patch(section.id, changes)}
               />
               <div className="row wrap">
+                {section.selected && (
+                  <BusinessOrigin
+                    compact
+                    target={{ kind: 'design', id: design.id, targetKind: 'section', targetId: section.id }}
+                    title={design.title}
+                    position={section.title}
+                  />
+                )}
                 <Button size="sm" disabled={locked || index === 0} onClick={() => move(index, -1)}>
                   {C.up}
                 </Button>

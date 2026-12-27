@@ -67,4 +67,5 @@ export {
 export { createReviewKnowledgeReader, type ReviewKnowledgeSelection } from './designs.review-knowledge.ts';
 export { DESIGN_PAGE_BOUNDARIES } from './designs.search.ts';
 export type { DesignSubmissions } from './designs.submissions.ts';
+export { projectDesignsTable } from './designs.table.ts';
 export { syncBuiltinDesignTemplates } from './designs.templates.ts';

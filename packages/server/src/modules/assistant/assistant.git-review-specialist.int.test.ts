@@ -12,6 +12,7 @@ import {
   EntityKind,
   GitReviewTarget,
   getGitReviewOp,
+  InboxKind,
   listCollaborationsOp,
   listConfirmationsOp,
   listGitReviewsOp,
@@ -30,7 +31,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { addProject } from '../../../test/helpers/tasks.ts';
+import { addProject, inboxOpens } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
 let id: string;
@@ -73,8 +74,10 @@ it('审批请求和取消不计作专员。确认后跟随审查本身，主会�
   await t.fake.settled();
   expect(await list()).toEqual([]);
   const pending = await requestReview();
-  t.fake.enqueue(script().hang(), reviewer);
+  const opened = inboxOpens(t, InboxKind.Permission);
+  t.fake.enqueue(script().requestPermission('bash', ['cksum refund.ts']).hang(), reviewer);
   expect((await t.call(confirmAssistantCallOp, { id: pending })).body.result).toMatchObject({ ok: true });
+  const { item } = await opened;
   const [review] = (await t.call(listGitReviewsOp, { id: projectId })).body.items;
   if (!review) throw new Error('Expected a running review');
   const ref = t.app.services.assistant
@@ -82,11 +85,21 @@ it('审批请求和取消不计作专员。确认后跟随审查本身，主会�
     .entries.find((e) => e.kind === TranscriptEntryKind.EntityRef && e.data.kind === EntityKind.GitReview);
   expect(ref).toMatchObject({ operationId: startGitReviewOp.id, data: { id: review.id } });
   expect(await list()).toMatchObject([
-    { kind: 'specialist', id: review.id, conversationId: id, seq: ref?.seq, status: AssistantTurnStatus.Running },
+    {
+      kind: EntityKind.GitReview,
+      id: review.id,
+      conversationId: id,
+      seq: t.app.services.assistant.history(id).entries.findLast((e) => e.kind === TranscriptEntryKind.UserMessage)
+        ?.seq,
+      processSeq: ref?.seq,
+      attemptId: item.attemptId,
+      inboxIds: [item.id],
+      status: AssistantTurnStatus.Running,
+    },
   ]);
   expect((await t.call(stopGitReviewOp, { reviewId: review.id })).body.status).toBe(AttemptStatus.Aborted);
   await t.fake.settled();
-  expect(await list()).toMatchObject([{ id: review.id, status: AssistantTurnStatus.Aborted }]);
+  expect(await list()).toMatchObject([{ id: review.id, status: AssistantTurnStatus.Aborted, inboxIds: [] }]);
 });
 
 it('审批成功后审查失败，专员只显示真实失败状态和错误码，不暴露诊断正文', async () => {
@@ -123,7 +136,7 @@ it('页面发起和读取已有报告不计入，助手生成的报告跨页和�
   const review = (await t.call(getGitReviewOp, { reviewId: item.id })).body;
   expect(review).toMatchObject({ status: AttemptStatus.Succeeded, summary: '报告内容不进入协作摘要' });
   expect(item).toMatchObject({
-    kind: 'specialist',
+    kind: EntityKind.GitReview,
     status: AssistantTurnStatus.Completed,
     updatedAt: review.finishedAt,
   });

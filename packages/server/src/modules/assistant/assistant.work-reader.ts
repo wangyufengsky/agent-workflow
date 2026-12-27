@@ -23,6 +23,7 @@ import {
 import type { DbExecutor } from '../../core/db/database.ts';
 import type { ModelSlots } from '../model-slots/index.ts';
 import type { WorkbenchService } from '../workbench/index.ts';
+import { type BusinessDeps, businessItems, businessPosition, businessSummary } from './assistant.business-work.ts';
 import { denied } from './assistant.collaboration-scope.ts';
 import { collaborationRepo, type Kind } from './assistant.collaboration-sources.repo.ts';
 import type { Conversation } from './assistant.repo.ts';
@@ -43,9 +44,10 @@ const working = new Set<NodeStatus>([
 
 type RelatedWork = Exclude<CollaborationDTO, { kind: 'specialist' }>;
 export function createWorkReader(
-  { db, slots }: { db: DbExecutor; slots: ModelSlots },
+  deps: BusinessDeps & { db: DbExecutor; slots: ModelSlots },
   refresh: (ids?: string[]) => void,
 ) {
+  const { db, slots } = deps;
   const repo = collaborationRepo(db);
   // 只查一次来源，按对象批量读取当前计划、最新研究和制稿轮次。正文、引用、指令和页面内容留在详情。
   function list(ids?: string[], includeForms = false) {
@@ -54,6 +56,11 @@ export function createWorkReader(
       task: new Map(),
       knowledge_conversation: new Map(),
       deck: new Map(),
+      git_review: new Map(),
+      design: new Map(),
+      initiative: new Map(),
+      batch: new Map(),
+      schedule: new Map(),
     };
     const { indexed, linked, transferred } = repo.byConversation(ids);
     for (const row of indexed) byKind[row.kind].set(row.id, { conversationId: row.conversationId, seq: row.seq });
@@ -61,13 +68,14 @@ export function createWorkReader(
     for (const row of linked)
       if (!taskSources.has(row.id)) taskSources.set(row.id, { conversationId: row.conversationId, seq: null });
     for (const row of transferred) taskSources.set(row.id, { conversationId: row.conversationId, seq: row.seq });
-    const items: RelatedWork[] = [];
+    const items: RelatedWork[] = businessItems(deps, repo, byKind);
     const taskIds = [...taskSources.keys()];
     const topicRows = repo.topics([...byKind.knowledge_conversation.keys()]);
     const { rows: deckRows, counts } = repo.decks([...byKind.deck.keys()]);
+    const withAttempt = items.filter((item) => 'attemptId' in item);
     const parts = repo.requests(
       taskIds,
-      [...topicRows, ...deckRows].map((row) => row.attemptId).filter((id) => id !== null),
+      [...topicRows, ...deckRows, ...withAttempt].map((row) => row.attemptId).filter((id) => id !== null),
     );
     const taskInbox = Map.groupBy(parts, (p) => p.taskId);
     const attemptInbox = Map.groupBy(parts, (p) => p.attemptId);
@@ -103,6 +111,8 @@ export function createWorkReader(
         });
       }
     }
+    // 只计审查、设计和计划当前执行的开放请求，和问答、制稿共用一次查询。
+    for (const item of withAttempt) item.inboxIds = requestsFor(item.attemptId);
     for (const row of topicRows) {
       const { id, title, projectId, status, error, attemptId, updatedAt, endedAt } = row;
       items.push({
@@ -160,12 +170,24 @@ export function createWorkReader(
     }
     return items;
   }
-  return { list, visibleFamily: repo.visibleFamily, positions: repo.positions, projectOf: repo.projectOf };
+  return {
+    list,
+    addSource: repo.addSource,
+    business: businessPosition.bind(null, deps),
+    visibleFamily: repo.visibleFamily,
+    positions: repo.positions,
+    projectOf: repo.projectOf,
+  };
 }
 
 type Reader = ReturnType<typeof createWorkReader>;
 
 const missing = {
+  git_review: ErrorCode.GitReviewNotFound,
+  design: ErrorCode.DesignNotFound,
+  initiative: ErrorCode.InitiativeNotFound,
+  batch: ErrorCode.BatchNotFound,
+  schedule: ErrorCode.ScheduleNotFound,
   deck: ErrorCode.DeckNotFound,
   task: ErrorCode.TaskNotFound,
   knowledge_conversation: ErrorCode.KnowledgeConversationNotFound,
@@ -211,6 +233,8 @@ export function summary(item: RelatedWork) {
         queuePosition: item.queuePosition,
         href: sessionHref(item.removed ? conversationId : item.childId),
       };
+    default:
+      return businessSummary(item);
   }
 }
 
@@ -230,7 +254,8 @@ export function resolveWorkReferences(
 ) {
   const related = refs.filter((ref) => !personalRef(ref));
   // 入队只保留定位。名额或工作区释放时，原件和可见下级都可能已经变化。
-  readRelated(work, id, related);
+  const current = () => readRelated(work, id, related, () => scope().allowed);
+  current();
   const personal = refs.filter(personalRef);
   function read() {
     if (!personal.length) return [];
@@ -261,12 +286,12 @@ export function resolveWorkReferences(
   function prepare() {
     const selected = read();
     const records = selected.values();
-    const existing = readRelated(work, id, related).values();
+    const existing = current().values();
     return {
       items: refs.map((ref) => (personalRef(ref) ? records.next().value : existing.next().value)),
       // 正文已参与本轮长度预算。准备期间又改动或删除时，不能带着旧资料发出消息。
       verify() {
-        readRelated(work, id, related);
+        current();
         if (read().some((item, index) => item.updatedAt !== selected[index]?.updatedAt))
           throw new AppError(ErrorCode.AssistantTransferChanged, 'Selected record changed during preparation');
       },
@@ -276,7 +301,12 @@ export function resolveWorkReferences(
 }
 
 // 原文只进入本次模型请求。历史记录保留用户选择的位置，不能把刷新后的标题或其他会话的摘录当作授权。
-function readRelated(work: Reader, id: string, refs: Exclude<WorkReference, PersonalRef>[]) {
+function readRelated(
+  work: Reader,
+  id: string,
+  refs: Exclude<WorkReference, PersonalRef>[],
+  permissions: () => (name: string) => boolean,
+) {
   if (!refs.length) return [];
   const items = new Map(work.list(work.visibleFamily(id)).map((item) => [`${item.kind}:${item.id}`, item]));
   const selected = refs.map((ref) => {
@@ -320,7 +350,10 @@ function readRelated(work: Reader, id: string, refs: Exclude<WorkReference, Pers
         if (!node) throw new AppError(ErrorCode.NodeNotFound, 'Node does not belong to this task');
         return { ...object, href: `${object.href}/nodes/${node.id}`, node };
       }
+      case 'delegation':
+        return { ...object, result: delegated.find((job) => job.id === ref.id)?.result };
+      default:
+        return { ...object, ...work.business(ref, object.href, permissions()) };
     }
-    return { ...object, result: delegated.find((job) => job.id === ref.id)?.result };
   });
 }

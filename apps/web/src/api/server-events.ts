@@ -164,6 +164,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.DeckTemplatesUpdated:
       return qc.invalidateQueries({ queryKey: queryKeys.deckTemplates });
     case ServerEventType.DesignUpdated:
+      void refreshCollaborations(qc, 'design', event.data.designId);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.knowledgeCitations }),
         qc.invalidateQueries({ queryKey: queryKeys.designs }),
@@ -171,7 +172,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       ]);
       return;
     case ServerEventType.GitReviewUpdated:
-      void refreshCollaborations(qc, 'specialist', event.data.reviewId);
+      void refreshCollaborations(qc, 'git_review', event.data.reviewId);
       return refreshGitReview(qc, event.data.projectId, event.data.reviewId);
     case ServerEventType.TeamAnalysisUpdated:
       return qc.invalidateQueries({ queryKey: queryKeys.team(event.data.projectId) });
@@ -179,9 +180,11 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       qc.setQueryData(queryKeys.teamScan(event.data.projectId), event.data);
       return;
     case ServerEventType.ScheduleUpdated:
+      void refreshCollaborations(qc, 'schedule', event.data.scheduleId);
       await refreshSchedules(qc, event.data.scheduleId);
       return;
     case ServerEventType.InitiativeUpdated:
+      void refreshCollaborations(qc, 'initiative', event.data.initiativeId);
       await refreshInitiatives(qc, event.data.initiativeId);
       return;
     case ServerEventType.PreviewUpdated:
