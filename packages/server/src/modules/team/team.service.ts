@@ -195,14 +195,19 @@ export function createTeamService(deps: TeamServiceDeps) {
     const { project, identities, figures } = analysed;
     const key = query.member.toLowerCase();
     const group = figures.byOwner.get(key) ?? { key, current: [], previous: [] };
+    const authors = [...group.current, ...group.previous].map((c) => c.authorEmail);
+    return { ...analysed, key, group, ...memberRecords(project.id, key, identities, authors) };
+  }
+
+  function memberRecords(projectId: string, key: string, identities: Identity[], authors: string[]) {
     const memberOf = membership(identities);
     const listed = identities.filter((i) => memberOf(i.email).key === key).map((i) => i.email);
-    const emails = [...new Set([key, ...listed, ...[...group.current, ...group.previous].map((c) => c.authorEmail)])];
-    const names = repo.authorNames(project.id, emails);
-    if (group.current.length + group.previous.length === 0 && listed.length === 0 && !names.has(key)) {
+    const emails = [...new Set([key, ...listed, ...authors])];
+    const names = repo.authorNames(projectId, emails);
+    if (authors.length === 0 && listed.length === 0 && !names.has(key)) {
       throw new AppError(ErrorCode.NotFound, `No team member ${key}`, { object: key });
     }
-    return { ...analysed, key, group, emails: emails.sort(), names };
+    return { emails: emails.sort(), names };
   }
 
   const analyses = createTeamAnalyses({
@@ -233,6 +238,11 @@ export function createTeamService(deps: TeamServiceDeps) {
   });
 
   return {
+    // 成员页查询已把身份和提交作者写入本地索引。发言时不再扫描 Git 历史。
+    assertMember(projectId: string, member: string) {
+      memberRecords(projectId, member.toLowerCase(), repo.identities(projectId), []);
+    },
+
     async summary(query: TeamQuery): Promise<TeamSummaryDTO> {
       const { scope, figures } = await analyse(query);
       const { byOwner: _, ...rest } = figures;

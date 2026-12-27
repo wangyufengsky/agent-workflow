@@ -478,7 +478,7 @@ payload / response：
 | id | TEXT PK | |
 | conversation_id | TEXT → assistant_conversations，CASCADE | |
 | operation_id | TEXT | 操作清单 id |
-| input | TEXT(JSON) | 操作参数，按助手 schema 校验。需要目标复核的 Git 卡由服务端封装为 `{input,__awCheckout}`，后者包含来源、目录身份、公开目标以及必要的索引或目的地摘要。URL 和凭据不入库。公开参数只返回 input。无封装的旧卡按原主目录语义读取 |
+| input | TEXT(JSON) | 操作参数，按助手 schema 校验。整页替换的 `expectedUpdatedAt` 由服务端取自该页，不接受模型传值，不返回公开参数。需要目标复核的 Git 卡由服务端封装为 `{input,__awCheckout}`，后者包含来源、目录身份、公开目标以及必要的索引或目的地摘要。URL 和凭据不入库。公开参数只返回 input。无封装的旧卡按原主目录语义读取 |
 | status | TEXT | `AssistantConfirmationStatus`（09 §10） |
 | produced_id | TEXT NULL | 迁移 0075。由确认创建的任务、问答或文稿 ID，随业务对象一起提交。旧记录不按标题或消息顺序回填。委派已用请求 ID 关联 |
 | result | TEXT(JSON) NULL | 确认后：`{ ok: true, output }` 或 `{ ok: false, error }`；无返回值的成功操作用 `output: null`，读取旧版缺失 output 的成功记录时同样转为 null；取消为空 |

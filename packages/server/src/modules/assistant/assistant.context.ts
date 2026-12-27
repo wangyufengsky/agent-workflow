@@ -1,6 +1,7 @@
 import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import {
   AppError,
+  ASSISTANT_PAGE_PARAMS,
   AssistantPage,
   type AssistantPageParam,
   type AssistantPageRef,
@@ -85,6 +86,8 @@ const STATIC_PAGES: Partial<Record<AssistantPage, string>> = {
 
 /** 系统回传可能发生在页面对象删除之后；其他错误仍然显式失败。 */
 const DELETED_PAGE_ERRORS: ReadonlySet<ErrorCode> = new Set([
+  ErrorCode.DesignNotFound,
+  ErrorCode.NotFound,
   ErrorCode.TaskNotFound,
   ErrorCode.NodeNotFound,
   ErrorCode.ProjectNotFound,
@@ -117,6 +120,9 @@ export type ContextDeps = {
   schedules: SchedulesService;
   initiatives: InitiativesService;
   gitReviews: GitReviewsService;
+  designs: import('../designs/index.ts').DesignsService;
+  team: import('../team/index.ts').TeamService;
+  functionalTests: import('../functional-tests/index.ts').FunctionalTestsService;
 };
 
 /** What the model is told with every message (15 §2): time, the page the user is on. */
@@ -140,15 +146,22 @@ export function createContextRenderer(deps: ContextDeps) {
       case AssistantPage.Node: {
         const task = tasks.detail(param(ref, 'taskId'));
         const base = describeTask(task, ref.params.nodeId, page === AssistantPage.Task ? 'the page' : 'the step page');
-        if (page !== AssistantPage.Task || task.artifact === undefined) return base;
-        const versionId = ref.params.artifactVersionId;
+        if (page !== AssistantPage.Task) return base;
+        const { artifactVersionId, testExecutionId } = ref.params;
         const version =
-          versionId === undefined
-            ? task.artifact.versions.at(-1)
-            : task.artifact.versions.find(({ id }) => id === versionId);
-        return version === undefined
-          ? base
-          : `${base}; viewing artifact v${version.number} (${version.name}, artifactVersionId ${version.id})`;
+          artifactVersionId === undefined
+            ? task.artifact?.versions.at(-1)
+            : task.artifact?.versions.find(({ id }) => id === artifactVersionId);
+        if (artifactVersionId && !version)
+          throw new AppError(ErrorCode.NotFound, 'Artifact version does not belong to this task', {
+            artifactVersionId,
+          });
+        const artifact = version
+          ? `; viewing artifact v${version.number} (${version.name}, artifactVersionId ${version.id})`
+          : '';
+        if (!testExecutionId) return base + artifact;
+        const { execution } = deps.functionalTests.getCaseExecution(task.id, testExecutionId);
+        return `${base}${artifact}; testExecutionId ${execution.id}, run ${execution.runId}, status ${execution.status}`;
       }
       case AssistantPage.TaskPreview:
         // What the user looks at there is the page `browser_read` reads (29 §9).
@@ -166,7 +179,9 @@ export function createContextRenderer(deps: ContextDeps) {
       }
       case AssistantPage.TeamMember: {
         const project = projects.getRecord(param(ref, 'projectId'));
-        return `the team page of member ${param(ref, 'teamMember')} in project "${project.name}" (project id ${project.id}; their commits, trends and AI analyses, no scores)`;
+        const member = param(ref, 'teamMember');
+        deps.team.assertMember(project.id, member);
+        return `the team page of member ${member} in project "${project.name}" (project id ${project.id}; their commits, trends and AI analyses, no scores)`;
       }
       case AssistantPage.Workflow: {
         const key = param(ref, 'workflowKey');
@@ -179,8 +194,10 @@ export function createContextRenderer(deps: ContextDeps) {
         const conversation = knowledge.get(param(ref, 'knowledgeConversationId'));
         return `the knowledge Q&A conversation "${conversation.title}" (knowledge conversation id ${conversation.id}, project "${conversation.project.name}", ${conversation.turns.length} questions)`;
       }
-      case AssistantPage.DesignWorkbench:
-        return `the project design workspace (design id ${param(ref, 'designId')})`;
+      case AssistantPage.DesignWorkbench: {
+        const design = deps.designs.getRecord(param(ref, 'designId'));
+        return `the project design workspace "${design.title}" (design id ${design.id})`;
+      }
       case AssistantPage.PptDeck: {
         const deck = decks.get(param(ref, 'deckId'));
         const base = `the workspace of PPT "${deck.title}" (deck id ${deck.id}, status ${deck.status}, ${deck.slides.length} pages)`;
@@ -247,6 +264,9 @@ export function createContextRenderer(deps: ContextDeps) {
   }
 
   return {
+    verifyPage(ref: AssistantPageRef) {
+      if (ASSISTANT_PAGE_PARAMS[ref.page].length) describePage(ref);
+    },
     render(input: {
       time: GetCurrentTimeOutput;
       page: AssistantPageRef | undefined;

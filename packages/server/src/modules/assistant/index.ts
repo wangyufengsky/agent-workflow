@@ -169,8 +169,10 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     if (impl.contract.id === saveWorkbenchReportDraftOp.id)
       return deps.workbench.saveAssistantReport(input, conversationId);
     if (impl.contract.id === updateSlideOp.id) {
-      const { id, slideId, content, notes } = assistantSlideInputSchema.parse(input);
-      return deps.decks.updateSlide(id, slideId, { author: 'assistant', content, notes });
+      const { id, slideId, content, notes, expectedUpdatedAt } = assistantSlideInputSchema
+        .extend({ expectedUpdatedAt: z.number().optional() })
+        .parse(input);
+      return deps.decks.updateSlide(id, slideId, { author: 'assistant', content, notes, expectedUpdatedAt });
     }
     if (impl.contract.id === createAssistantMemoryOp.id) return saveConfirmedMemory(memory, conversationId, input);
     if (analysisRelay.handles(impl)) return analysisRelay.run(conversationId, input);

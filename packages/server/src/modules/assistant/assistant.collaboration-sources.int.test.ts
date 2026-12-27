@@ -4,6 +4,7 @@ import {
   ASSISTANT_CONVERSATIONS_DIR,
   ASSISTANT_DIR,
   AssistantPage,
+  abortAssistantOp,
   askFromConversationOp,
   askKnowledgeOp,
   collaborationSourceOp,
@@ -23,6 +24,9 @@ import {
   sendAssistantMessageOp,
   stopDeckOp,
   TranscriptEntryKind,
+  updateOutlineOp,
+  updateSettingsOp,
+  upsertWorkbenchTodoOp,
   type WorkReference,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -309,7 +313,7 @@ it('历史专员调用跨页与重启仍按每次调用显示，排除普通工�
   }
 });
 
-it('发送前按会话和位置核实引用，只给模型所选原页，历史中仅保存定位', async () => {
+async function outline() {
   const done = waitForEvent(
     t.app.events,
     ServerEventType.AttemptUpdated,
@@ -330,7 +334,11 @@ it('发送前按会话和位置核实引用，只给模型所选原页，历史�
   expect(made.status).toBe(201);
   await done;
   await t.fake.settled();
-  const deck = (await t.call(getDeckOp, { id: made.body.id })).body;
+  return (await t.call(getDeckOp, { id: made.body.id })).body;
+}
+
+it('发送前按会话和位置核实引用，只给模型所选原页，历史中仅保存定位', async () => {
+  const deck = await outline();
   const page = deck.slides[1];
   if (!page) throw new Error('Missing page');
   const ref = { kind: EntityKind.Deck, id: deck.id, slideId: page.id };
@@ -362,4 +370,50 @@ it('发送前按会话和位置核实引用，只给模型所选原页，历史�
   expect(input).not.toContain('未引用的封面材料');
   const sent = t.app.services.assistant.history(id).entries.find((e) => e.kind === TranscriptEntryKind.UserMessage);
   expect(sent?.data).toEqual({ text: '这一页怎么写的？', workRefs: [ref] });
+});
+
+it.each([true, false])('排队时重读原页，换页后保留发言且不关联同条待办 · 保留原 ID %s', async (keep) => {
+  const deck = await outline();
+  const [cover, slide] = deck.slides;
+  if (!cover || !slide) throw new Error('Missing slides');
+  const todo = (await t.call(upsertWorkbenchTodoOp, { title: '检查开关', projectId: null, linkedConversationId: null }))
+    .body;
+  const busy = (await t.call(createConversationOp, {})).body.id;
+  const context = { page: AssistantPage.Home, params: {} };
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  t.fake.enqueue(script().hang());
+  expect((await t.call(sendAssistantMessageOp, { id: busy, text: '占位', context })).status).toBe(200);
+  const workRefs: WorkReference[] = [
+    { kind: EntityKind.Deck, id: deck.id, slideId: slide.id },
+    { kind: 'todo', id: todo.id },
+  ];
+  const text = '核对原页';
+  const queued = await t.call(sendAssistantMessageOp, { id, text, context, workRefs });
+  expect(queued.status, queued.raw.body).toBe(200);
+  expect(queued.body.queuePosition).toBe(1);
+  const offset = t.fake.prompts.length;
+  const changed = await t.call(updateOutlineOp, {
+    id: deck.id,
+    slides: [
+      { id: cover.id, layout: cover.layout, title: cover.title, points: [] },
+      { ...(keep && { id: slide.id }), layout: slide.layout, title: '部分退款默认关闭', points: [] },
+    ],
+  });
+  expect(changed.status).toBe(200);
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  await t.call(abortAssistantOp, { id: busy });
+  await idle;
+  const messages = t.fake.prompts.slice(offset);
+  expect(t.app.services.workbench.getTodo(todo.id)?.linkedConversationId).toBe(keep ? id : null);
+  if (keep) {
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.text).toContain('部分退款默认关闭');
+    expect(messages[0]?.text).not.toContain('部分退款默认启用');
+  } else {
+    expect(messages).toEqual([]);
+    expect(t.app.services.assistant.history(id).entries.slice(-2)).toMatchObject([
+      { kind: TranscriptEntryKind.UserMessage, data: { text, workRefs } },
+      { kind: TranscriptEntryKind.Error, data: { code: ErrorCode.DeckSlideNotFound } },
+    ]);
+  }
 });

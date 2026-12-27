@@ -587,6 +587,7 @@ class AppError extends Error {
 | **PPT（v1.2）** | | |
 | `DECK_NOT_FOUND` | 404 | |
 | `DECK_SLIDE_NOT_FOUND` | 404 | 页面不存在或不属于这份 PPT |
+| `DECK_SLIDE_CHANGED` | 409 | 助手提出整页替换后该页已有修改，需查看新稿再提交 |
 | `DECK_NOT_STARTED` | 409 | 旧文稿无执行记录可停止。保留素材，可由用户重试大纲 |
 | `DECK_BUSY` | 409 | 有 AI 工作进行中时又修改页面、发起 AI 工作或删除 PPT（先等它完成或停止） |
 | `DECK_NOT_READY` | 409 | 助手 `export_deck` 的 PPT 还没有全部做好（状态不是 `ready`） |

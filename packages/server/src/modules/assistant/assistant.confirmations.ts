@@ -8,6 +8,7 @@ import {
   AssistantConfirmationStatus,
   AssistantToolName,
   assistantConfirmationMachine,
+  assistantSlideInputSchema,
   assistantToolName,
   createTaskOp,
   delegateConversationOp,
@@ -23,6 +24,7 @@ import {
   saveWorkbenchReportDraftOp,
   startGitReviewOp,
   transition,
+  updateSlideOp,
   upsertWorkbenchTodoOp,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -62,7 +64,7 @@ export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & 
   log: Logger;
   settings: SettingsService;
   pruneTargets: import('../repository/index.ts').RepositoryService['pruneTargets'];
-  decks: Pick<DecksService, 'materialProject'>;
+  decks: Pick<DecksService, 'materialProject' | 'slideUpdatedAt'>;
   workbench: Pick<import('../workbench/index.ts').WorkbenchService, 'prepareAssistantDraft'>;
   gitReviews: Pick<GitReviewsService, 'get'>;
   projects: Pick<ProjectsService, 'getRepository' | 'hostingTarget'>;
@@ -157,6 +159,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
     const { producedId, approval, ...record } = c;
     return {
       ...record,
+      ...(c.operationId === updateSlideOp.id && { input: assistantSlideInputSchema.strip().parse(c.input) }),
       ...(approval && { gitTarget: approval.target }),
       title: contract.title,
       risk: policy(c.conversationId, contract, c.input).risk,
@@ -205,6 +208,11 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         : undefined;
       const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
       let input = await operationTarget(deps.db, conversations.development, deps.decks, origin, impl.contract, scoped);
+      // 只记录模型提出整页替换时的目标页基准，批准时仍使用原卡上的值。
+      if (operationId === updateSlideOp.id) {
+        const { id, slideId } = assistantSlideInputSchema.parse(input);
+        input = { ...input, expectedUpdatedAt: deps.decks.slideUpdatedAt(id, slideId) };
+      }
       // 只在提出保存时选取本轮证据。批准（含重启后批准）直接使用卡上已核实的引用与原稿版本。
       if (operationId === saveWorkbenchReportDraftOp.id) {
         const draft = saveWorkbenchReportDraftOp.input.parse(input);
