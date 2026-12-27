@@ -35,13 +35,15 @@ function forTask({ request }: ConditionWait, id: string) {
 function asksToWait(message: string) {
   const text = message.replace(/“[^”]*”|「[^」]*」|"[^"]*"|`[^`]*`/gu, ' ');
   if (
-    /建议.*等|是否应该|不(?:要|用|需要|必)?等|别等|无需等|不要登记|\b(?:should|don't wait|do not wait)\b/iu.test(text)
+    /建议.*等|是否应该|不(?:要|用|需要|必)?等|别等|无需等|不要登记|\b(?:should|don['’]t wait|do not wait)\b/iu.test(
+      text,
+    )
   )
     return false;
   return (
     /(?:等|一旦|待).*(?:交付|合并|合入|回归|测试|通过|PR)/isu.test(text) ||
     /(?:交付|合并|合入|通过|全绿|(?:创建|发起|提交)\s*PR).*?(?:后|再|时|就)/isu.test(text) ||
-    /\b(?:when|after|once|wait until)\b.*\b(?:deliver\w*|merg\w*|regression|tests?|pass\w*)\b/isu.test(text)
+    /\b(?:when|after|once|wait (?:until|for))\b.*\b(?:deliver\w*|merg\w*|regression|tests?|pass\w*)\b/isu.test(text)
   );
 }
 

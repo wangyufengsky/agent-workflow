@@ -161,6 +161,9 @@ it('交付和指定回归都满足才入队，暂停撤回，恢复重读，离�
       '不要等回归通过后再汇报，先答复。',
       '请翻译这段原文：“等修复任务交付后，再写总结。”',
       '查一下回归测试时遇到的错误。',
+      'Do not wait for the regression tests to pass, summarize now.',
+      'Don’t wait for the regression tests to pass, summarize now.',
+      'Translate "Wait for the regression tests to pass, then summarize the results".',
     ]) {
       expect(await runDeferredTool(t, id, tool, args, { text }), text).toMatchObject({
         isError: true,
@@ -358,48 +361,51 @@ it('模型忙时撤回已满足的等待，原会话立即可以继续聊天', a
   }
 });
 
-it('一次性接续不能把已有的单次提醒改成循环唤醒', async () => {
-  const t = await createTestApp();
-  try {
-    const { project } = await addProject(t);
-    const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
-    const reminder = await runDeferredTool(
-      t,
-      id,
-      'session_schedule_create',
-      {
-        title: '一次提醒',
-        prompt: '核对进度',
-        kind: 'once',
-        spec: '2099-12-26T12:00:00Z',
-      },
-      { text: '给我安排一次进度提醒' },
-    );
-    expect(reminder.isError).toBe(false);
-    const { taskId, runId, report } = await regressionRun(t, project.id);
-    const saved = await runDeferredTool(
-      t,
-      id,
-      tool,
-      { regression: { taskId, runId }, instruction: '总结退款修复' },
-      { text: '等退款回归通过后再总结' },
-    );
-    expect(saved.isError).toBe(false);
-    t.fake.enqueue(
-      script().callDeferredTool('session_schedule_manage', {
-        action: 'update',
-        scheduleId: reminder.body.id,
-        kind: 'interval',
-        spec: '1',
-      }),
-    );
-    report(runId, ['passed']);
-    await t.fake.settled();
-    expect.soft(t.fake.toolCalls.at(-1)?.isError).toBe(true);
-    expect((await t.call(listSessionTimersOp, { conversationId: id })).body.schedules).toMatchObject([
-      { id: reminder.body.id, kind: 'once' },
-    ]);
-  } finally {
-    await t.close();
-  }
-});
+it.each(['等退款回归通过后再总结', 'Wait for the regression tests to pass, then summarize the results.'])(
+  '明确等待后只能唤醒一次，不能把已有的单次提醒改成循环（%s）',
+  async (text) => {
+    const t = await createTestApp();
+    try {
+      const { project } = await addProject(t);
+      const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+      const reminder = await runDeferredTool(
+        t,
+        id,
+        'session_schedule_create',
+        {
+          title: '一次提醒',
+          prompt: '核对进度',
+          kind: 'once',
+          spec: '2099-12-26T12:00:00Z',
+        },
+        { text: '给我安排一次进度提醒' },
+      );
+      expect(reminder.isError).toBe(false);
+      const { taskId, runId, report } = await regressionRun(t, project.id);
+      const saved = await runDeferredTool(
+        t,
+        id,
+        tool,
+        { regression: { taskId, runId }, instruction: '总结退款修复' },
+        { text },
+      );
+      expect(saved.isError).toBe(false);
+      t.fake.enqueue(
+        script().callDeferredTool('session_schedule_manage', {
+          action: 'update',
+          scheduleId: reminder.body.id,
+          kind: 'interval',
+          spec: '1',
+        }),
+      );
+      report(runId, ['passed']);
+      await t.fake.settled();
+      expect.soft(t.fake.toolCalls.at(-1)?.isError).toBe(true);
+      expect((await t.call(listSessionTimersOp, { conversationId: id })).body.schedules).toMatchObject([
+        { id: reminder.body.id, kind: 'once' },
+      ]);
+    } finally {
+      await t.close();
+    }
+  },
+);
