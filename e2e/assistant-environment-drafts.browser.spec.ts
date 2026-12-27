@@ -6,7 +6,7 @@ import {
   initiativeDetailSchema,
   taskDetailSchema,
 } from '@aw/shared';
-import { expect, type Page } from '@playwright/test';
+import { expect, type FileChooser, type Page } from '@playwright/test';
 import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts';
 import { test } from './assistant-fixtures.ts';
 import { holdReply } from './collaboration-samples.ts';
@@ -97,11 +97,16 @@ for (const surface of ['主页', '侧栏']) {
   });
 }
 
-async function attach(page: Page, name: string) {
+async function chooseFile(page: Page) {
   const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('ControlOrMeta+u');
+  return chooser;
+}
+
+async function attach(page: Page, name: string, selection?: FileChooser) {
+  const chooser = selection ?? (await chooseFile(page));
   const upload = page.waitForResponse((r) => r.url() === `${API_BASE}/attachments` && r.request().method() === 'POST');
-  await (await chooser).setFiles(
+  await chooser.setFiles(
     name.endsWith('.png')
       ? { name, mimeType: 'image/png', buffer: Buffer.from(WHITE_PNG_BASE64, 'base64') }
       : { name, mimeType: 'text/plain', buffer: Buffer.from(name) },
@@ -132,15 +137,23 @@ for (const surface of ['主页', '侧栏']) {
     await page.setViewportSize({ width: 1024, height: 700 });
     await page.goto(`/?conversation=${id}`);
     await expect(page.getByTestId('home-messages')).toBeVisible();
-    if (!home) {
+    // 让用户在设置页加载完成前从侧栏选文件，返回文件时原主页已经退出。
+    const navigation = home ? undefined : await holdReply(page, '**/*.js');
+    if (navigation) {
       await page.keyboard.press('ControlOrMeta+,');
+      await navigation.received;
       await expect(page).toHaveURL(/settings/);
       await page.keyboard.press('ControlOrMeta+j');
     }
     const input = page.getByLabel(home ? '告诉助手，或开始任务' : '发给助手的消息', { exact: true });
     const selected = page.getByRole('button', { name: '移除 图表与流程图' });
     await input.fill('核对第一份');
-    const first = await attach(page, '第一份.txt');
+    const selection = await chooseFile(page);
+    if (navigation) {
+      navigation.release();
+      await expect(page.getByRole('heading', { name: '设置', exact: true })).toBeVisible();
+    }
+    const first = await attach(page, '第一份.txt', selection);
     if (home) await selectChart(page);
     const url = `${API_BASE}/assistant/conversations/${id}/messages`;
     const held = await holdReply(page, url);
