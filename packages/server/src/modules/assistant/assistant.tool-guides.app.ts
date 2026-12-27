@@ -86,9 +86,10 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
   },
   {
     name: 'session-wait',
-    description: 'Wait for a child session or cancel a wait',
-    aliases: '等待子会话 等待结果 停止等待 取消等待 wait child session',
-    tools: [AssistantToolName.SessionWait, AssistantToolName.SessionWaitCancel],
+    description: 'Wait for time, task delivery or a specific functional regression, or cancel a timed wait',
+    aliases:
+      '等任务交付 回归全通过 条件接续 等待子会话 等待结果 停止等待 取消等待 wait child session delivery merged regression',
+    tools: [AssistantToolName.SessionWait, AssistantToolName.SessionWaitCancel, AssistantToolName.SessionWaitFor],
   },
   {
     name: 'session-schedule',

@@ -225,7 +225,7 @@ export function TaskPage() {
   const [siteTask, setSiteTask] = useState<string>();
   const [visitedCanvas, setVisitedCanvas] = useState<string>();
   const returnVisit = useRouterState({ select: (s) => s.location.state.assistantReturn });
-  const { node, details, requirement, artifactVersion, testExecution, testReport } = route.useSearch();
+  const { node, details, requirement, artifactVersion, testExecution, testReport, testRun } = route.useSearch();
   const navigate = route.useNavigate();
   const task = useQuery({
     ...taskQuery(taskId),
@@ -337,9 +337,10 @@ export function TaskPage() {
   const resultPanel = (reading = false, frame?: BrowserFrame) =>
     functionalTest ? (
       <FunctionalTestWorkbench
-        key={`${taskId}:${testExecution ?? ''}:${testReport ?? ''}:${returnVisit ?? ''}`}
+        key={`${taskId}:${testRun ?? ''}:${testExecution ?? ''}:${testReport ?? ''}:${returnVisit ?? ''}`}
         task={task.data}
         active={!canvas && !reading}
+        initialRunId={testRun}
         linkedExecutionId={testExecution}
         reportVersion={testReport}
       />

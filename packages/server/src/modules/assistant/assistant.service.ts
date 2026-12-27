@@ -105,6 +105,7 @@ import {
   preserveDelegationScope,
 } from './assistant.collaboration-scope.ts';
 import { expandAssistantCommand, selectAssistantCommand } from './assistant.commands.ts';
+import { createConditionWaits } from './assistant.condition-waits.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
 import { prepareDelivery } from './assistant.delivery.ts';
@@ -201,8 +202,9 @@ type Turn = PeerTurn &
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
     source: 'user' | 'app';
-    inbox?: { fromParent: boolean; wakeIds: number[] };
+    inbox?: { fromParent: boolean; fromCondition: boolean; wakeIds: number[] };
     sourceSeq?: number;
+    userRequest?: string;
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
     abortPending: Promise<void> | null;
     submitted: PromiseWithResolvers<void>;
@@ -247,7 +249,6 @@ const titleOf = (text: string) =>
 export function createAssistantService(deps: AssistantServiceDeps) {
   const { db, unit, clock, log, opencode, settings, attachments, context, slots, sessions: dispatch } = deps;
   const repo = createAssistantRepo(db);
-  const timers = new AssistantTimers(deps, deliverInternalMessage);
   const sources = createSourceRepo(db);
   const conversationFiles = createConversationFiles(deps.dataDir, get);
   const { directory, filesDir } = conversationFiles;
@@ -267,6 +268,28 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const transcriptFile = (c: { id: string }) => join(directory, ASSISTANT_CONVERSATIONS_DIR, `${c.id}.jsonl`);
   const index = createConversationSearch(db, transcriptFile);
   const work = createWorkReader(deps, index.refresh);
+  const conditions = createConditionWaits(deps, {
+    repo,
+    work,
+    scope: workbenchScope,
+    wake: wakeWhenReady,
+    withdrawn(id) {
+      const state = live.get(id);
+      // 没有其它回执需要发送才撤销排队。发布空闲状态也会释放目录写权。
+      if (state?.queued !== 'app' || readyMessages(id).some((m) => m.kind !== 'context')) return;
+      slots.cancel(id);
+      state.queued = false;
+      state.busy = false;
+      publish(id);
+    },
+    changed: (id) => timers.changed(id),
+    user(id) {
+      const turn = live.get(id)?.turn;
+      if (turn?.userRequest && turn.sourceSeq !== undefined) return { seq: turn.sourceSeq, text: turn.userRequest };
+      return undefined;
+    },
+  });
+  const timers: AssistantTimers = new AssistantTimers(deps, deliverInternalMessage, conditions);
   const transcripts = createTranscriptStore<{ id: string }>({
     fileOf: transcriptFile,
     onAppend: (c, entries) => {
@@ -812,7 +835,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             head: status.head,
           }
         : undefined;
-    const pending = bindTurnMessages(id, turn, workspace && jobFor(db, id));
+    const pending = conditions.prepare(bindTurnMessages(id, turn, workspace && jobFor(db, id)));
     const { messages: queued, cursors } = prepareHandoffs(deps, pending, (messageId, error) => {
       unit.transact(() => {
         repo.acknowledgeMessages([messageId]);
@@ -867,6 +890,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     } else {
       const { text, plan, previous, delegationId, selectedWork } = input;
       turn.intent = plan?.proposal.requirement ?? text;
+      if (!plan) turn.userRequest = text;
       turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
       ({ section, images } = await turnAttachments(
         deps,
@@ -1009,6 +1033,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     await verifyCheckout();
     assertActive();
     turn.external?.assertCurrent();
+    // 准备外部工具时，用户仍能暂停、取消，截止时间也可能到达。其他回执留在队列。
+    if (!conditions.valid(queued)) {
+      finishTurn(id, AssistantTurnEvent.Idle);
+      state.turn = null;
+      state.busy = false;
+      return;
+    }
     if (selected?.shell) {
       verify();
       verifyReferences();
@@ -1021,6 +1052,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (messageIds.length || consumeHandoff || links?.length) {
       turn.consumeInput = () => {
         unit.transact(() => {
+          conditions.accept(queued);
           repo.acknowledgeMessages(messageIds);
           for (const [key, cursor] of cursors) sources.advance(key, cursor);
           if (consumeHandoff) repo.consumeContinuation(id, clock.now());
@@ -1051,7 +1083,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   }
 
   function turnMessages(id: string, source: Turn['source'], job: ReturnType<typeof jobFor>) {
-    const pending = readyMessages(id);
+    // 条件接续只唤醒原会话，不能把普通发言当成这次唤醒的授权。
+    const pending = readyMessages(id).filter((m) => source === 'app' || m.kind !== 'condition');
     const requests =
       job?.targetProjectId && job.finishedAt === null ? repo.delegationRequests(job, pending) : undefined;
     return selectTurnMessages(source, pending, requests);
@@ -1061,7 +1094,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const { messages, fromParent, wakeIds } = turnMessages(id, turn.source, job);
     if (turn.source === 'app') {
       turn.autoHop = repo.peerHop(id, messages);
-      turn.inbox = { fromParent, wakeIds };
+      turn.inbox = { fromParent, wakeIds, fromCondition: messages.some((m) => m.kind === 'condition') };
     }
     return messages;
   }
@@ -1079,8 +1112,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       // 准备阶段失败时尚未固定投递批次，须先按待投递消息核对来源与自动往返上限。
       if (turn.source === 'app' && !turn.inbox) bindTurnMessages(id, turn, jobFor(db, id));
       if (turn.inbox && !turn.inbox.fromParent && !turn.sentToParent) {
-        if (event === AssistantTurnEvent.Abort && turn.inbox.wakeIds.length)
+        if (event === AssistantTurnEvent.Abort && turn.inbox.wakeIds.length) {
+          conditions.stop(id, turn.inbox.wakeIds);
           repo.acknowledgeMessages(turn.inbox.wakeIds);
+        }
         return;
       }
       onTurnEnd(id, status, turn, reason);
@@ -1466,6 +1501,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         resumeIndependent = hasMore;
         if (wakeIds.length)
           unit.transact(() => {
+            conditions.stop(id, wakeIds);
             repo.acknowledgeMessages(wakeIds);
             if (fromParent)
               onTurnEnd(id, AssistantTurnStatus.Aborted, {
@@ -1794,13 +1830,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         (!turn || turn.delegation.signal.aborted || !c.opencodeSessionId || sessions.get(c.opencodeSessionId) !== c.id)
       )
         throw new AppError(ErrorCode.McpConversationUnresolved, 'No active assistant turn for this session');
-      if (!c.workspaceId) return conversationToolScope(deps, c);
       const agent = turn?.agent ?? agentOf(c);
-      if (!agent) return () => false;
-      assertDelegationScope(db, c.id, agent.role, c.permissionMode);
-      if (active) development.runtime(c);
-      const kind = development.info(c.workspaceId).kind;
-      return conversationToolScope(deps, c, kind, agent);
+      if (c.workspaceId) {
+        if (!agent) return () => false;
+        assertDelegationScope(db, c.id, agent.role, c.permissionMode);
+        if (active) development.runtime(c);
+      }
+      const kind = c.workspaceId ? development.info(c.workspaceId).kind : undefined;
+      const allowed = conversationToolScope(deps, c, kind, agent);
+      if (!turn?.inbox?.fromCondition) return allowed;
+      // 一次性接续不得借计时或周期任务继续唤醒自己。
+      return (name: string) =>
+        name !== AssistantToolName.SessionWait &&
+        name !== AssistantToolName.SessionScheduleCreate &&
+        name !== AssistantToolName.SessionWaitFor &&
+        allowed(name);
     },
     acceptToolInput(c: Conversation) {
       const turn = live.get(c.id)?.turn;
@@ -1909,6 +1953,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           updatedAt: clock.now(),
         });
         if (archived) timers.archive(id);
+        else if (agentId !== undefined) conditions.refresh(id);
       });
       if (archived === false && c.archived) flushLater(id);
       return publish(id);

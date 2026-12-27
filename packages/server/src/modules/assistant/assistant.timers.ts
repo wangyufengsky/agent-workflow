@@ -17,6 +17,7 @@ import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { Logger } from '../../core/logger.ts';
 import { createScheduleTimer, type ScheduleTimer } from '../schedules/index.ts';
+import type { ConditionWaits } from './assistant.condition-waits.ts';
 import { nextSessionRun, waitWakeAt } from './assistant.timer-time.ts';
 import { SessionTimerRepo, type WaitTarget } from './assistant.timers.repo.ts';
 import { assistantSessionSchedules as schedules, assistantWaits as waits } from './assistant.timers.table.ts';
@@ -30,8 +31,10 @@ export class AssistantTimers {
   private readonly deps: Deps;
   private readonly repo: SessionTimerRepo;
   private readonly deliver: Deliver;
+  readonly conditions: ConditionWaits;
 
-  constructor(deps: Deps, deliver: Deliver) {
+  constructor(deps: Deps, deliver: Deliver, conditions: ConditionWaits) {
+    this.conditions = conditions;
     this.deps = deps;
     this.deliver = deliver;
     this.repo = new SessionTimerRepo(deps.db);
@@ -57,6 +60,7 @@ export class AssistantTimers {
     const now = clock.now();
     // 同一时刻到期的条目先一起入队。提交后第一次唤醒就能看到完整批次。
     unit.transact(() => {
+      this.conditions.expire(now);
       for (const wait of this.repo.fireWaits(now)) {
         this.deliver(wait.conversationId, `[Wait elapsed] ${wait.reason}. Resume your previous task.`, {
           kind: 'wait',
@@ -95,7 +99,8 @@ export class AssistantTimers {
 
   list(id?: string) {
     if (id) this.repo.conversation(id);
-    return this.repo.list(id);
+    const conditions = this.conditions.list(id);
+    return { ...this.repo.list(id), ...(conditions.length > 0 && { conditions }) };
   }
 
   wait(conversationId: string, input: SessionWaitInput) {
@@ -128,6 +133,7 @@ export class AssistantTimers {
     const now = this.deps.clock.now();
     this.repo.cancel(now, { conversationId: id });
     this.repo.pauseAll(id, now);
+    this.conditions.refresh(id);
     this.changed(id);
   }
 

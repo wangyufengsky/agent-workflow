@@ -1,6 +1,6 @@
 # 56 · 在一次讨论里完成多项工作
 
-**Agent Workflow 主会话与嵌套协作 · 首版开发稿**　｜　基于 v2.0.14　｜　A、B 已实现，C 暂缓
+**Agent Workflow 主会话与嵌套协作 · 首版开发稿**　｜　基于 v2.0.14　｜　A、B 已实现，C 中的一次性条件等待见 [61](design/main-conversation-continuity/continuations.md)
 
 [交互原型](design/session-collaboration/index.html) · [产品原则](01-product.md) · [现有协作与来源](52-assistant-workspace.md#6-pr-3--同一会话的协作)
 

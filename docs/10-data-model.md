@@ -494,7 +494,7 @@ payload / response：
 | --- | --- | --- |
 | id | INTEGER PK AUTOINCREMENT | 入队顺序 |
 | conversation_id | TEXT → assistant_conversations，CASCADE | 删除对话时清理待发消息 |
-| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId。成功确认回执以 wake 兼容封装携带 confirmationId，读取后仍按普通应用回执投递。`handoff` 另存经校验的 `source` 定位，正文在投递时生成。研究完成回执可带 `knowledge` 的来源键、完成游标和应接续的研究中游标，用于合并已随交接送达的结果。旧纯文本无来源时不猜测关联。读取时校验并剥离元数据 |
+| text | TEXT | 普通回执用原始文本。新写入的上下文与内部唤醒用 `aw-outbox:` 加 JSON，包含 kind、text 和可选 sourceId。成功确认回执以 wake 兼容封装携带 confirmationId，读取后仍按普通应用回执投递。`condition` 只以 sourceId 指向条件等待，发送时读取要求和当前证据。`handoff` 另存经校验的 `source` 定位，正文在投递时生成。研究完成回执可带 `knowledge` 的来源键、完成游标和应接续的研究中游标，用于合并已随交接送达的结果。旧纯文本无来源时不猜测关联。读取时校验并剥离元数据 |
 | created_at | INTEGER | 入队时间 |
 
 索引：`(conversation_id, id)`。确认结果与入队在同一事务保存；取消状态与入队也在同一事务保存。按 id 顺序发送，只在发送成功后删除本次读取的消息，期间新入队的消息继续保留。断线或发送失败时保留队列。服务启动时扫描未归档会话的非空队列。只含分支历史或目录升级上下文的条目随下次请求带入。空闲且没有待确认项的会话合并发送一轮应用消息，繁忙或等待确认时延后至本轮结束或确认解决。同轮多张确认卡可分别回传已处理的结果。恢复只投递消息，不重新执行业务操作。若外部已接受消息而本地尚未删除队列时进程退出，恢复可能重复通知，不承诺跨进程的恰好一次投递。
@@ -509,6 +509,12 @@ payload / response：
 | assistant_session_schedules | title、prompt、kind、spec、status、next_run_at 与 last_run_at（均可空）、run_count（默认 0）、max_runs（可空）、created_at、updated_at。按 (status, next_run_at) 查询到期记录 |
 
 调度与流程定时共用 `createScheduleTimer`。每批到期记录的状态变化与写入 `assistant_outbox` 同事务提交。休眠错过多个周期时只补发一次，间隔按原计划对齐，cron 取本地时区中严格晚于当前时间的下一次。一次任务和达到次数上限的任务进入 completed。暂停或完成后清空 next_run_at。归档会取消等待并暂停活动任务，取消归档后需要手动恢复任务。
+
+### assistant_condition_waits
+
+迁移 `0092_condition_waits`。`id TEXT` 为主键。`conversation_id` 外键随会话级联删除，与原发言 `source_seq` 有联合唯一索引。`request` 为共享契约验证的 JSON，保存任务交付、指定回归、目标页和用户要求。`progress` 为卡片最近一次核实的进度与显示名称，不能用作唤醒依据。`created_at` 与可选的 `expires_at` 为毫秒时间。`status` 按 [09](09-state-machines.md) 迁移，`reason` 可空，按 `(status, expires_at)` 查询到期记录。
+
+[条件接续](design/main-conversation-continuity/continuations.md) 复用会话定时器与 `assistant_outbox`。登记、恢复、相关业务事件和启动时重查。满足后在事务中检查是否已有待发项并按等待 ID 排队。暂停、取消、失效或到期撤下未发项，受理时在移除消息的事务中标记已唤醒。等待或暂停期间，同会话同任务的普通进度由卡片显示，不再额外启动模型。
 
 ### assistant_task_followups
 

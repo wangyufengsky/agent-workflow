@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  conditionWaitSchema,
   sessionSchedulePatchSchema,
   sessionScheduleSchema,
   sessionWaitSchema,
@@ -17,7 +18,11 @@ export const listSessionTimersOp = defineOperationContract({
   title: 'op.assistant.listSessionTimers',
   description: 'List pending waits and schedules for one conversation or all conversations',
   input: z.object({ conversationId: z.string().min(1).optional() }),
-  output: z.object({ waits: z.array(sessionWaitSchema), schedules: z.array(sessionScheduleSchema) }),
+  output: z.object({
+    waits: z.array(sessionWaitSchema),
+    schedules: z.array(sessionScheduleSchema),
+    conditions: z.array(conditionWaitSchema).optional(),
+  }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/timers' },
 });
@@ -52,7 +57,19 @@ export const cancelSessionWaitOp = defineOperationContract({
   http: { method: 'POST', path: '/assistant/waits/:waitId/cancel' },
 });
 
+export const updateConditionWaitOp = defineOperationContract({
+  ...common,
+  id: 'assistant.updateConditionWait',
+  title: 'op.assistant.updateConditionWait',
+  description: 'Pause, resume or cancel a one-time conditional wake-up',
+  input: z.strictObject({ waitId: z.string().min(1), action: z.enum(['pause', 'resume', 'cancel']) }),
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/assistant/condition-waits/:waitId' },
+});
+
 export const sessionTimerOperations = [
+  updateConditionWaitOp,
   listSessionTimersOp,
   updateSessionScheduleOp,
   deleteSessionScheduleOp,

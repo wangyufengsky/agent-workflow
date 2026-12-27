@@ -48,6 +48,8 @@ const outsideDelegation = new Set(
   [...delegatedTargets].filter(([, target]) => target === 'outside').map(([id]) => assistantToolName(id)),
 );
 
+outsideDelegation.add(AssistantToolName.SessionWaitFor);
+
 // 只缓存固定的角色规则和委派上限。是否属于委派由每次请求的会话记录确定。
 const delegatedSkills = new Map(
   Object.values(DevelopmentRole).map((role) => [

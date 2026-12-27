@@ -1,4 +1,5 @@
 export const FUNCTIONAL_TEST_COPY = {
+  runMissing: '指定运行已失效，请重新选择。',
   selectedModule: '模块启动配置',
   executionSource: '功能测试运行来源',
   manualSource: '由 AI 准备环境',

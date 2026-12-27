@@ -89,6 +89,7 @@ export const AssistantToolName = {
   SessionSend: 'session_send',
   SessionRead: 'session_read',
   ListRelatedWork: 'list_related_work',
+  SessionWaitFor: 'session_wait_for',
   SessionWait: 'session_wait',
   SessionWaitCancel: 'session_wait_cancel',
   SessionScheduleCreate: 'session_schedule_create',
@@ -289,3 +290,12 @@ export const FlowNodeShape = {
 } as const;
 export type FlowNodeShape = (typeof FlowNodeShape)[keyof typeof FlowNodeShape];
 export const flowNodeShapeSchema = z.enum(FlowNodeShape);
+
+export const ConditionWaitStatus = {
+  Pending: 'pending',
+  Paused: 'paused',
+  Woken: 'woken',
+  Cancelled: 'cancelled',
+  Expired: 'expired',
+} as const;
+export type ConditionWaitStatus = (typeof ConditionWaitStatus)[keyof typeof ConditionWaitStatus];

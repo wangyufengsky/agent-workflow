@@ -125,6 +125,17 @@ const CASES: Array<{ name: string; machine: Machine<string, string>; illegal: Ar
     ],
   },
   {
+    name: 'conditionWait',
+    machine: MACHINES.conditionWait,
+    illegal: [
+      ['pending', 'resume'],
+      ['paused', 'accept'],
+      ['woken', 'resume'],
+      ['cancelled', 'accept'],
+      ['expired', 'resume'],
+    ],
+  },
+  {
     name: 'schedule',
     machine: MACHINES.schedule,
     illegal: [

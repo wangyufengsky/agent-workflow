@@ -38,7 +38,11 @@ export function createTaskRelay(deps: {
     const recipients = unit.transact(() => {
       const recipients = new Set<string>();
       for (const task of repo.pending(taskId)) {
-        if ([TaskStatus.Review, TaskStatus.Failed, TaskStatus.Completed].some((status) => status === task.status)) {
+        // 同一会话已明确等条件时，由等待卡展示进度，避免普通跟进提前启动模型。
+        if (
+          [TaskStatus.Review, TaskStatus.Failed, TaskStatus.Completed].some((status) => status === task.status) &&
+          !conversations.timers.conditions.covers(task.conversationId, task.taskId)
+        ) {
           const artifact = deps.tasks.latestArtifactOf(task.taskId);
           conversations.queueMessage(
             task.conversationId,

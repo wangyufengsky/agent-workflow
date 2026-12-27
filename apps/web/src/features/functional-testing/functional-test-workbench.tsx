@@ -142,17 +142,19 @@ export function FunctionalTestWorkbench({
   task,
   active,
   linkedExecutionId,
+  initialRunId,
   reportVersion,
 }: {
   task: TaskDetailDTO;
   active: boolean;
+  initialRunId: string | undefined;
   linkedExecutionId: string | undefined;
   reportVersion: number | undefined;
 }) {
   const [pickedPhase, setPickedPhase] = useState<FunctionalTestNode | undefined>(
-    reportVersion !== undefined ? N.Report : linkedExecutionId === undefined ? undefined : N.Execute,
+    reportVersion !== undefined || initialRunId ? N.Report : linkedExecutionId === undefined ? undefined : N.Execute,
   );
-  const [pickedRun, setPickedRun] = useState<string>();
+  const [pickedRun, setPickedRun] = useState<string | undefined>(initialRunId);
   const [evidence, setEvidence] = useState<EvidenceSelection>();
   const [showLinkedEvidence, setShowLinkedEvidence] = useState(linkedExecutionId !== undefined);
   const [executionView, setExecutionView] = useState(0);
@@ -199,7 +201,9 @@ export function FunctionalTestWorkbench({
   const linkedExecution = showLinkedEvidence
     ? snapshot.executions.find(({ id }) => id === linkedExecutionId)
     : undefined;
-  const run = snapshot.runs.find(({ id }) => id === (pickedRun ?? linkedExecution?.runId)) ?? snapshot.runs.at(-1);
+  const selected = snapshot.runs.find(({ id }) => id === (pickedRun ?? linkedExecution?.runId));
+  if (initialRunId && pickedRun === initialRunId && !selected) return <p className="banner warn">{C.runMissing}</p>;
+  const run = selected ?? snapshot.runs.at(-1);
   const environment = run?.environment;
   const selectPhase = (next: FunctionalTestNode | undefined) => {
     setPickedPhase(next);
@@ -304,7 +308,7 @@ export function FunctionalTestWorkbench({
             key={run?.id}
             task={task}
             events={snapshot.events}
-            initialVersion={reportVersion}
+            initialVersion={initialRunId && initialRunId !== run?.id ? undefined : reportVersion}
             reports={snapshot.reports.filter(({ runId }) => runId === run?.id)}
             onEvidence={(caseId, executionId) => {
               setEvidence({ caseId, executionId });

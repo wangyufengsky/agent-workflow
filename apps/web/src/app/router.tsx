@@ -349,6 +349,7 @@ const taskRoute = createRoute({
     requirementRevision: z.uuid().optional(),
     delivery: z.boolean().optional(),
     artifactVersion: z.uuid().optional(),
+    testRun: z.string().max(160).optional(),
     testExecution: z.string().max(160).optional(),
     testReport: z.int().positive().optional(),
     // The preview tab (29 §8.1); the progress tab without it.

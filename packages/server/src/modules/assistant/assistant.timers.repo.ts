@@ -1,13 +1,28 @@
-import { AppError, ErrorCode, SessionScheduleStatus as Status, SessionWaitStatus as Wait } from '@aw/shared';
-import { and, asc, desc, eq, lte, min } from 'drizzle-orm';
+import {
+  AppError,
+  ConditionWaitStatus as Condition,
+  type ConditionProgress,
+  type ConditionWaitReason,
+  conditionProgressSchema,
+  conditionWaitInputSchema,
+  ErrorCode,
+  SessionScheduleStatus as Status,
+  SessionWaitStatus as Wait,
+} from '@aw/shared';
+import { and, asc, desc, eq, inArray, lte, min } from 'drizzle-orm';
 import type { Db } from '../../core/db/database.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
-import { assistantSessionSchedules as schedules, assistantWaits as waits } from './assistant.timers.table.ts';
+import {
+  assistantConditionWaits as conditions,
+  assistantSessionSchedules as schedules,
+  assistantWaits as waits,
+} from './assistant.timers.table.ts';
 
 export type WaitTarget =
   | { conversationId: string; waitId?: string | undefined }
   | { waitId: string; conversationId?: never };
 
+const open = inArray(conditions.status, [Condition.Pending, Condition.Paused]);
 const pending = eq(waits.status, Wait.Pending);
 const active = eq(schedules.status, Status.Active);
 
@@ -51,8 +66,13 @@ export class SessionTimerRepo {
       .from(schedules)
       .where(active)
       .get()?.at;
-    if (wake == null) return run ?? undefined;
-    return run == null ? wake : Math.min(wake, run);
+    const expiry = this.db
+      .select({ at: min(conditions.expiresAt) })
+      .from(conditions)
+      .where(open)
+      .get()?.at;
+    const times = [wake, run, expiry].filter((v) => v != null);
+    return times.length ? Math.min(...times) : undefined;
   }
 
   fireWaits(now: number) {
@@ -105,4 +125,56 @@ export class SessionTimerRepo {
       .where(and(eq(schedules.conversationId, conversationId), active))
       .run();
   }
+}
+
+function decodeWait(row: typeof conditions.$inferSelect) {
+  return {
+    ...row,
+    request: conditionWaitInputSchema.parse(row.request),
+    progress: conditionProgressSchema.parse(row.progress),
+  };
+}
+export type ConditionWait = ReturnType<typeof decodeWait>;
+export function createConditionRepo(db: Db) {
+  return {
+    insert(wait: ConditionWait) {
+      db.insert(conditions).values(wait).run();
+    },
+    progress(id: string, progress: ConditionProgress) {
+      db.update(conditions).set({ progress }).where(eq(conditions.id, id)).run();
+    },
+    list(conversationId?: string, openOnly = false) {
+      return db
+        .select()
+        .from(conditions)
+        .where(
+          and(conversationId ? eq(conditions.conversationId, conversationId) : undefined, openOnly ? open : undefined),
+        )
+        .orderBy(desc(conditions.createdAt))
+        .all()
+        .map(decodeWait);
+    },
+    due(now: number) {
+      return db
+        .select()
+        .from(conditions)
+        .where(and(open, lte(conditions.expiresAt, now)))
+        .all()
+        .map(decodeWait);
+    },
+    get(id: string) {
+      const row = db.select().from(conditions).where(eq(conditions.id, id)).get();
+      if (!row) throw new AppError(ErrorCode.NotFound, 'Condition wait not found');
+      return decodeWait(row);
+    },
+    move(row: ConditionWait, status: Condition, reason: ConditionWaitReason | null) {
+      const result = db
+        .update(conditions)
+        .set({ status, reason })
+        .where(and(eq(conditions.id, row.id), eq(conditions.status, row.status)))
+        .run();
+      if (!result.changes) throw new AppError(ErrorCode.StateTransitionInvalid, 'Condition wait changed');
+      return { ...row, status, reason };
+    },
+  };
 }
