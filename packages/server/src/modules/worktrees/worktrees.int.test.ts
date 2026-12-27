@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createProjectOp, ErrorCode, getTaskOp, taskDiffOp } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { rewriteWorktreeLink } from '../../../test/helpers/git.ts';
 import { addProject, createTask, taskReaches } from '../../../test/helpers/tasks.ts';
 import { DATABASE_FILE } from '../../core/db/database.ts';
 import { branchName } from './worktrees.service.ts';
@@ -195,7 +196,7 @@ it('原地改写 .git 指向另一仓库同名分支，不读差异也不删除�
   });
   const other = join(t.dataDir, 'foreign');
   await foreign.repo.git('worktree', 'add', '-b', tree.branch, other);
-  await writeFile(join(tree.path, '.git'), await readFile(join(other, '.git')));
+  await rewriteWorktreeLink(tree.path, await readFile(join(other, '.git'), 'utf8'));
   await writeFile(join(tree.path, 'owner.txt'), 'keep');
   expect((await t.call(taskDiffOp, { id: task.id })).raw.json()).toMatchObject({
     error: { code: ErrorCode.AssistantWorkspaceUnavailable },

@@ -43,6 +43,7 @@ import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { rewriteWorktreeLink } from '../../../test/helpers/git.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { listWorktrees, readHead, runGit } from '../git/index.ts';
 
@@ -969,7 +970,7 @@ it.each(['link', 'isolated', 'direct'])('原生权限恢复期间检出发生变
   const tree = direct ? main : b;
   const current = app.fake.sessionRules;
   vi.spyOn(app.fake, 'sessionRules').mockImplementationOnce(async (input) => {
-    if (change === 'link') await b.write('.git', await readFile(join(a.directory, '.git'), 'utf8'));
+    if (change === 'link') await rewriteWorktreeLink(b.directory, await readFile(join(a.directory, '.git'), 'utf8'));
     else await tree.git('switch', '-c', 'other-during-setup');
     return current(input);
   });
@@ -983,7 +984,7 @@ it.each(['link', 'isolated', 'direct'])('原生权限恢复期间检出发生变
         expect.objectContaining({ code: ErrorCode.AssistantWorkspaceUnavailable }),
       );
   } finally {
-    if (change === 'link') await b.write('.git', original);
+    if (change === 'link') await rewriteWorktreeLink(b.directory, original);
     else await tree.git('switch', tree.initial.branch);
   }
   for (const place of [main, a, b]) expect(await place.snapshot()).toEqual(place.initial);

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectRuntimeCheckSchema } from '@aw/shared';
@@ -40,12 +40,16 @@ function input(): RuntimeWorkerInput {
 
 it('uses a detached worktree and removes it without changing the main checkout', async () => {
   const options = input();
+  const expected = join(await realpath(options.workspaceRoot), 'worktree');
+  let executed: string | undefined;
   options.checkCommand = 'configured command';
   options.runCommand = async (directory) => {
+    executed = directory;
     await writeFile(join(directory, 'file.txt'), 'changed');
     return { passed: true, output: '', unrunnable: null, timedOut: false };
   };
   const result = await runProjectRuntimeCheck(options);
+  expect(executed).toBe(expected);
   expect(result.repository.status).toBe('passed');
   expect(result.command.status).toBe('passed');
   expect(await readFile(join(repo, 'file.txt'), 'utf8')).toBe('original');
