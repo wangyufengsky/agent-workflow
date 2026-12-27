@@ -5,7 +5,7 @@ import {
   startPostgres,
   type TestDatabase,
 } from '../packages/server/test/helpers/db-containers.ts';
-import { createProject, patchSettings, queueResearchTurn } from './helpers.ts';
+import { createProject, patchSettings, queueResearchTurn, sendKnowledgeQuestion } from './helpers.ts';
 
 // J21 (24 §7): a PostgreSQL connection added in the form, tested, browsed and linked to a project, then queried by a
 // researcher played by FakeOpencode; the cited query runs again on the real server when the citation opens. The file
@@ -98,8 +98,7 @@ test('J21 添加 PostgreSQL 连接 → 测试连接 → 浏览表结构 → 关�
   await page.goto(`/knowledge?projectId=${project.id}`);
   await page.getByRole('button', { name: /将从 代码 · 文档 · 项目设计（0） · 数据库（1） 中查找依据/ }).click();
   await expect(page.getByRole('checkbox', { name: '数据库（1）' })).toBeChecked();
-  await page.getByLabel('向项目提问').fill('商品 a 多少钱？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '商品 a 多少钱？');
 
   const turn = page.getByTestId('knowledge-turn').first();
   await turn.getByRole('button', { name: '引用 1' }).click();
