@@ -88,12 +88,13 @@ export function createKnowledgeRelay(deps: {
 
   async function relay({ conversationId, turnId }: TurnEnded): Promise<void> {
     const conversation = knowledge.get(conversationId);
-    const recipients = new Set([waiting.get(turnId), deps.handoff.awaitingKnowledge(conversation, turnId)]);
+    const asking = waiting.get(turnId);
+    const recipients = new Set([asking, deps.handoff.awaitingKnowledge(conversation, turnId)]);
     waiting.delete(turnId);
     const sends: Promise<void>[] = [];
     for (const id of recipients) {
       if (typeof id !== 'string' || !repo.findConversation(id)) continue;
-      deps.handoff.deliverKnowledge(conversation, id, message(conversation, turnId));
+      deps.handoff.deliverKnowledge(conversation, id, message(conversation, turnId), id === asking);
       sends.push(conversations.flush(id));
     }
     await Promise.all(sends);

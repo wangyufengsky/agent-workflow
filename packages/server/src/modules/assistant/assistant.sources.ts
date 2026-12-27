@@ -1,5 +1,5 @@
-import { PromptName, type Prompts, renderTemplate } from '@aw/builtin';
 import { type AssistantSource, EntityKind, type KnowledgeConversationDTO, KnowledgeTurnStatus } from '@aw/shared';
+import { createAssistantRepo } from './assistant.repo.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import type { Sources } from './assistant.source-context.ts';
 import { knowledgeCursor, sourceContext } from './assistant.source-context.ts';
@@ -7,10 +7,11 @@ import { createSourceRepo } from './assistant.sources.repo.ts';
 import { createTransferRepo } from './assistant.transfers.repo.ts';
 
 export function createSourceHandoff(
-  deps: Sources & Pick<AssistantServiceDeps, 'db' | 'clock' | 'unit'> & { prompts: Prompts },
+  deps: Sources & Pick<AssistantServiceDeps, 'db' | 'clock' | 'unit'>,
   conversations: AssistantService,
 ) {
   const repo = createSourceRepo(deps.db);
+  const outbox = createAssistantRepo(deps.db);
   function historicalOrigin(source: AssistantSource) {
     if (source.kind === 'question') return createTransferRepo(deps.db).origin(source.id);
     if (source.kind !== 'knowledge') return;
@@ -44,19 +45,18 @@ export function createSourceHandoff(
       const id = deps.unit.transact(() => {
         const id = existing ?? conversations.create(context.title, context.projectId).id;
         const changed = !old?.openedAt || old.cursor !== context.cursor;
-        const moved = old && JSON.stringify(old.source) !== JSON.stringify(source);
-        repo.save(source, id, context.label, context.cursor, deps.clock.now());
-        if (changed || moved) {
-          const prompt = renderTemplate(deps.prompts[PromptName.AssistantSourceHandoff], {
-            location: JSON.stringify(source),
-            label: context.label,
-            context: context.text,
-          });
-          conversations.queueMessage(id, prompt);
-        }
+        const location = JSON.stringify(source);
+        const moved = old && JSON.stringify(old.source) !== location;
+        const now = deps.clock.now();
+        repo.save(source, id, context.label, old?.openedAt ? old.cursor : '', now);
+        if (
+          (changed || moved) &&
+          !outbox.pendingMessages(id).some((m) => m.kind === 'handoff' && JSON.stringify(m.source) === location)
+        )
+          outbox.enqueueMessage(id, '', now, { kind: 'handoff', source });
         return id;
       });
-      conversations.flushLater(id);
+      conversations.wakeWhenReady(id);
       return conversations.publish(id);
     },
     rememberOrigin(c: KnowledgeConversationDTO, id: string) {
@@ -67,19 +67,28 @@ export function createSourceHandoff(
     },
     awaitingKnowledge(c: KnowledgeConversationDTO, turnId: string) {
       const binding = repo.get({ kind: 'knowledge', id: c.id, turnId });
+      if (!binding?.openedAt) return;
       const turn = c.turns.find((t) => t.id === turnId);
-      return binding?.openedAt && turn && binding.cursor === `${turn.seq}:${KnowledgeTurnStatus.Researching}`
-        ? binding.conversationId
-        : undefined;
+      if (turn && binding.cursor === `${turn.seq}:${KnowledgeTurnStatus.Researching}`) return binding.conversationId;
+      // 交接可能已提交给运行时，仍在等受理。
+      if (
+        outbox
+          .pendingMessages(binding.conversationId)
+          .some((m) => m.kind === 'handoff' && m.source.kind === 'knowledge' && m.source.id === c.id)
+      )
+        return binding.conversationId;
     },
-    deliverKnowledge(c: KnowledgeConversationDTO, id: string, text: string) {
-      deps.unit.transact(() => {
-        conversations.queueMessage(id, text);
-        const last = c.turns.at(-1);
-        if (!last) return;
-        const binding = repo.get({ kind: 'knowledge', id: c.id, turnId: last.id });
-        if (binding?.conversationId === id)
-          repo.save(binding.source, id, binding.label, knowledgeCursor(c), binding.openedAt);
+    deliverKnowledge(c: KnowledgeConversationDTO, id: string, text: string, asked: boolean) {
+      const last = c.turns.at(-1);
+      const binding = last && repo.get({ kind: 'knowledge', id: c.id, turnId: last.id });
+      if (!last || binding?.conversationId !== id) return conversations.queueMessage(id, text);
+      outbox.enqueueMessage(id, text, deps.clock.now(), {
+        kind: 'app',
+        knowledge: {
+          key: binding.key,
+          cursor: knowledgeCursor(c),
+          after: asked ? undefined : `${last.seq}:${KnowledgeTurnStatus.Researching}`,
+        },
       });
     },
   };

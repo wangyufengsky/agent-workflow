@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import type { Prompts } from '@aw/builtin';
 import {
   AppError,
   ASSISTANT_CONVERSATIONS_DIR,
@@ -115,6 +116,7 @@ import { renderTurnPrompt, turnReferences } from './assistant.prompt.ts';
 import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch } from './assistant.search.ts';
+import { prepareHandoffs, type Sources } from './assistant.source-context.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
 import { specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
@@ -128,7 +130,8 @@ import { createWorkReader, resolveWorkReferences } from './assistant.work-reader
 import type { WorkspacePermissions } from './assistant.workspace-mcp.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
 import { confirmationSource, confirmedUserSource, readAssistantHistory, sourceTodo } from './assistant-history.ts';
-export type AssistantServiceDeps = {
+export type AssistantServiceDeps = Sources & {
+  prompts: Prompts;
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
@@ -808,7 +811,20 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             head: status.head,
           }
         : undefined;
-    const queued = bindTurnMessages(id, turn, workspace && jobFor(db, id));
+    const pending = bindTurnMessages(id, turn, workspace && jobFor(db, id));
+    const { messages: queued, cursors } = prepareHandoffs(deps, pending, (messageId, error) => {
+      unit.transact(() => {
+        repo.acknowledgeMessages([messageId]);
+        if (error) record(c, [{ kind: TranscriptEntryKind.Error, data: { code: error.code, message: error.message } }]);
+      });
+    });
+    if (input.source === 'app' && !queued.some((m) => m.kind !== 'context')) {
+      // 本批仅有已失效的来源或已随交接送达的通知。保留下一轮上下文。
+      finishTurn(id, AssistantTurnEvent.Idle);
+      state.turn = null;
+      state.busy = false;
+      return;
+    }
     const facts = turnContext(c, turn.agent, checkout, input, queued);
     const updates = queued.map((m) => m.text);
     const page = input.source === 'user' ? input.page : state.page;
@@ -998,13 +1014,14 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     } else startExecution();
     // 只消费本次确实提交的批次，等待期间的新消息留给下一轮。SSE 可能先于 HTTP 断开，
     // 已收到本轮业务调用也能证明输入已送达，需在执行副作用之前落库。
-    const messageIds = queued.map((m) => m.id);
+    const messageIds = pending.map((m) => m.id);
     const consumeHandoff = continuation?.consumedAt === null;
     const links = input.source === 'user' ? input.selectedWork?.links : undefined;
     if (messageIds.length || consumeHandoff || links?.length) {
       turn.consumeInput = () => {
         unit.transact(() => {
           repo.acknowledgeMessages(messageIds);
+          for (const [key, cursor] of cursors) sources.advance(key, cursor);
           if (consumeHandoff) repo.consumeContinuation(id, clock.now());
           // 只有实际受理才回挂。等待回执时用户已换目标、移动项目或删除的待办不再修改。
           for (const link of links ?? []) {
@@ -2267,6 +2284,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     /** 确认结果与待发消息由调用者在同一事务提交，提交后才能发送。 */
     queueMessage,
     flush: drainOutbox,
+    wakeWhenReady,
     flushLater,
     publish,
 

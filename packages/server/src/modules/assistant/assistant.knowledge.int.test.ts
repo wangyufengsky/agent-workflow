@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  abortAssistantOp,
   askFromConversationOp,
   askKnowledgeOp,
   createConversationOp,
@@ -28,6 +29,7 @@ import { callDeferredTool, describeTool, runDeferredTool } from '../../../test/h
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { connectMcp } from '../../../test/helpers/mcp.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
+import { OpencodeEventType } from '../opencode/index.ts';
 
 // 18 §4a: the assistant asks the knowledge researcher; the answer comes back later as the next message.
 
@@ -225,6 +227,61 @@ describe('应用助手调用知识问答（18 §4a）', () => {
       db.close();
     }
     expect((await t.call(openAssistantSourceOp, { source })).body.id).toBe(conversationId);
+  });
+
+  it('研究在原会话忙碌时完成，交接与研究回执只送一份含引用的答案', async () => {
+    t.fake.enqueue(script().hang(), { agent: OPENCODE_ASSISTANT_AGENT });
+    await t.call(sendAssistantMessageOp, {
+      id: conversationId,
+      text: '核对退款',
+      context: { page: 'home', params: {} },
+    });
+    const paused = Promise.withResolvers<void>();
+    const unsubscribe = t.fake.subscribe((event) => {
+      if (event.type === OpencodeEventType.Retry) paused.resolve();
+    });
+    const answer = '退款按分取整 [1]。';
+    t.fake.enqueue(
+      script()
+        .retry('等待核对')
+        .callTool(McpToolName.SubmitAnswer, {
+          answer,
+          citations: [{ type: 'file', path: 'src/refund.ts', start_line: 2, end_line: 2 }],
+        }),
+      RESEARCHER,
+    );
+    const { body: c } = await t.call(askFromConversationOp, {
+      source: { id: conversationId },
+      question: { projectId, question: '哪里取整？' },
+    });
+    await paused.promise;
+    unsubscribe();
+    const turn = c.turns[0];
+    if (!turn) throw new Error('Missing research turn');
+    const source = { kind: 'knowledge' as const, id: c.id, turnId: turn.id };
+    expect((await t.call(openAssistantSourceOp, { source })).body).toMatchObject({ id: conversationId, busy: true });
+    const ready = waitForEvent(
+      t.app.events,
+      ServerEventType.AttemptUpdated,
+      (d) => d.attempt.kind === 'research' && d.attempt.status === 'succeeded',
+    );
+    t.fake.recoverModel();
+    await ready;
+    const sent = relayed();
+    await t.call(abortAssistantOp, { id: conversationId });
+    await sent;
+    await t.fake.settled();
+    const handoffs = t.fake.prompts.filter((p) => p.text.includes('用户点击了「交给助手」'));
+    expect(handoffs).toHaveLength(1);
+    expect(handoffs[0]?.text).toContain('"status":"answered"');
+    expect(handoffs[0]?.text).toContain(knowledgeLink(c.id, { turnId: turn.id, index: 1 }));
+    expect(handoffs[0]?.text).not.toContain('"status":"researching"');
+    expect(
+      t.fake.prompts
+        .map((p) => p.text)
+        .join(' ')
+        .split(answer),
+    ).toHaveLength(2);
   });
 
   it('并发交接同一研究只开一个助手会话；研究结束只向它补发一次结果', async () => {
