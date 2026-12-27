@@ -1,5 +1,13 @@
-import type { SessionScheduleKind, SessionScheduleStatus, SessionWaitStatus } from '@aw/shared';
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import type {
+  ConditionProgress,
+  ConditionWaitInput,
+  ConditionWaitReason,
+  ConditionWaitStatus,
+  SessionScheduleKind,
+  SessionScheduleStatus,
+  SessionWaitStatus,
+} from '@aw/shared';
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { assistantConversationsTable } from './assistant.table.ts';
 
 export const assistantWaits = sqliteTable(
@@ -43,5 +51,27 @@ export const assistantSessionSchedules = sqliteTable(
   (t) => [
     index('assistant_session_schedules_conversation_idx').on(t.conversationId),
     index('assistant_session_schedules_due_idx').on(t.status, t.nextRunAt),
+  ],
+);
+
+// 一条明确的用户发言最多登记一次。待发状态由 outbox 中的来源决定。
+export const assistantConditionWaits = sqliteTable(
+  'assistant_condition_waits',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    sourceSeq: integer('source_seq').notNull(),
+    request: text('request', { mode: 'json' }).$type<ConditionWaitInput>().notNull(),
+    progress: text('progress', { mode: 'json' }).$type<ConditionProgress>().notNull(),
+    expiresAt: integer('expires_at'),
+    status: text('status').$type<ConditionWaitStatus>().notNull(),
+    reason: text('reason').$type<ConditionWaitReason>(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('assistant_condition_waits_source_idx').on(t.conversationId, t.sourceSeq),
+    index('assistant_condition_waits_due_idx').on(t.status, t.expiresAt),
   ],
 );

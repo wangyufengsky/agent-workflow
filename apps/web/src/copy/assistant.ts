@@ -186,6 +186,7 @@ export const TOOL_COPY = {
   search: '查找可用工具',
   describe: '查看工具用法',
   app: {
+    [AssistantToolName.SessionWaitFor]: '登记条件接续',
     [AssistantToolName.SessionWait]: '等待后继续',
     [AssistantToolName.SessionWaitCancel]: '取消等待',
     [AssistantToolName.SessionScheduleCreate]: '创建会话定时任务',

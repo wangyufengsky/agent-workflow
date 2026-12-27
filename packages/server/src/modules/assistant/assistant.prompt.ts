@@ -1,4 +1,4 @@
-import { assistantToolName, DevelopmentRole, startGitReviewOp } from '@aw/shared';
+import { AssistantToolName, assistantToolName, DevelopmentRole, startGitReviewOp } from '@aw/shared';
 import { developmentInstructions } from './assistant.agents.ts';
 import { mayCall } from './assistant.capabilities.ts';
 import { deliveryInstruction } from './assistant.delivery.ts';
@@ -34,6 +34,10 @@ export function renderTurnPrompt({ agent, checkout, mode }: TurnContext) {
       'No development workspace is active. Use app_tools for project data. Native file tools start in your conversation files directory. Its siblings are private to other conversations. Explain that boundary without probing. For edits to project files (including docs), call suggest_development before file or shell tools. Preserve the requested worktree and delivery, default to local. Ask for confirmation and stop. Use the files directory for conversation outputs only. For code questions use knowledge_ask.',
     );
   }
+  if (mayCall(AssistantToolName.SessionWaitFor, checkout?.kind, agent))
+    sections.push(
+      'For explicit requests to continue after delivery or regression, describe session-wait via app_tools. Never poll.',
+    );
   if (mayCall(assistantToolName(startGitReviewOp.id), checkout?.kind, agent))
     sections.push(
       'For new code reviews use app_tools describe git-review. The reviewer gathers the diff. Do not use shell or read files first.' +

@@ -4,6 +4,7 @@ import {
   AssistantToolName,
   AssistantTurnStatus,
   type CollaborationDTO,
+  type ConditionWaitDTO,
   DevelopmentRole,
   EntityKind,
   MCP_ASSISTANT_TOOL_PREFIX,
@@ -52,6 +53,7 @@ import { collaborationsQuery } from './collaboration.queries.ts';
 import { PeerMessage } from './collaboration-origin.tsx';
 import { progressOf, requests, stateOf } from './collaboration-status.ts';
 import { CompactionMarker, useCompactions } from './compaction-history.tsx';
+import { ConditionWaitCard } from './condition-wait-card.tsx';
 import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
@@ -69,6 +71,7 @@ import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
+import { useSessionTimers } from './session-timers.queries.ts';
 import { type TodoSnapshot, todoCounts, todoSnapshots } from './todo-list.ts';
 import { TodoCard } from './todo-list.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
@@ -258,6 +261,7 @@ type Rendered = {
   bundles: ReturnType<typeof fileBundles>['bundles'];
   peers: ReadonlyMap<string, SessionMessageDTO>;
   work: ReturnType<typeof workByMessage>;
+  conditions: Map<number, ConditionWaitDTO>;
   loadingWork: boolean;
   refreshingWork: boolean;
   permissions: ReturnType<typeof permissionHistory>;
@@ -470,6 +474,7 @@ const Message = memo(function Message({
   fresh: boolean;
 }) {
   const work = ctx.work.cards.get(entry.seq) ?? [];
+  const wait = ctx.conditions.get(entry.seq);
   const jobs = work.filter((item) => item.kind === 'delegation');
   const body = Body({ entry, ctx, fresh });
   if (body === null) return null;
@@ -502,6 +507,7 @@ const Message = memo(function Message({
             item.kind !== 'delegation' &&
             item.kind !== 'specialist' && <EntityCard key={`${item.kind}:${item.id}`} entity={item} work={item} />,
         )}
+      {wait && <ConditionWaitCard item={wait} />}
       {jobs.length > 0 && <DelegatedTurn id={ctx.conversation.id} jobs={jobs} />}
     </div>
   );
@@ -565,6 +571,8 @@ function Stream({
       ? entries.findLast((e) => e.kind === TranscriptEntryKind.Text && e.seq > turnStart)?.seq
       : undefined;
   const summary = useQuery(collaborationsQuery(conversation.id));
+  const waits = useSessionTimers(conversation.id).data?.conditions;
+  const conditions = useMemo(() => new Map(waits?.map((w) => [w.sourceSeq, w])), [waits]);
   const items = summary.data?.items;
   const messages = summary.data?.messages;
   const peers = useMemo(() => new Map(messages?.map((m) => [m.id, m])), [messages]);
@@ -577,6 +585,7 @@ function Stream({
       bundles,
       conversation,
       work,
+      conditions,
       loadingWork,
       refreshingWork,
       peers,
@@ -595,6 +604,7 @@ function Stream({
       bundles,
       conversation,
       work,
+      conditions,
       loadingWork,
       refreshingWork,
       peers,

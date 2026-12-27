@@ -299,7 +299,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
       ...delegationTools(conversations, confirmations, deps),
       ...peers.tools,
       relatedWorkTool(conversations),
-      ...sessionTimerTools(conversations.timers),
+      ...sessionTimerTools(conversations),
       {
         name: assistantToolName(actAssistantBrowserOp.id),
         description:
@@ -372,6 +372,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     stopWhisper: whisper.stop,
     async start() {
       await Promise.all([analysisRelay.start(), breakdownRelay.start(), taskRelay.start()]);
+      conversations.timers.conditions.refresh();
       conversations.timers.timer.start();
       conversations.resumeOutbox();
     },

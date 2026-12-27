@@ -530,3 +530,24 @@ stateDiagram-v2
   finalized --> draft: reopen
 ```
 <!-- /fsm:workbenchReport -->
+
+## 20. 主会话一次性条件接续（61）
+
+达到条件只向原会话排队一次。由队列受理后才标为已唤醒。暂停、归档、取消、到期会撤回尚未发送的消息。恢复时重新读取原件，已唤醒后的具体工作仍按原业务规则审批和记录。
+
+<!-- fsm:conditionWait 由 pnpm gen:fsm-docs 生成，勿手改 -->
+```mermaid
+stateDiagram-v2
+  [*] --> pending
+  pending --> paused: pause
+  pending --> cancelled: cancel
+  pending --> expired: expire
+  pending --> woken: accept
+  paused --> pending: resume
+  paused --> cancelled: cancel
+  paused --> expired: expire
+  woken --> [*]
+  cancelled --> [*]
+  expired --> [*]
+```
+<!-- /fsm:conditionWait -->

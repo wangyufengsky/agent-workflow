@@ -232,6 +232,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.assistant.listSessionTimers': '查看会话定时',
   'op.assistant.updateSessionSchedule': '修改会话定时任务',
   'op.assistant.deleteSessionSchedule': '删除会话定时任务',
+  'op.assistant.updateConditionWait': '管理条件接续',
   'op.assistant.cancelSessionWait': '取消等待',
   'op.assistant.listCompactions': '查看上下文压缩记录',
   'op.assistant.compact': '压缩当前上下文',

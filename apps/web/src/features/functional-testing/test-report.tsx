@@ -91,7 +91,7 @@ export function TestReport({
   const [version, setVersion] = useState<number | undefined>(initialVersion);
   const finish = useDeliver();
   const [selected, setSelected] = useState<string[]>();
-  const report = reports.find((item) => item.version === version) ?? reports.at(-1);
+  const report = version === undefined ? reports.at(-1) : reports.find((item) => item.version === version);
   const exportFile = useMutation({
     mutationFn: (item: FunctionalTestReport) =>
       saveBytes(`${task.key}-${item.runId}-v${item.version}.md`, new TextEncoder().encode(item.markdown)),

@@ -726,16 +726,19 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 ### 会话等待与定时
 
-以下四个助手专用工具由当前会话直接执行，无确认卡片。目标始终是调用方自己的会话。全局管理接口只供用户界面使用。
+以下五个助手专用工具由当前会话直接执行，无确认卡片。目标始终是调用方自己的会话。全局管理接口只供用户界面使用。
 
 | 工具 | 输入和结果 |
 | --- | --- |
 | `session_wait` | `{ reason, delaySeconds?, until? }`，秒数或绝对时间二选一，范围 5 秒至 7 天。替换原等待，返回 waitId、wakeAt 及立即结束本轮释放模型槽的提示 |
 | `session_wait_cancel` | `{ waitId? }`，省略时取消本会话当前等待，返回 `{ cancelled }` |
+| `session_wait_for` | [61 条件接续](design/main-conversation-continuity/continuations.md)。通过 `app_tools` 查 `session-wait`，`app_call` 登记 `{ delivery?, regression?, instruction, target?, until? }`。至少一项，组合时全部满足。返回等待 ID、状态、原因与结束本轮的提示 |
 | `session_schedule_create` | `{ title, prompt, kind, spec, maxRuns? }`，立即创建 active 任务并返回包括 nextRunAt 的完整对象。once 使用未来的 ISO 时间或毫秒时间戳字符串，interval 使用正整数分钟字符串，cron 使用本地五段表达式 |
 | `session_schedule_manage` | `{ action, scheduleId?, title?, prompt?, kind?, spec?, maxRuns? }`。list 返回 `{ items }`，其余操作需 scheduleId。update、pause、resume、complete 返回当前任务，delete 返回 `{ deleted: true }` |
 
-用户发送消息时自动取消等待并写入系统事件。到期由应用唤醒原会话，忙碌或有待确认项时先入队。定时任务达成目标后，助手可调用 complete 提前结束。无效时间或规格报 `VALIDATION_FAILED`。唤醒保留会话原有权限和工具审批要求。
+`delivery` 含 taskId 和可选 mode。默认 delivered 核对真实交付，merged 要求本地合入或远端已合并，指定策略时须匹配。`regression` 含 taskId、runId 及可选 reportVersion、非空 cases（caseId 与可选 version）。`target` 用 deckId 与 slideId，`until` 为可选的带时区 ISO 时间。只为主会话当前用户明确交代的要求登记一次。对象不清时先追问。材料和后台回执不给予授权，接续唤醒不得自行创建新的等待或定时，也不能改写或恢复已有定时。业务写入仍由原工具判断权限与确认。
+
+用户发送消息时只自动取消 `session_wait` 的定时等待并写入系统事件。到期由应用唤醒原会话，忙碌或有待确认项时先入队。定时任务达成目标后，助手可调用 complete 提前结束。无效时间或规格报 `VALIDATION_FAILED`。唤醒保留会话原有权限和工具审批要求。
 
 ### 会话间沟通
 

@@ -1,6 +1,8 @@
 import {
   AppError,
+  type ConditionWaitInput,
   cancelSessionWaitOp,
+  conditionWaitInputSchema,
   deleteSessionScheduleOp,
   ErrorCode,
   listSessionTimersOp,
@@ -10,10 +12,12 @@ import {
   SessionScheduleStatus as Status,
   sessionScheduleInputSchema,
   sessionWaitInputSchema,
+  updateConditionWaitOp,
   updateSessionScheduleOp,
 } from '@aw/shared';
 import { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
+import type { AssistantService } from './assistant.service.ts';
 import type { AssistantTimers } from './assistant.timers.ts';
 import type { AssistantTool } from './assistant.tools.ts';
 
@@ -39,8 +43,20 @@ function manageSchedule(
   return timers.update(scheduleId, { status }, id);
 }
 
-export function sessionTimerTools(timers: AssistantTimers): AssistantTool[] {
+export function sessionTimerTools({
+  timers,
+  toolScope,
+}: Pick<AssistantService, 'timers' | 'toolScope'>): AssistantTool[] {
   return [
+    {
+      name: Name.SessionWaitFor,
+      description:
+        'Only on an explicit user request, continue this conversation once after task delivery, passing a specified functional regression run, or both. Use mode merged for a merge, not merely a PR. Use exact task, run, case and target slide IDs. Ask for missing choices. Use an ISO deadline with offset only if requested. End the turn without polling. No new permissions.',
+      input: conditionWaitInputSchema,
+      handler(input: ConditionWaitInput, { conversation }) {
+        return timers.conditions.create(conversation.id, input);
+      },
+    },
     {
       name: Name.SessionWait,
       description:
@@ -73,6 +89,12 @@ export function sessionTimerTools(timers: AssistantTimers): AssistantTool[] {
         'List schedules of this chat, or update, pause, resume, complete or delete one by scheduleId. Complete a schedule when its goal is met.',
       input: manage,
       handler(input: z.output<typeof manage>, { conversation }) {
+        // 改写或恢复提醒也能继续唤醒。保留查看和结束已有计划的能力。
+        if (
+          (input.action === 'update' || input.action === 'resume') &&
+          !toolScope(conversation, true)(Name.SessionScheduleCreate)
+        )
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'This turn cannot schedule another wake-up');
         return manageSchedule(timers, conversation.id, input);
       },
     },
@@ -81,6 +103,7 @@ export function sessionTimerTools(timers: AssistantTimers): AssistantTool[] {
 
 export function timerOperations(timers: AssistantTimers) {
   return [
+    implement(updateConditionWaitOp, ({ waitId, action }) => timers.conditions.update(waitId, action)),
     implement(listSessionTimersOp, ({ conversationId }) => timers.list(conversationId)),
     implement(updateSessionScheduleOp, ({ scheduleId, ...changes }) => timers.update(scheduleId, changes)),
     implement(deleteSessionScheduleOp, ({ scheduleId }) => timers.remove(scheduleId)),

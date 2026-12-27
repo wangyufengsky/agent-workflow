@@ -24,7 +24,7 @@ import {
 
 // 旧回执是纯文本。只给需区分投递时机的条目附上来源，绝不从模型正文推断唤醒原因。
 const notification = z.object({
-  kind: z.enum(['app', 'context', 'wait', 'schedule', 'peer', 'wake']),
+  kind: z.enum(['app', 'context', 'wait', 'schedule', 'peer', 'wake', 'condition']),
   sourceId: z.string().optional(),
   confirmationId: z.string().optional(),
   knowledge: z.object({ key: z.string(), cursor: z.string(), after: z.string().optional() }).optional(),
@@ -178,11 +178,11 @@ export function createAssistantRepo(db: DbExecutor) {
         .groupBy(outbox.conversationId)
         .all();
     },
-    pendingMessages(conversationId: string) {
+    pendingMessages(conversationId?: string) {
       return db
         .select({ id: outbox.id, text: outbox.text })
         .from(outbox)
-        .where(eq(outbox.conversationId, conversationId))
+        .where(conversationId !== undefined ? eq(outbox.conversationId, conversationId) : undefined)
         .orderBy(asc(outbox.id))
         .all()
         .map(readMessage);

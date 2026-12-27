@@ -23,15 +23,18 @@ import {
   workspaceToolsOp,
 } from '@aw/shared';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createFakeOpencode } from '../../../test/fakes/fake-opencode.ts';
 import { workspaceService } from '../../../test/fakes/workspace-mcp.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createTestRepo } from '../../../test/helpers/git.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
-import { DATABASE_FILE } from '../../core/db/database.ts';
+import { DATABASE_FILE, openDatabase } from '../../core/db/database.ts';
+import { checkoutIdentity } from '../git/index.ts';
 
 let t: TestApp;
-async function open(configEnv?: Record<string, string>) {
-  t = await createTestApp(configEnv ? { configEnv } : {});
+async function open() {
+  t = await createTestApp();
   const { project, repo } = await addProject(t);
   const { body } = await t.call(openDevelopmentConversationOp, {
     projectId: project.id,
@@ -44,8 +47,8 @@ afterEach(() => t.close());
 const view = async (id: string) => (await t.call(workspaceToolsOp, { id })).body.servers;
 const change = (id: string, action: 'enable' | 'disable' | 'reconnect' | 'inspect' = 'enable') =>
   t.call(changeWorkspaceMcpOp, { id, name: 'atlas', action });
-function server() {
-  const config = t.fake.integrations.mcp.atlas;
+function server(runtime = t.fake) {
+  const config = runtime.integrations.mcp.atlas;
   if (!config || !('type' in config) || config.type !== 'local') throw new Error('Expected local atlas fixture');
   return config;
 }
@@ -84,12 +87,37 @@ it('原始授权只在目录可信、已连接且原工具清单完整后绑定�
   expect(grantMigration).toBeGreaterThan(0);
   old.entries = old.entries.slice(0, grantMigration);
   await writeFile(journal, JSON.stringify(old));
-  const { id, directory, projectId } = await open({ AW_MIGRATIONS_DIR: previous });
-  const { dataDir, fake } = t;
-  await t.close();
+  // 先用当时的迁移建立真实旧库。只在升级后启动新版服务，不能让新版定时器读取旧表结构。
+  const dataDir = await mkdtemp(join(tmpdir(), 'aw-grants-upgrade-'));
   const filename = join(dataDir, DATABASE_FILE);
+  openDatabase(filename, previous).close();
+  const repo = await createTestRepo();
+  const directory = repo.path,
+    projectId = randomUUID(),
+    id = randomUUID(),
+    workspace = randomUUID();
+  const fake = createFakeOpencode();
   const raw = new DatabaseSync(filename);
   try {
+    raw
+      .prepare(`INSERT INTO projects(id,name,slug,repo_path,default_branch,created_at,updated_at)
+      VALUES (?,'旧项目','legacy',?,'main',1,1)`)
+      .run(projectId, directory);
+    raw
+      .prepare(`INSERT INTO assistant_workspaces(id,project_id,kind,directory,repo_path,branch,base_sha,original_paths,created_at,identity)
+      VALUES (?,?,'direct',?,?,'main',?,'[]',1,?)`)
+      .run(
+        workspace,
+        projectId,
+        directory,
+        directory,
+        await repo.git('rev-parse', 'HEAD'),
+        checkoutIdentity(directory),
+      );
+    raw
+      .prepare(`INSERT INTO assistant_conversations(id,title,project_id,workspace_id,agent_id,created_at,updated_at)
+      VALUES (?,'历史授权',?,?,'build',1,2)`)
+      .run(id, projectId, workspace);
     expect(
       raw
         .prepare('SELECT * FROM assistant_mcp_grants')
@@ -105,7 +133,7 @@ it('原始授权只在目录可信、已连接且原工具清单完整后绑定�
   await writeFile(join(directory, 'opencode.json'), '{}');
   await writeFile(join(directory, 'tools.json'), '["write"]');
   workspaceService(fake, 'atlas', '$file');
-  fake.integrations.mcp.atlas = { ...server(), environment: { SECRET: 'privateFixture' } };
+  fake.integrations.mcp.atlas = { ...server(fake), environment: { SECRET: 'privateFixture' } };
   t = await createTestApp({ dataDir, fake });
   const upgraded = new DatabaseSync(filename, { readOnly: true });
   try {

@@ -4,6 +4,7 @@ import {
   ASSISTANT_CONVERSATIONS_DIR,
   ASSISTANT_DIR,
   AssistantPage,
+  AssistantToolName,
   abortAssistantOp,
   askFromConversationOp,
   askKnowledgeOp,
@@ -11,14 +12,18 @@ import {
   confirmAssistantCallOp,
   createConversationOp,
   createDeckFromConversationOp,
+  DeliveryStrategy,
   deleteConversationOp,
   deleteDeckOp,
+  deleteSlideOp,
+  deliverTaskOp,
   EntityKind,
   ErrorCode,
   getDeckOp,
   getKnowledgeOp,
   listCollaborationsOp,
   listConfirmationsOp,
+  listSessionTimersOp,
   MCP_ASSISTANT_TOOL_PREFIX,
   ServerEventType,
   sendAssistantMessageOp,
@@ -32,8 +37,9 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import { runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
-import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
+import { addProject, taskInReview, workflowId } from '../../../test/helpers/tasks.ts';
 
 let t: TestApp;
 let id: string;
@@ -416,4 +422,30 @@ it.each([true, false])('排队时重读原页，换页后保留发言且不关�
       { kind: TranscriptEntryKind.Error, data: { code: ErrorCode.DeckSlideNotFound } },
     ]);
   }
+});
+
+it('离线待发期间目标页被删除，撤回接续并暂停，重连不再唤醒', async () => {
+  const deck = await outline();
+  const slide = deck.slides[1];
+  if (!slide) throw new Error('Missing target');
+  const task = await taskInReview(t, projectId, { 'refund.ts': 'export const fee=1;' });
+  const waiting = await runDeferredTool(
+    t,
+    id,
+    AssistantToolName.SessionWaitFor,
+    { delivery: { taskId: task.id }, target: { deckId: deck.id, slideId: slide.id }, instruction: '更新上线汇报' },
+    { text: '等修复交付后更新上线汇报' },
+  );
+  expect(waiting.isError).toBe(false);
+  const before = t.fake.prompts.length;
+  t.fake.crash();
+  const items = async () => (await t.call(listSessionTimersOp, { conversationId: id })).body.conditions;
+  expect((await t.call(deliverTaskOp, { id: task.id, strategy: DeliveryStrategy.Squash })).status).toBe(200);
+  expect(await items()).toMatchObject([{ status: 'pending', queued: true }]);
+  expect((await t.call(deleteSlideOp, { id: deck.id, slideId: slide.id })).status).toBe(200);
+  expect(await items()).toMatchObject([{ status: 'paused', reason: 'unavailable', queued: false }]);
+  t.fake.reconnect();
+  await t.app.services.assistant.flush(id);
+  await t.fake.settled();
+  expect(t.fake.prompts).toHaveLength(before);
 });
