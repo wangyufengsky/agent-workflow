@@ -13,21 +13,27 @@ import {
   ErrorCode,
   getGitReviewOp,
   getScheduleOp,
+  InboxKind,
   listCollaborationsOp,
   McpToolName,
+  OPENCODE_AGENT_NAME,
   PermissionMode,
+  resolveInboxOp,
+  reviseDesignOutlineOp,
   runScheduleOp,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   startGitReviewOp,
+  stopDesignOp,
   TranscriptEntryKind,
+  updateSettingsOp,
   type WorkReference,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { requestApproval, runAssistantTurn, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
-import { addProject, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
+import { addProject, inboxOpens, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
 
 it('五类工作只计原件，按发起消息往返并按具体位置引用，其他讨论不能据此读取', async () => {
   const t = await createTestApp();
@@ -190,3 +196,52 @@ it('五类工作只计原件，按发起消息往返并按具体位置引用，�
     await t.close();
   }
 });
+
+it.each([EntityKind.Design, EntityKind.Initiative])(
+  '%s 等待授权时相关工作和助手都能看到待处理请求，处理后清除',
+  async (kind) => {
+    const t = await createTestApp();
+    try {
+      const { project } = await addProject(t, { files: { 'src/refund.ts': 'export const fee=0;' } });
+      const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+      const items = async () => (await t.call(listCollaborationsOp, { id })).body.items;
+      const opened = inboxOpens(t, InboxKind.Permission);
+      const ask = script().requestPermission('bash', ['cksum src/refund.ts']);
+      let workId: string;
+      if (kind === EntityKind.Design) {
+        const create = await requestApproval(
+          t,
+          id,
+          createDesignOp,
+          { projectId: project.id, aiReviewEnabled: false },
+          { text: '生成退款设计' },
+        );
+        workId = (await create()).id;
+        t.fake.enqueue(ask.hang(), { agent: OPENCODE_AGENT_NAME.designer });
+        expect((await t.call(reviseDesignOutlineOp, { id: workId, instruction: '梳理退款流程' })).status).toBe(200);
+      } else {
+        await t.call(updateSettingsOp, { 'assistant.alwaysAllow': [createInitiativeOp.id] });
+        t.fake.enqueue(ask.text('暂停拆解'), { agent: OPENCODE_AGENT_NAME.code_reviewer });
+        const plan = await runDeferredTool(t, id, 'initiatives_create', {
+          projectId: project.id,
+          requirement: '梳理退款流程',
+          allowedWorkflows: ['unit_tests'],
+        });
+        expect(plan.isError).toBe(false);
+        workId = createInitiativeOp.output.parse(plan.body).id;
+      }
+      const { item } = await opened;
+      expect.soft(await items()).toMatchObject([{ id: workId, attemptId: item.attemptId, inboxIds: [item.id] }]);
+      const [listed] = await runAssistantTurn(t, id, script().callAppTool(AssistantToolName.ListRelatedWork, {}));
+      expect.soft(listed?.result).toMatchObject({ items: [{ id: workId, pending: 1 }] });
+      if (kind === EntityKind.Design) expect((await t.call(stopDesignOp, { id: workId })).status).toBe(200);
+      else {
+        expect((await t.call(resolveInboxOp, { id: item.id, response: { decision: 'reject' } })).status).toBe(200);
+        await t.fake.settled();
+      }
+      expect(await items()).toMatchObject([{ id: workId, attemptId: null, inboxIds: [] }]);
+    } finally {
+      await t.close();
+    }
+  },
+);

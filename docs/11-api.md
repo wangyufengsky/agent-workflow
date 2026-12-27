@@ -1030,7 +1030,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 - `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。
 - `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。旧对象没有首轮时 attemptId 为 null，状态为 failed，problem 分别为 KNOWLEDGE_NOT_STARTED、DECK_NOT_STARTED，不虚构执行或待办。问答列表保留原条目，turnCount 为 0，详情可由用户继续。两种旧记录直接请求停止均返回对应的 409。
 - `delegation` 含 childId、removed 和 queuePosition。queuePosition 有值就显示真实排队位置。已清理子对话仍保留父方的委派记录。
-- `git_review`、`design`、`initiative`、`batch`、`schedule` 含 projectId，设计允许为空。审查有专员调用时，按会话查询附带 `processSeq` 定位过程，只计一份报告。计划含 key、done 和 total。批次含 key、ended、succeeded、failed、review 和 total，已结束数包括取消。定时任务含可空的 nextRunAt。
+- `git_review`、`design`、`initiative`、`batch`、`schedule` 含 projectId，设计允许为空。审查、设计和需求计划的 `attemptId` 指向当前活动执行，无活动时为空。`inboxIds` 只含该执行仍开放的续作提问和权限请求。审查有专员调用时，按会话查询附带 `processSeq` 定位过程，只计一份报告。计划含 key、done 和 total。批次含 key、ended、succeeded、failed、review 和 total，已结束数包括取消。定时任务含可空的 nextRunAt。
 - `specialist` 仅在指定对话 id 时返回。助手调用图像处理员、文档处理员或数据库分析员时，每次调用对应一项。id 由会话 ID 和调用序号组成，seq 定位原工具记录，title 为角色名。执行中为 running，按回执标记 completed 或 failed。轮次结束仍无回执时为 aborted。摘要不含参数和输出，problem 为 null，inboxIds 为空。跨对话搜索不扫描每个会话的专员调用。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。

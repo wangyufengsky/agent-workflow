@@ -157,7 +157,7 @@ export function createInitiativesRepo(db: DbExecutor) {
     progress(ids: string[]) {
       const runs = initiativeRunsTable;
       const attemptsByPlan = db
-        .select({ id: runs.initiativeId, status: attempts.status })
+        .select({ id: runs.initiativeId, attemptId: runs.attemptId, status: attempts.status })
         .from(runs)
         .innerJoin(attempts, eq(attempts.id, runs.attemptId))
         .where(inArray(runs.initiativeId, ids))
@@ -195,7 +195,7 @@ export function createInitiativesRepo(db: DbExecutor) {
         .where(inArray(it.initiativeId, ids))
         .all();
       return {
-        latest: new Map(attemptsByPlan.map((r) => [r.id, r.status])),
+        latest: new Map(attemptsByPlan.map((r) => [r.id, r])),
         items: Map.groupBy(items, (item) => item.id),
       };
     },

@@ -56,6 +56,7 @@ export function businessItems(
         title: i.title,
         updatedAt: i.updatedAt,
         status: i.status,
+        attemptId: i.attemptId,
         done: i.doneCount,
         total: i.itemCount,
       });

@@ -274,7 +274,11 @@ export function createInitiativesService({
         phase: row.phase,
         done: isInitiativeItemDone(row, i.baseBranch),
       }));
-      return summary(i, items, progress.latest.get(i.id));
+      const run = progress.latest.get(i.id);
+      return {
+        ...summary(i, items, run?.status),
+        attemptId: run && !isTerminalState(attemptMachine, run.status) ? run.attemptId : null,
+      };
     });
   }
 
@@ -767,7 +771,7 @@ export function createInitiativesService({
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
-        items: summaries(page),
+        items: summaries(page).map(({ attemptId: _attemptId, ...row }) => row),
         nextCursor: rows.length > limit && last !== undefined ? String(last.seq) : null,
       };
     },

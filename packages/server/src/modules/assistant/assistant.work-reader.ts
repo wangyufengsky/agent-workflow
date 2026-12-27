@@ -72,9 +72,10 @@ export function createWorkReader(
     const taskIds = [...taskSources.keys()];
     const topicRows = repo.topics([...byKind.knowledge_conversation.keys()]);
     const { rows: deckRows, counts } = repo.decks([...byKind.deck.keys()]);
+    const withAttempt = items.filter((item) => 'attemptId' in item);
     const parts = repo.requests(
       taskIds,
-      [...topicRows, ...deckRows].map((row) => row.attemptId).filter((id) => id !== null),
+      [...topicRows, ...deckRows, ...withAttempt].map((row) => row.attemptId).filter((id) => id !== null),
     );
     const taskInbox = Map.groupBy(parts, (p) => p.taskId);
     const attemptInbox = Map.groupBy(parts, (p) => p.attemptId);
@@ -110,6 +111,8 @@ export function createWorkReader(
         });
       }
     }
+    // 只计审查、设计和计划当前执行的开放请求，和问答、制稿共用一次查询。
+    for (const item of withAttempt) item.inboxIds = requestsFor(item.attemptId);
     for (const row of topicRows) {
       const { id, title, projectId, status, error, attemptId, updatedAt, endedAt } = row;
       items.push({

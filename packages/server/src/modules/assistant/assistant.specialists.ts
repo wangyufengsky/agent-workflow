@@ -1,5 +1,6 @@
 import { BUILTIN_ROLES, BuiltinRoleKey } from '@aw/builtin';
 import {
+  ACTIVE_ATTEMPT_STATUSES,
   AssistantToolName,
   AssistantTurnStatus,
   AttemptStatus,
@@ -104,15 +105,15 @@ export function specialistHistory(file: string, conversationId: string) {
 // 审查本身就是工作。进度跟随独立执行，专员过程仍能从创建卡查看。
 export function reviewSummaries(db: DbExecutor, ids: string[]) {
   return reviewProgress(db, ids).map(
-    (review): Omit<Extract<CollaborationDTO, { kind: 'git_review' }>, 'conversationId' | 'seq'> => ({
+    (review): Omit<Extract<CollaborationDTO, { kind: 'git_review' }>, 'conversationId' | 'seq' | 'inboxIds'> => ({
       kind: EntityKind.GitReview,
       id: review.id,
+      attemptId: ACTIVE_ATTEMPT_STATUSES.includes(review.status) ? review.attemptId : null,
       projectId: review.projectId,
       title: `Git ${roleName(BuiltinRoleKey.Reviewer)} · ${review.project} · ${review.label}`,
       updatedAt: review.finishedAt ?? review.createdAt,
       status: reviewStatus[review.status],
       problem: review.problem,
-      inboxIds: [],
     }),
   );
 }

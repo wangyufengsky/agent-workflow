@@ -81,7 +81,7 @@ function statusOf(design: ProjectDesign, counts: SectionCounts, latest: ReturnTy
   });
 }
 
-function designStatuses(
+function designProgress(
   repo: DesignQueryDeps['repo'],
   attempts: DesignQueryDeps['attempts'],
   candidates: ProjectDesign[],
@@ -93,7 +93,11 @@ function designStatuses(
   return (design: ProjectDesign) => {
     const count = counts.get(design.id) ?? { totalSections: 0, doneSections: 0 };
     const run = runs.get(design.id);
-    return statusOf(design, count, run === undefined ? null : attemptOf(run, summaries));
+    const latest = run === undefined ? null : attemptOf(run, summaries);
+    return {
+      status: statusOf(design, count, latest),
+      attemptId: latest && ACTIVE_ATTEMPT_STATUSES.includes(latest.attempt.status) ? latest.attempt.id : null,
+    };
   };
 }
 
@@ -101,8 +105,8 @@ function designStatuses(
 export function createReadyDesignKnowledgeReader(repo: DesignQueryDeps['repo'], attempts: DesignQueryDeps['attempts']) {
   function readyDesigns(projectId: string) {
     const candidates = repo.listKnowledgeDesigns(projectId);
-    const status = designStatuses(repo, attempts, candidates);
-    return candidates.filter((design) => status(design) === DesignStatus.Ready);
+    const progress = designProgress(repo, attempts, candidates);
+    return candidates.filter((design) => progress(design).status === DesignStatus.Ready);
   }
 
   return {
@@ -128,12 +132,12 @@ export function createDesignQueries({ repo, projects, attempts, inbox, runs: des
   return {
     summariesOf(ids: string[]) {
       const designs = repo.byIds(ids);
-      const status = designStatuses(repo, attempts, designs);
+      const progress = designProgress(repo, attempts, designs);
       return designs.map((d) => ({
         id: d.id,
         title: d.title,
         projectId: d.projectId,
-        status: status(d),
+        ...progress(d),
         updatedAt: d.updatedAt,
       }));
     },
@@ -142,7 +146,8 @@ export function createDesignQueries({ repo, projects, attempts, inbox, runs: des
       if (designId !== undefined && repo.findDesign(designId)?.projectId !== projectId)
         throw new AppError(ErrorCode.NotFound, 'Project design not found');
       const designs = repo.projectDesigns(projectId, templateKey, designId);
-      return searchDesignPages(repo, designs, designStatuses(repo, attempts, designs), input);
+      const progress = designProgress(repo, attempts, designs);
+      return searchDesignPages(repo, designs, (design) => progress(design).status, input);
     },
     readProjectSection(projectId: string, input: ReadProjectDesignSectionInput) {
       return readProjectDesignPage(repo, projectId, input);
