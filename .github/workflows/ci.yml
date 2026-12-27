@@ -4,7 +4,7 @@
 # Day-to-day acceptance is the full local run on macOS. Tests that need the real opencode and a model (test:oc,
 # test:live, J10) are not run here: they stay on the developer's machine.
 #
-# 各平台覆盖 pnpm verify、pnpm e2e 和 pnpm e2e:smoke。普通浏览器 E2E 分成两片。
+# 各平台覆盖 pnpm verify、pnpm e2e 和 pnpm e2e:smoke。普通浏览器 E2E 分成三片。
 # Linux 和 Windows 另对集成测试分片。macOS 的验证、主题走查、Electron 冒烟及打包与普通浏览器用例并行。
 #
 # Inside a job, later steps run after a failed one, so a round shows every problem of that job; a failed step fails
@@ -83,12 +83,12 @@ jobs:
         run: pnpm test:int --shard=${{ matrix.shard }}/2
 
   e2e:
-    name: e2e (${{ matrix.os }}, ${{ matrix.shard }}/2)
+    name: e2e (${{ matrix.os }}, ${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022, macos-latest]
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -104,7 +104,7 @@ jobs:
       - name: pnpm e2e (all but J9)
         id: e2e
         shell: bash
-        run: pnpm e2e --grep-invert @walkthrough --shard=${{ matrix.shard }}/2
+        run: pnpm e2e --grep-invert @walkthrough --shard=${{ matrix.shard }}/3
       - name: Upload E2E traces
         if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         uses: actions/upload-artifact@v4

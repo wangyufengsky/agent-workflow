@@ -74,7 +74,7 @@ Electron `app.getPath('userData')`，目录名为产品名：
 | 差异 | 处理 |
 | --- | --- |
 | git 输出的路径用 `/`（`git rev-parse --show-toplevel`、`git worktree list` 输出 `C:/Users/...`），本机路径用 `\` | git 模块读取路径的两个入口（`readRepoRoot`、`listWorktrees`）经 `platform.fromGitPath()` 规范化为本机形式（Windows 上 `path.win32.normalize`，其他平台原样），之后与 `realpath` 得到的路径直接比较。传给 git 的路径用本机形式，git 接受 |
-| 路径大小写与 8.3 短名（`C:\Users\RUNNER~1`） | 存库的路径都来自 `realpath`（Windows 上返回长名与磁盘上的真实大小写）或 git 的输出；两者对同一目录一致。不做不区分大小写的比较 |
+| 路径大小写与 8.3 短名（`C:\Users\RUNNER~1`） | 项目目录用 `fs.promises.realpath`。环境检查、模块试运行及 Git 工作树回链的同步解析用 `realpathSync.native`，与 Git 返回的磁盘长名和实际大小写一致。仍核对登记、目录身份和原始提交。 |
 | 长路径（> 260 字符） | Node 的 fs 自动处理；Git for Windows 需要 `core.longpaths=true`。`runGit` 在 Windows 上固定加 `-c core.longpaths=true`（`platform.GIT_PLATFORM_ARGS`），不改用户的全局配置。Windows 本身的长路径开关（组策略 `LongPathsEnabled`）影响用户的构建工具，README 中说明 |
 | `core.autocrlf` | 不覆盖用户配置：任务 worktree 与用户主工作区的检出方式一致，提交内容由 git 规范化。本仓库自身加 `.gitattributes`（`* text=auto eol=lf`），否则 Windows 上 Biome 格式检查与状态机文档校验会因 CRLF 失败 |
 | `LC_ALL=C` | Git for Windows 用 gettext，同样遵守 `LC_ALL`，保留 |
@@ -247,7 +247,7 @@ Electron 44 默认把 `basic_text` 报告为不可用（`isEncryptionAvailable()
 
 main 的必需检查使用 GitHub Actions 的 `PR checks`，要求分支保持最新、讨论已解决，管理员也遵守，禁止强推和删除。不把其他仓库的检查名或手动全平台任务绑定为必需检查。保护配置是 GitHub 仓库设置，先在 PR 上验证所有任务通过、合并工作流，再启用。审批门槛独立于 CI，与 qq-agents main 的生效规则一致，不要求额外 PR 审批。
 
-自动运行有 10 个测试任务和 1 个汇总任务；原全平台手动 CI 有 31 个任务。自动检查保留 Linux 上完整的非模型验证，跨平台兼容与安装包仍由下述手动 CI 验证。
+自动运行有 10 个测试任务和 1 个汇总任务。全平台手动 CI 有 39 个任务。自动检查保留 Linux 上完整的非模型验证，跨平台兼容与安装包仍由下述手动 CI 验证。
 
 **全平台 CI（`.github/workflows/ci.yml`）**只在手动触发时运行（见下文「何时运行与当前的验收」）。平台为 Linux x64（`ubuntu-24.04`）、Linux arm64（`ubuntu-24.04-arm`）、macOS 与 Windows x64（`windows-2022`，D228）。各平台运行同一组检查与测试：`pnpm verify` 的各步骤（`check`、`test`、`test:int`、`build`）、浏览器 E2E `pnpm e2e`（FakeOpencode）、Electron 启动冒烟 `pnpm e2e:smoke`（J15：打包前的构建产物启动、后端握手、显示引导页、四项检测有结果；Linux 下用 `xvfb-run`）；两个 Linux 运行器另外各打本机架构的包，并把安装包（`release/*.AppImage`、`*.deb`）作为 artifact 上传。Windows 另打 NSIS x64，检查安装程序未签名、静默安装到含空格与中文的目录、执行安装副本的 `rg.exe --version`，然后用 `AW_E2E_EXECUTABLE_PATH` 指向安装后的 exe 重跑启动/退出冒烟；安装包上传 artifact。这些步骤不依赖真实模型。依赖安装（Node 24、pnpm 10.28、按锁文件哈希缓存的 pnpm store）由 `.github/actions/setup` 统一完成。
 
@@ -257,16 +257,18 @@ main 的必需检查使用 GitHub Actions 的 `PR checks`，要求分支保持�
 | --- | --- |
 | `check (os)` | `pnpm check`、`pnpm test` |
 | `test:int (os, i/2)` | `pnpm test:int --shard=i/2`（vitest 按文件分片） |
-| `e2e (os, i/2)` | `pnpm build`、拉取 `postgres:17.6`（J21 要用，没有镜像时跳过）后 `pnpm e2e --grep-invert @walkthrough --shard=i/2`（除 J9 外的浏览器 E2E，Playwright 按文件分片） |
+| `e2e (os, i/3)` | `pnpm build`、Linux 拉取 `postgres:17.6`（J21 要用，没有镜像时跳过）后 `pnpm e2e --grep-invert @walkthrough --shard=i/3`（除 J9 外的浏览器 E2E，Playwright 按文件分片） |
 | `e2e J9 (os, i/4)` | `pnpm build` 后 `pnpm e2e --grep @walkthrough --shard=i/4`：J9 每套主题一个用例，五套主题均分到四片 |
 | `package (os)` | `pnpm build`、Electron 启动冒烟（Linux 含 J42 的主密码一例）、Linux 带 Secret Service 的凭据存储（`dbus-run-session` 里解锁 gnome-keyring 后以 `AW_E2E_SECRET_SERVICE=1` 再跑 `credentials.electron.spec.ts`，D167）、`pnpm dist`、上传安装包 |
 
-macOS 有五个并行 job，各自保留 30 分钟上限。普通浏览器用例与 Linux 和 Windows 共用分片矩阵，避免与冒烟、打包共用同一时限。集成测试维持上面的数据库排除规则，两组浏览器测试按 `@walkthrough` 标签互补覆盖全部用例。
+手动 CI 的普通浏览器测试从两片改为三片。两片时 Windows 在第 225 个用例后达到 30 分钟上限，还有两个用例未执行（[运行记录](https://github.com/wangyufengsky/agent-workflow/actions/runs/52031347359/job/160878337224)）。自动 PR 检查仍用两片。
+
+macOS 有六个并行 job，各自保留 30 分钟上限。普通浏览器用例与 Linux 和 Windows 共用分片矩阵，避免与冒烟、打包共用同一时限。集成测试维持上面的数据库排除规则，两组浏览器测试按 `@walkthrough` 标签互补覆盖全部用例。
 
 | 作业 | 步骤 |
 | --- | --- |
 | `verify (macos-latest)` | `pnpm check`、`pnpm test`、`pnpm test:int`（排除数据库集成） |
-| `e2e (macos-latest, i/2)` | `pnpm build`、`pnpm e2e --grep-invert @walkthrough --shard=i/2`，两片合计覆盖 J9 以外的浏览器用例 |
+| `e2e (macos-latest, i/3)` | `pnpm build`、`pnpm e2e --grep-invert @walkthrough --shard=i/3`，三片合计覆盖 J9 以外的浏览器用例 |
 | `package (macos-latest)` | `pnpm build`、`pnpm e2e:smoke`、打包并上传 macOS arm64 DMG |
 | `e2e J9 (macos-latest)` | `pnpm build`、`pnpm e2e --grep @walkthrough`，覆盖所有主题 |
 
