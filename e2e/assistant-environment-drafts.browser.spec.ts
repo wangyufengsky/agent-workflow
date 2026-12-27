@@ -15,6 +15,7 @@ import { addFromMenu, createProject, patchSettings, pickWorkflow, queueAssistant
 
 for (const surface of ['主页', '侧栏']) {
   test(`${surface}保存工作环境中的角色，不发送原会话的草稿`, async ({ page, request, ownConversation }) => {
+    await page.clock.install({ time: new Date('2031-05-25T10:00:00') });
     const project = await createProject(request, null);
     const created = await request.post(`${API_BASE}/assistant/development/conversations`, {
       headers: AUTH,
@@ -63,8 +64,14 @@ for (const surface of ['主页', '侧栏']) {
       await description.fill('核对已退款的交易');
       await description.press('Enter');
       await expect(dialog).toContainText('核对已退款的交易');
+      // 关闭后立即回到草稿。下一帧恢复弹窗入口焦点时，不能抢走已选中的输入框。
+      await page.clock.pauseAt(new Date('2031-05-25T10:01:00'));
       await dialog.getByRole('button', { name: '关闭', exact: true }).click();
       await expect(dialog).toHaveCount(0);
+      await input.focus();
+      await page.clock.resume();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+      await expect(input).toBeFocused();
       const current = assistantConversationSchema.parse(await (await request.get(url, { headers: AUTH })).json());
       expect.soft(messages).toEqual([]);
       expect.soft(current.usage.turns).toBe(0);
@@ -78,7 +85,7 @@ for (const surface of ['主页', '侧栏']) {
       });
       expect(reply.ok()).toBe(true);
       const sent = page.waitForResponse((res) => res.url() === `${url}/messages` && res.request().method() === 'POST');
-      await input.press('ControlOrMeta+Enter');
+      await page.keyboard.press('ControlOrMeta+Enter');
       expect((await sent).ok()).toBe(true);
       await expect(page.getByText('收到，等你确认', { exact: true })).toBeVisible();
       await expect(input).toHaveValue('');
