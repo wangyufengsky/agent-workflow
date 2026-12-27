@@ -24,6 +24,7 @@ import {
   queueAssistantTurn,
   queueResearchTurn,
   queueTurn,
+  sendKnowledgeQuestion,
   TASK_RUN_TIMEOUT_MS,
 } from './helpers.ts';
 import { readyModuleDesign } from './ready-design-fixture.ts';
@@ -99,8 +100,7 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
     .getByRole('group', { name: '问答权限' })
     .getByRole('button', { name: /帮我批准/ })
     .click();
-  await page.getByLabel('向项目提问').fill('退款金额在哪里四舍五入？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '退款金额在哪里四舍五入？');
 
   await expect(page).toHaveURL(/\/knowledge\/[0-9a-f-]+/);
   await expect(page.getByRole('button', { name: '问答权限 · 帮我批准' })).toBeVisible();
@@ -172,8 +172,7 @@ test('J12 提问 → 研究过程 → 带引用的回答 → 点击引用看原�
   await queueResearchTurn(request, project, [
     answer('手续费 `fee` 先从金额中扣除 [1]。', [file('src/refund.ts', 2, 2)]),
   ]);
-  await page.getByLabel('向项目提问').fill('手续费在四舍五入之前还是之后扣？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '手续费在四舍五入之前还是之后扣？');
   const second = page.getByTestId('knowledge-turn').nth(1);
   await expect(second).toContainText('手续费 fee 先从金额中扣除');
   await expect(page.getByText(/将从 代码 · 文档 · 项目设计（1） 中查找依据/)).toBeVisible();
@@ -199,8 +198,7 @@ test('只选项目设计也可提问，并保存页面的显式选择', async ({
   const sources = page.getByRole('group', { name: '资料来源' });
   await sources.getByRole('checkbox', { name: '代码' }).uncheck();
   await sources.getByRole('checkbox', { name: '文档' }).uncheck();
-  await page.getByLabel('向项目提问').fill('这个项目有哪些已保存的设计？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '这个项目有哪些已保存的设计？');
   await expect(page.getByTestId('knowledge-turn')).toContainText('项目里暂无保存的设计。');
 
   const conversationId = new URL(page.url()).pathname.split('/').at(-1);
@@ -322,8 +320,7 @@ test('J14 回答流式出现：引用先待核对、提交通过后可点击；�
 
   await page.goto(`/knowledge?projectId=${project.id}`);
   await page.getByLabel('模型').selectOption({ label: 'Fake Model 2' });
-  await page.getByLabel('向项目提问').fill('退款金额怎样取整？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '退款金额怎样取整？');
 
   const turn = page.getByTestId('knowledge-turn').first();
   const draft = turn.getByTestId('answer-draft');
@@ -357,8 +354,7 @@ test('J14 回答流式出现：引用先待核对、提交通过后可点击；�
   await queueResearchTurn(request, project, [answer('手续费先扣 [1]。', [file('src/refund.ts', 2, 2)])]);
   await expect(page.getByLabel('模型')).toHaveValue('opencode/fake-model-2');
   await page.getByLabel('模型').selectOption({ label: 'Fake Model' });
-  await page.getByLabel('向项目提问').fill('手续费什么时候扣？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '手续费什么时候扣？');
   const second = page.getByTestId('knowledge-turn').nth(1);
   await expect(second.getByRole('button', { name: '引用 1' })).toBeVisible();
   await expect(second).toContainText('opencode/fake-model');
@@ -549,10 +545,7 @@ test('项目设计引用保留原摘录并打开改写后的章节', async ({ pa
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`/knowledge?projectId=${project.id}`);
-  await page.getByLabel('向项目提问').fill('设计中，退款金额如何确定？');
-  // 默认选择代码和文档，须等项目主目录可用后再用键盘发送。
-  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '设计中，退款金额如何确定？');
   await page.getByRole('button', { name: '引用 1' }).click();
   const panel = page.getByRole('complementary', { name: '引用原文' });
   await expect(panel).toContainText(excerpt);

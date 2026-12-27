@@ -8,12 +8,12 @@ function marker(file: string) {
 }
 
 function directory(base: string, path: string) {
-  return realpathSync(resolve(base, host.fromGitPath(path)));
+  return realpathSync.native(resolve(base, host.fromGitPath(path)));
 }
 
 function gitDirectory(root: string) {
   const path = join(root, '.git');
-  if (lstatSync(path).isDirectory()) return realpathSync(path);
+  if (lstatSync(path).isDirectory()) return realpathSync.native(path);
   const link = marker(path);
   return link.startsWith('gitdir: ') ? directory(root, link.slice('gitdir: '.length)) : undefined;
 }

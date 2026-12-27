@@ -7,6 +7,7 @@ import {
   patchSettings,
   queueResearchTurn,
   queueTurn,
+  sendKnowledgeQuestion,
   startTask,
   submitResult,
   TASK_RUN_TIMEOUT_MS,
@@ -124,8 +125,7 @@ test('J22 知识问答的研究过程：正在思考，停止后保留会话流'
     { type: 'hang' },
   ]);
   await page.goto(`/knowledge?projectId=${project.id}`);
-  await page.getByLabel('向项目提问').fill('退款金额在哪里四舍五入？');
-  await page.getByLabel('向项目提问').press('Enter');
+  await sendKnowledgeQuestion(page, '退款金额在哪里四舍五入？');
 
   const card = page.getByTestId('research-process');
   await expect(card.getByRole('button', { name: /研究过程/ })).toHaveAttribute('aria-expanded', 'true');

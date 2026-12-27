@@ -417,9 +417,14 @@ test('首发受理时目标已从侧栏删除，不迁走剩余输入', async ({
     await manage.focus();
     await manage.press('Enter');
     await group.getByRole('button', { name: '删除这个对话' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '删除这个对话' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: '删除这个对话' }).click();
+    // 确认框打开时侧栏也会被隐藏，只有关闭后才能确认对话已删除并重新编辑草稿。
+    await expect(dialog).toHaveCount(0);
     await expect(manage).toHaveCount(0);
     await input(page).fill('要继续编辑的内容');
+    await expect(input(page)).toHaveValue('要继续编辑的内容');
+    await expect(input(page)).toBeFocused();
   } finally {
     reply.release();
   }

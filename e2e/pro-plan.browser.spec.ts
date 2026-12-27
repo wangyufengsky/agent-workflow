@@ -165,6 +165,9 @@ test('版本比对计划可增补工作，不能删除或跳过负责交付的�
   await form.getByLabel('指令').fill('核对本次比较的两次提交和涉及的退款入口。');
   const save = editor.getByRole('button', { name: '保存修改' });
   await expect(save).toBeEnabled();
+  // 插入步骤后画布保留当前视角，右侧审查节点可能已移出可点击区域。
+  await editor.getByRole('button', { name: '适应画布' }).click();
+  await expect.poll(() => insideCanvas(page, 'step-review')).toBe(true);
   await editor.getByRole('button', { name: '删除「版本比对审查」' }).click();
   await expect(editor.getByTestId('plan-problems')).toContainText('请保留版本比对审查');
   await expect(save).toBeDisabled();

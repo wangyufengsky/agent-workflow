@@ -598,7 +598,8 @@ test('5A · 完整 PPT 主动删除后用搜索换页，再从助手侧栏重新
   ).toBeOK();
   const refs = await citeCurrentSlide(page, request, true);
   const held = await holdReply(page, `${url}/slides/${slide}`);
-  let refreshed: Promise<unknown>;
+  // 只等待被拦下的删除回执。广播已刷新文稿，命中缓存时不一定再发一次读取请求。
+  const deleted = page.waitForResponse(`${url}/slides/${slide}`);
   try {
     await page.getByRole('button', { name: '删除第 2 页' }).click();
     await held.received;
@@ -610,11 +611,11 @@ test('5A · 完整 PPT 主动删除后用搜索换页，再从助手侧栏重新
     await expect(page.getByTestId('slide-preview')).toContainText(title);
     await refs.getByRole('button', { name: /PPT ·/ }).click();
     await expect(page).toHaveURL(target.href);
-    refreshed = page.waitForResponse(url);
+    await expect(page.getByRole('main').getByText('正在加载…', { exact: true })).toBeVisible();
   } finally {
     held.release();
   }
-  await refreshed;
+  expect((await deleted).ok()).toBe(true);
   await expect(page.getByRole('main').getByRole('alert')).toContainText('这一页已删除');
   await expect(page).toHaveURL(target.href);
   await expect(page.getByTestId('slide-preview')).toHaveCount(0);

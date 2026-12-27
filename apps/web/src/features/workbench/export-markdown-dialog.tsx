@@ -16,6 +16,11 @@ type Props = {
   onToast(msg: string): void;
 };
 
+// 选中后字重改变可能多折一行。按更新后的高度露出完整文件名，保留用户的键盘焦点。
+function revealSelectedFile(button: HTMLButtonElement | null) {
+  button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
 export function ExportMarkdownDialog({ open, onOpenChange, onToast }: Props) {
   const preview = useQuery({ ...workbenchExportPreviewQuery, enabled: open });
   const exportMd = useExportMarkdown();
@@ -68,6 +73,7 @@ export function ExportMarkdownDialog({ open, onOpenChange, onToast }: Props) {
                   {files.map((f) => (
                     <button
                       key={f.path}
+                      ref={current?.path === f.path ? revealSelectedFile : undefined}
                       aria-pressed={current?.path === f.path}
                       type="button"
                       className={`${styles.treeBtn} ${current?.path === f.path ? styles.treeBtnActive : ''}`}

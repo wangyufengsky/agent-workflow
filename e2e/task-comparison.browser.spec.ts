@@ -134,7 +134,12 @@ test('固定两侧提交、编辑交易清单并按确认范围查看和筛选�
 
   const review = page.getByRole('table', { name: '确认交易表' });
   await expect(review).toBeVisible({ timeout: TASK_RUN_TIMEOUT_MS });
-  await page.getByTestId(`step-${ComparisonStep.Rules}`).click();
+  // 出现验收侧栏后画布变窄，先让待查看的规则节点回到可见范围。
+  const canvas = page.getByRole('region', { name: '任务进度画布' });
+  await canvas.getByRole('button', { name: '适应画布' }).click();
+  const rules = canvas.getByTestId(`step-${ComparisonStep.Rules}`);
+  await expect(rules).toBeInViewport({ ratio: 1 });
+  await rules.click();
   await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click();
   await expect(page.getByTestId('task-side').getByRole('link', { name: '完整详情' })).toBeVisible();
   await expect(page.getByRole('button', { name: '跳过', exact: true })).toHaveCount(0);

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getEnvironmentOp, toOperationRequest } from '@aw/shared';
 import { chromium, type ElectronApplication, _electron as electron, expect, type Page, test } from '@playwright/test';
 import { createRepo, MIN_WINDOW } from './helpers.ts';
 
@@ -122,9 +123,14 @@ function send(page: Page, method: string, path: string, body: unknown): Promise<
 async function open(userDataDir: string): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({ args: ['apps/desktop', `--user-data-dir=${userDataDir}`] });
   const page = await app.firstWindow();
-  // The opening animation is a data: page that a click skips (28 §5); then the app loads from the backend.
-  await page.mouse.click(10, 10);
-  await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 60_000 });
+  // 进入首页时环境检测可能还没完成。先等界面自己的检测响应，再检查解锁提示。
+  const { url } = toOperationRequest(getEnvironmentOp, {});
+  const [environment] = await Promise.all([
+    page.waitForResponse(`**${url}`),
+    page.mouse.click(10, 10),
+    expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: 60_000 }),
+  ]);
+  expect(environment.ok()).toBe(true);
   return { app, page };
 }
 
