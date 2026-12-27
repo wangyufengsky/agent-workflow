@@ -183,7 +183,7 @@ export const deferredAppTool = (name: string, args: Record<string, unknown>): Fa
   appTool(MCP_APP_CALL, { name, args });
 
 /** 问题框先于代码来源可用。等项目主目录加载完，再用 Enter 发送首问或续问。 */
-export async function sendKnowledgeQuestion(page: Page, question: string): Promise<void> {
+export async function sendKnowledgeQuestion(page: Page | Locator, question: string): Promise<void> {
   const input = page.getByLabel('向项目提问');
   await input.fill(question);
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();

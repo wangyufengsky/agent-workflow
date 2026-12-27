@@ -9,6 +9,7 @@ import {
   queueAssistantTurn,
   queueResearchTurn,
   queueTurn,
+  sendKnowledgeQuestion,
   startTask,
   submitResult,
   TASK_RUN_TIMEOUT_MS,
@@ -25,9 +26,7 @@ test('问答交接跨页返回原轮次和引用，新增问答继续同一会�
         args: { answer: a + ' [1]', citations: [{ type: 'file', path: 'package.json', start_line: 1, end_line: 1 }] },
       },
     ]);
-    const box = page.getByLabel('向项目提问');
-    await box.fill(q);
-    await box.press('Enter');
+    await sendKnowledgeQuestion(page.getByRole('main'), q);
     await expect(page.getByTestId('knowledge-turn').last()).toContainText(a);
   };
   await page.goto('/knowledge?projectId=' + project.id);

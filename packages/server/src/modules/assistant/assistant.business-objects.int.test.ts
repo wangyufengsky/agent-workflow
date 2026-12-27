@@ -27,7 +27,7 @@ import { expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { requestApproval, runAssistantTurn, runDeferredTool } from '../../../test/helpers/assistant-tools.ts';
-import { addProject, workflowId } from '../../../test/helpers/tasks.ts';
+import { addProject, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
 
 it('五类工作只计原件，按发起消息往返并按具体位置引用，其他讨论不能据此读取', async () => {
   const t = await createTestApp();
@@ -94,6 +94,8 @@ it('五类工作只计原件，按发起消息往返并按具体位置引用，�
       t.fake.enqueue(script().callTool(McpToolName.SubmitResult, { summary: '退款已复核' }), {
         title: `T-${n} · 代码审查`,
       });
+    // 两个独立流程会在工作树准备后才请求模型。先等它们实际进入待验收，再核对失效引用没有发出请求。
+    const batchReady = taskReaches(t, 'review');
     const batch = await (
       await requestApproval(
         t,
@@ -108,7 +110,10 @@ it('五类工作只计原件，按发起消息往返并按具体位置引用，�
         { text: '建批次' },
       )
     )();
+    expect((await batchReady).id).toBe(batch.items[0]?.task?.id);
+    const scheduledReady = taskReaches(t, 'review');
     const run = (await t.call(runScheduleOp, { id: schedule.id })).body.runs[0];
+    expect((await scheduledReady).id).toBe(run?.task?.id);
     await t.fake.settled();
     const item = plan.items[0],
       task = batch.items[0]?.task;
