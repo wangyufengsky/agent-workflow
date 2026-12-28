@@ -5,14 +5,17 @@ import {
   AssistantPage,
   AssistantTurnStatus,
   AttemptStatus,
+  abortAttemptOp,
   cancelAssistantCallOp,
   confirmAssistantCallOp,
   createConversationOp,
   DevelopmentWorkspaceKind,
   EntityKind,
+  ErrorCode,
   GitFindingStatus,
   GitReviewTarget,
   getGitReviewOp,
+  getProjectOp,
   InboxKind,
   listCollaborationsOp,
   listConfirmationsOp,
@@ -25,12 +28,15 @@ import {
   ServerEventType,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
+  setGitReviewPermissionModeOp,
+  startDebugAttemptOp,
   startGitReviewOp,
   stopGitReviewOp,
   TranscriptEntryKind,
   updateGitFindingStatusOp,
+  updateSettingsOp,
 } from '@aw/shared';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
@@ -163,6 +169,54 @@ it('原会话仍在处理时，审查结论等到本轮结束才送达', async (
   await t.fake.settled();
   expect(returns()).toHaveLength(1);
   expect(t.fake.permissionReplies.map((r) => r.reply)).toEqual(['once']);
+});
+
+it.each(['排队中', '创建原生会话时', '同步调低审查权限'])('启动前按原对话和审查的最新档位复核：%s', async (change) => {
+  const pending = await requestReview();
+  await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1 });
+  const directory = (await t.call(getProjectOp, { id: projectId })).body.repoPath;
+  t.fake.enqueue(script().hang());
+  const occupied = await t.call(startDebugAttemptOp, { directory, requirement: '占用唯一名额' });
+  const mode = (permissionMode: PermissionMode) => t.call(setConversationPermissionModeOp, { id, permissionMode });
+  expect((await mode(PermissionMode.Full)).status).toBe(200);
+  const result = (await t.call(confirmAssistantCallOp, { id: pending })).body.result;
+  if (!result?.ok) throw new Error('Missing queued review');
+  const review = startGitReviewOp.output.parse(result.output);
+  expect(review).toMatchObject({ status: AttemptStatus.Queued, permissionMode: PermissionMode.Full });
+  if (change === '创建原生会话时') {
+    const create = t.fake.createSession.bind(t.fake);
+    vi.spyOn(t.fake, 'createSession').mockImplementation(async (input) => {
+      const session = await create(input);
+      if (input.agent === reviewer.agent) expect((await mode(PermissionMode.Ask)).status).toBe(200);
+      return session;
+    });
+  } else {
+    expect((await mode(PermissionMode.Ask)).status).toBe(200);
+    if (change === '同步调低审查权限')
+      expect(
+        (await t.call(setGitReviewPermissionModeOp, { reviewId: review.id, permissionMode: PermissionMode.Ask }))
+          .status,
+      ).toBe(200);
+  }
+  const finished = waitForEvent(
+    t.app.events,
+    ServerEventType.AttemptUpdated,
+    ({ attempt }) =>
+      attempt.id === review.attemptId &&
+      (attempt.status === AttemptStatus.Failed || attempt.status === AttemptStatus.Succeeded),
+  );
+  t.fake.enqueue(script().callTool(McpToolName.SubmitFindings, { summary: '核对完成', findings: [] }), reviewer);
+  await t.call(abortAttemptOp, { id: occupied.body.id });
+  const { attempt } = await finished;
+  await t.fake.settled();
+  if (change === '同步调低审查权限') {
+    expect(attempt.status).toBe(AttemptStatus.Succeeded);
+  } else {
+    expect(attempt.error?.code).toBe(ErrorCode.McpToolNotAllowed);
+    const session = t.fake.sessions.find((s) => s.agent === reviewer.agent);
+    expect(Boolean(session)).toBe(change === '创建原生会话时');
+    expect(t.fake.prompts.some((p) => p.sessionId === session?.id)).toBe(false);
+  }
 });
 
 it('审批请求和取消不计作专员。确认后跟随审查本身，主会话结束不停止审查', async () => {

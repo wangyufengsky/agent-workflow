@@ -237,9 +237,13 @@ export function createCheckoutApprovals(
         const parsed = impl.contract.input.parse(raw);
         const revalidate = async (phase?: 'launch', requiredMode?: PermissionMode) => {
           if (phase !== 'launch') lifetime?.throwIfAborted();
-          const current = conversations.verifyOperation(id, impl.contract);
-          if (requiredMode && !withinMode(current.permissionMode, requiredMode))
-            throw new AppError(ErrorCode.McpToolNotAllowed, 'Specialist permissions exceed the current conversation');
+          const verify = () => {
+            const current = conversations.verifyOperation(id, impl.contract);
+            if (requiredMode && !withinMode(current.permissionMode, requiredMode))
+              throw new AppError(ErrorCode.McpToolNotAllowed, 'Specialist permissions exceed the current conversation');
+            return current;
+          };
+          const current = verify();
           if (!expected) return;
           const actual = await capture(current, impl.contract, parsed);
           // 专员读取现场和未提交审查都以启动时的工作树为准。允许同分支继续提交，
@@ -268,7 +272,7 @@ export function createCheckoutApprovals(
               { id: expected.target.projectId },
             );
           if (phase !== 'launch') lifetime?.throwIfAborted();
-          conversations.verifyOperation(id, impl.contract);
+          verify();
         };
         if (source) await revalidate();
         // 确认可能晚于申请，审查只继承实际启动时会话的档位，不采纳模型或旧确认卡的权限值。

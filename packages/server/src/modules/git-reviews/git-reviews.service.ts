@@ -223,8 +223,9 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
             roleId: reviewer.id,
             directory,
             beforeLaunch: async () => {
-              await execution?.revalidate('launch');
               await resolveReviewCheckout(deps.resolveCheckout, review, directory, 'dispatch');
+              // 排队、创建原生会话期间双方都可以切档，首条消息派发前必须按保存的档位复核。
+              await execution?.revalidate('launch', mustFind(review.id).permissionMode);
             },
             title: `${SESSION_TITLE_PREFIX} · ${project.name} · ${review.label}`,
             model: reviewer.model ?? settings.get('ai.defaultModel'),
