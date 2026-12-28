@@ -115,7 +115,13 @@ import type { AssistantMemory } from './assistant.memory.ts';
 import { createConversationFiles, type OutputWatch } from './assistant.output-files.ts';
 import { AssistantPermissions, type PermissionTurn } from './assistant.permissions.ts';
 import { renderTurnPrompt, turnReferences } from './assistant.prompt.ts';
-import { interruptedTodoContext, recoveryContext, requestsResume } from './assistant.recovery-context.ts';
+import {
+  interruptedTodoContext,
+  recoveryContext,
+  redactSessionText,
+  requestsResume,
+  visibleAssistantMessages,
+} from './assistant.recovery-context.ts';
 import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch, isBusinessCreation } from './assistant.search.ts';
 import { prepareHandoffs } from './assistant.source-context.ts';
@@ -131,7 +137,13 @@ import { createAssistantUsage } from './assistant.usage.ts';
 import { createWorkReader, resolveWorkReferences } from './assistant.work-reader.ts';
 import type { WorkspacePermissions } from './assistant.workspace-mcp.ts';
 import { createDevelopment } from './assistant.workspaces.ts';
-import { confirmationSource, confirmedUserSource, readAssistantHistory, sourceTodo } from './assistant-history.ts';
+import {
+  confirmationSource,
+  confirmedUserSource,
+  readAssistantHistory,
+  readDiscussionEntries,
+  sourceTodo,
+} from './assistant-history.ts';
 export type AssistantServiceDeps = BusinessDeps & {
   prompts: Prompts;
   preloadGuide(c: Conversation, name: string, bytes: number): string;
@@ -2351,6 +2363,30 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
     history(id: string, before?: number) {
       return readAssistantHistory(transcriptFile(get(id)), before);
+    },
+
+    dailyDiscussion(id: string, projectId: string | null, startMs: number, endMs: number) {
+      const c = repo.findConversation(id);
+      // 统计 Git 期间用户可能已归档、删除会话或更换项目。
+      if (!c || c.archived || c.projectId !== projectId) return;
+      const entries = readDiscussionEntries(transcriptFile(c), startMs, endMs, history.effective(c));
+      const messages = visibleAssistantMessages(entries).map(({ role, text }) => ({
+        role,
+        text: redactSessionText(text),
+      }));
+      const job = jobFor(db, id);
+      // 主动回传后收尾可能只有“已发送”。只取该子会话在当天实际交付的结论。
+      const finishedToday = job?.finishedAt != null && job.finishedAt >= startMs && job.finishedAt <= endMs;
+      const result =
+        finishedToday && job.outcome === AssistantTurnStatus.Completed && job.result
+          ? redactSessionText(job.result)
+          : undefined;
+      return {
+        title: redactSessionText(c.title),
+        messages,
+        ...(job && { parentId: job.parentId }),
+        ...(finishedToday && { outcome: job.outcome, result }),
+      };
     },
 
     transcript(id: string, afterSeq: number): TranscriptPage {

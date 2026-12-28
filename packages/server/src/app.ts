@@ -1103,7 +1103,14 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     projects: projects.service,
     settings: settings.service,
     events,
-    aiRunner: createWorkbenchAiRunner({ opencode, sessions, clock, settings: settings.service }),
+    aiRunner: createWorkbenchAiRunner({
+      opencode,
+      sessions,
+      clock,
+      settings: settings.service,
+      timeZone,
+      readDiscussion: (id, projectId, start, end) => assistant.service.dailyDiscussion(id, projectId, start, end),
+    }),
   });
   server.addHook('preClose', async () => {
     workbench.scheduler.stop();

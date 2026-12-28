@@ -13,12 +13,11 @@ import {
 } from '@aw/shared';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { redact } from '../browser/index.ts';
 import { projectsTable as projects } from '../projects/index.ts';
 import { mayCall } from './assistant.capabilities.ts';
 import { assistantSessionMessages as messages } from './assistant.collaboration.table.ts';
 import { sessionCallKey } from './assistant.collaboration-scope.ts';
-import { visibleAssistantMessages } from './assistant.recovery-context.ts';
+import { redactSessionText as visible, visibleAssistantMessages } from './assistant.recovery-context.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { assistantConversationsTable as chats } from './assistant.table.ts';
 import type { AssistantTool, AssistantToolContext } from './assistant.tools.ts';
@@ -35,13 +34,6 @@ const readInput = z.strictObject({
   limit: z.int().positive().max(SESSION_READ_LIMIT).default(5),
 });
 const sendInput = z.strictObject({ targetSessionId: key, message: key, expectReply: z.boolean().default(false) });
-
-function visible(text: string) {
-  return redact(text).replace(
-    /\b(?:sk-[\w-]{8,}|gh[pousr]_[\w-]{8,}|github_pat_[\w-]{8,}|AKIA[A-Z0-9]{16})/g,
-    '[redacted]',
-  );
-}
 
 type Deps = Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'attachments'>;
 

@@ -273,7 +273,9 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
         saved = repo.updateReport(id, {
           ...data,
           trigger,
-          sourceConversationId,
+          // 触发方式只描述本次操作。重整日报时沿用原请求的来源，除非另一个主会话接手。
+          sourceConversationId:
+            sourceConversationId ?? (current.kind === WorkbenchReportKind.Daily ? current.sourceConversationId : null),
           manuallyEdited: current.manuallyEdited || data.manuallyEdited,
           updatedAt: nextUpdate(current),
         });
@@ -308,7 +310,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
   }
 
   async function generate(evidence: ReportEvidence, trigger: WorkbenchReportTrigger) {
-    const output = await deps.aiRunner(evidence);
+    const output = await deps.aiRunner(evidence, trigger);
     return writeDraft(prepareReport(evidence, output), trigger, null);
   }
 
