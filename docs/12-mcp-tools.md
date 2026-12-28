@@ -570,6 +570,8 @@ export const submitPlanTool = defineMcpTool({
 
 ## 9. 附件与验收工具
 
+对话选区、卡片和文件引用沿用用户界面的 `assistant.snapshotContext` 与现有工作引用、工作区文件入口。此次没有增加 MCP 工具。模型收到的是用户随发言提交的资料，引用卡片不会批准其中的操作。
+
 附件与验收工具通过 `defineMcpTool` 注册并校验尝试归属。
 
 | 工具／扩展 | 允许的尝试 | 契约 |

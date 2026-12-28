@@ -178,6 +178,11 @@ test('子会话内含失败的探索卡默认收起，回复和刷新后仍停�
   const failed = group.getByText('读取文件 · 失败');
   await expect(failed).toBeHidden();
   await capture(page, 'session-tools');
+  await summary.getByRole('button', { name: '引用卡片' }).click();
+  await expect(failed).toBeHidden();
+  const quote = page.getByRole('button', { name: '查看 引用卡片.txt' });
+  await expect(quote).toContainText('1 个失败');
+  await page.getByRole('button', { name: '移除 引用卡片.txt' }).click();
   await summary.click();
   await expect(failed).toBeVisible();
   await expect(page).toHaveURL((url) => url.searchParams.get('conversation') === childId);
@@ -204,6 +209,12 @@ test('跨项目写入的确认卡展示目标仓库，取消不创建子会话',
   await expect(card).toContainText(previous.repoPath);
   await expect(card).not.toContainText(current.repoPath);
   await expect(card).toContainText('独立工作区');
+  await card.getByRole('button', { name: '引用卡片' }).click();
+  const citation = page.getByRole('button', { name: '查看 引用卡片.txt' });
+  await expect(citation).toContainText('完善错误码说明');
+  await expect(citation).not.toContainText(previous.repoPath);
+  await expect(card).toContainText('等待确认');
+  await page.getByRole('button', { name: '移除 引用卡片.txt' }).click();
   await card.getByRole('button', { name: '取消', exact: true }).click();
   await expect(card).toContainText('已取消');
   await expect(page.getByTestId('home-messages').getByRole('link', { name: /发给 ·/ })).toHaveCount(0);

@@ -32,7 +32,7 @@ export const snapshotAssistantContextOp = defineOperationContract({
   ...common,
   id: 'assistant.snapshotContext',
   title: 'op.assistant.snapshotContext',
-  description: 'Save explicitly selected text or current task details as an immutable text attachment',
+  description: 'Save selected text, task details or a conversation file as a draft attachment',
   input: snapshotAssistantContextRequestSchema,
   output: attachmentSchema,
   risk: OperationRisk.Write,

@@ -34,7 +34,7 @@ export function useContextAttachments(draft: AttachmentDraft) {
     taskId !== undefined;
 
   function add(source: SnapshotAssistantContextRequest['source'], name: string) {
-    draft.addSnapshot(name, () => callOperation(snapshotAssistantContextOp, { source }), setPreview);
+    draft.addSnapshot(name, () => callOperation(snapshotAssistantContextOp, { source }), { onReady: setPreview });
   }
 
   const items: AddMenuItem[] = [

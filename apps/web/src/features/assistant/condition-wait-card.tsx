@@ -5,6 +5,7 @@ import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { CONDITION_COPY as C, TIMER_COPY as T } from '../../copy/session-timers.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import { locateMessage } from './reading-position.ts';
 import styles from './session-timers.module.css';
 import { useTimerMutation } from './session-timers.queries.ts';
@@ -34,6 +35,14 @@ export function ConditionWaitCard({
         <span className="hint" role="status">
           {item.queued ? C.queued : C.status[status]}
         </span>
+        {!drawer && (
+          <QuoteButton
+            citation={{
+              kind: 'card',
+              text: [C.title, item.queued ? C.queued : C.status[status], request.instruction].join('\n'),
+            }}
+          />
+        )}
       </div>
       <p className={styles.prompt}>{request.instruction}</p>
       {delivery && (

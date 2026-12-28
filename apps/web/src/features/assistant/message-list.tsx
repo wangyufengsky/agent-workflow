@@ -58,6 +58,7 @@ import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
+import { QuoteButton } from './conversation-references.tsx';
 import { DelegationSource } from './delegations.tsx';
 import { ProposalSummary } from './direct-development.tsx';
 import { ElapsedSeconds } from './elapsed-seconds.tsx';
@@ -71,6 +72,7 @@ import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
 import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
+import { SelectionQuote } from './selection-quote.tsx';
 import { useSessionTimers } from './session-timers.queries.ts';
 import { type TodoSnapshot, todoCounts, todoSnapshots } from './todo-list.ts';
 import { TodoCard } from './todo-list.tsx';
@@ -138,6 +140,18 @@ function PermissionCard({
         <span className={cards.cardHeading}>
           <span className={cards.cardTitle}>{C.permissionTitle}</span>
         </span>
+        <QuoteButton
+          citation={{
+            kind: 'card',
+            text: [
+              C.permissionTitle,
+              open.reason,
+              open.bashGrant?.command ?? ATTEMPT_COPY.permission(permission, patterns.join(' ')),
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          }}
+        />
       </header>
       {open.reason && <p>{open.reason}</p>}
       {permission === SKILL_PERMISSION && <p className="hint">{C.skillPermissionNotice}</p>}
@@ -230,7 +244,7 @@ function DelegatedTurn({ id, jobs }: { id: string; jobs: Extract<CollaborationDT
                 <span className={styles.jobState}>{label}</span>
               )}
             </button>
-            <WorkMenu item={job} />
+            <WorkMenu card item={job} />
           </li>
         ))}
       </ul>
@@ -742,6 +756,7 @@ function Stream({
           />
         )}
       </div>
+      <SelectionQuote feed={stick.ref} />
       <TurnMinimap entries={entries} feedRef={stick.ref} onJump={stick.onScroll} />
       {!stick.following && <LatestButton unseen={stick.unseen} onClick={stick.toLatest} />}
     </>

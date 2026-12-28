@@ -24,6 +24,7 @@ import { ExcelRunDetails } from '../excel/excel-run-details.tsx';
 import { assistantFilePreviewQuery, assistantFilesQuery, fetchAssistantFile } from './assistant.queries.ts';
 import cards from './cards.module.css';
 import { FileLink } from './conversation-links.tsx';
+import { QuoteButton } from './conversation-references.tsx';
 import { fileDisplay, officeKind, VISIBLE_FILES } from './file-display.ts';
 import { generated, portablePath } from './file-scope.ts';
 import { useVisitWorkOwner } from './work-navigation.ts';
@@ -107,6 +108,7 @@ function FileCard({
             <span className={`${cards.eyebrow} ellipsis`}>{portablePath(path).slice(0, -name.length)}</span>
           )}
         </div>
+        {file && <QuoteButton citation={{ kind: 'file', root: generated, path }} />}
       </div>
       {excel && <ExcelRunDetails excel={excel} projectId={projectId} />}
       {lost && lost.length > 0 && <p className="hint">{C.file.lost(lost)}</p>}

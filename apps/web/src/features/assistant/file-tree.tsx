@@ -1,16 +1,15 @@
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
+import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { assistantFilesQuery } from './assistant.queries.ts';
-import { type FileRoot, generatedEntries, parents, treeKey } from './file-scope.ts';
+import { draggableFile, QuoteButton } from './conversation-references.tsx';
+import { type FileRoot, generatedEntries, parents, rootLabel, treeKey } from './file-scope.ts';
 import s from './workspace.module.css';
 import { directoryQuery, openWorkspaceTab, updateWorkbench, useWorkbench } from './workspace-state.ts';
 
-function rootLabel(root: FileRoot) {
-  return 'source' in root ? C.generated : 'projectId' in root ? C.projectFiles : C.workspaceFiles;
-}
 type Props = { id: string; root: FileRoot; selected?: string; q?: string };
 type Branch = Props & { path: string; tree: string[]; expand: (next: string[]) => void };
 
@@ -61,20 +60,30 @@ function Entries({
         const active = selected === item.path;
         return (
           <li key={key}>
-            <button
-              type="button"
-              title={item.path}
-              aria-current={active || undefined}
-              ref={active || (!selected && locate === key) ? highlight : undefined}
-              aria-expanded={item.directory ? opened : undefined}
-              onClick={() => {
-                if (item.directory) expand(opened ? tree.filter((p) => p !== key) : [...tree, key]);
-                else openWorkspaceTab(id, { kind: 'file', ...root, path: item.path });
-              }}
-            >
-              {item.directory && <span aria-hidden="true">{opened ? '▾ ' : '▸ '}</span>}
-              {q ? item.path : item.path.split('/').at(-1)}
-            </button>
+            <div className={s.fileRow}>
+              <button
+                type="button"
+                title={item.path}
+                {...(!item.directory && draggableFile(id, root, item.path))}
+                aria-current={active || undefined}
+                ref={active || (!selected && locate === key) ? highlight : undefined}
+                aria-expanded={item.directory ? opened : undefined}
+                onClick={() => {
+                  if (item.directory) expand(opened ? tree.filter((p) => p !== key) : [...tree, key]);
+                  else openWorkspaceTab(id, { kind: 'file', ...root, path: item.path });
+                }}
+              >
+                {item.directory && <span aria-hidden="true">{opened ? '▾ ' : '▸ '}</span>}
+                {q ? item.path : item.path.split('/').at(-1)}
+              </button>
+              {!item.directory && (
+                <QuoteButton
+                  className={s.quoteFile}
+                  label={ASSISTANT_COPY.context.quoteFile(item.path)}
+                  citation={{ kind: 'file', root, path: item.path }}
+                />
+              )}
+            </div>
             {item.directory && opened && <Directory {...props} path={item.path} />}
           </li>
         );

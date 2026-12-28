@@ -22,6 +22,7 @@ import {
   ServerEventType,
   sendAssistantMessageOp,
   setExcelVisibilityOp,
+  snapshotAssistantContextOp,
   type TranscriptPage,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,6 +64,37 @@ async function say(id: string, text: string, attachmentIds?: string[]) {
 const toolResults = (name: string) =>
   t.fake.toolCalls.filter((c) => c.name === MCP_APP_CALL && c.requestedName === name);
 const salesXlsx = () => readFile(new URL('../../../test/fixtures/office/sales.libreoffice.xlsx', import.meta.url));
+it('工作区引用表格时只解析当前工作树里的文件，保留来源，其他会话不能发送', async () => {
+  const { project, repo } = await addProject(t);
+  const { id, workspace } = (await t.call(openDevelopmentConversationOp, { projectId: project.id, kind: 'isolated' }))
+    .body;
+  if (!workspace) throw new Error('Expected an isolated workspace');
+  const path = '核对.xlsx';
+  await writeFile(join(repo.path, path), '主目录同名文本');
+  await writeFile(join(workspace.directory, path), await salesXlsx());
+  const source = { kind: 'workspaceFile' as const, id, workspaceId: workspace.id, path };
+  const captured = await t.call(snapshotAssistantContextOp, { source });
+  expect(captured.status).toBe(201);
+  expect(captured.body).toMatchObject({
+    format: 'xlsx',
+    origin: { projectId: project.id, workspaceId: workspace.id, path },
+  });
+  await writeFile(join(workspace.directory, path), '实际内容已改为文本，须通过带版本的引用发送');
+  const changed = await t.call(snapshotAssistantContextOp, { source });
+  expect(changed.body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
+  const other = (await t.call(createConversationOp, {})).body;
+  const mismatch = await t.call(snapshotAssistantContextOp, { source: { ...source, id: other.id } });
+  expect(mismatch.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  const rejected = await t.call(sendAssistantMessageOp, {
+    id: other.id,
+    attachmentIds: [captured.body.id],
+    text: '检查',
+    context: HOME,
+  });
+  expect(rejected.body).toMatchObject({ error: { code: ErrorCode.AssistantWorkspaceUnavailable } });
+  expect(t.fake.prompts).toHaveLength(0);
+});
+
 it('续接估算期间草稿表格的可见范围变化，保留草稿，重新发送只带当前范围', async () => {
   const source = (await t.call(createConversationOp, {})).body;
   await say(source.id, '核对销售数据');
@@ -140,6 +172,14 @@ describe('助手生成 Word 与 Excel（39 §7.2）', () => {
     expect((await t.call(listAssistantFilesOp, { id })).body.items.map((f) => f.path).sort()).toEqual(
       [ordinary.path, restricted.path].sort(),
     );
+    const quote = async (path: string) =>
+      t.call(snapshotAssistantContextOp, { source: { kind: 'conversationFile', id, path } });
+    expect((await quote(ordinary.path)).body.format).toBe('xlsx');
+    const local = await quote(restricted.path);
+    expect(local.body.format).toBe('text');
+    const attachment = await t.request({ method: 'GET', url: `/attachments/${local.body.id}/content` });
+    expect(attachment.body).toContain(restricted.path);
+    expect(attachment.body).not.toContain(restricted.absolutePath);
     expect(() => assistant.newFile(id, restricted.path)).toThrow(
       expect.objectContaining({ code: ErrorCode.ValidationFailed }),
     );

@@ -17,6 +17,9 @@
   background: var(--fill-1);
   font-size: var(--fs-sm);
 }
+.cardHead button {
+  margin-inline-start: auto;
+}
 
 .cardTitle {
   display: inline-flex;

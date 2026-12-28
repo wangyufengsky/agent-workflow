@@ -133,6 +133,30 @@ fieldset.tools {
   margin-left: var(--s-3);
   border-left: 1px solid var(--hairline);
 }
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+.fileRow > button[draggable] {
+  min-width: 0;
+  cursor: grab;
+}
+.fileRow > button[draggable]:active {
+  cursor: grabbing;
+}
+.fileRow button.quoteFile {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+@media (hover: hover) {
+  .fileRow:not(:hover, :focus-within) .quoteFile {
+    opacity: 0;
+  }
+}
 .tree button,
 .list button,
 .suggestions button,

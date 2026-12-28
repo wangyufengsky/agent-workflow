@@ -502,9 +502,13 @@ export function createAttachmentsService({
       );
     },
     /** A snapshot of a project file (30 §2.1): later changes to the file do not change it. */
-    async snapshotProjectFile({ projectId, taskId, path, lines }: SnapshotProjectFileRequest): Promise<AttachmentDTO> {
-      const source = rootOf(projectId, taskId);
-      const file = await locateRepoFile(source.path, path);
+    async snapshotProjectFile(
+      { projectId, taskId, path, lines }: SnapshotProjectFileRequest,
+      workspace?: { workspaceId: string; file: { real: string; relativePath: string } },
+    ): Promise<AttachmentDTO> {
+      // 工作区实路径只能由会话模块在仓库锁内提供，绝不从请求体读取。
+      const source = workspace ?? rootOf(projectId, taskId);
+      const file = 'file' in source ? source.file : await locateRepoFile(source.path, path);
       if (typeof file === 'string') {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, `${path} cannot be read`, { path, reason: file });
       }
@@ -512,24 +516,31 @@ export function createAttachmentsService({
         throw tooLarge(AttachmentLimit.Bytes, OFFICE_ATTACHMENT_BYTES_MAX);
       }
       const bytes = await readFile(file.real);
-      source.revalidate?.();
+      if ('revalidate' in source) source.revalidate?.();
+      const origin = {
+        projectId,
+        ...(workspace && { workspaceId: workspace.workspaceId }),
+        taskId: taskId ?? null,
+        path: file.relativePath,
+        lines: lines ?? null,
+        readAt: clock.now(),
+      };
       const image = imageFormat(bytes);
       if (image !== undefined) {
         if (bytes.length > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
         if (lines !== undefined) {
           throw new AppError(ErrorCode.ValidationFailed, 'Attach an image whole, without a line range');
         }
-        const now = clock.now();
         return save(
           {
             id: randomUUID(),
             source: AttachmentSource.ProjectFile,
             name: basename(file.relativePath),
             sizeBytes: bytes.length,
-            origin: { projectId, taskId: taskId ?? null, path: file.relativePath, lines: null, readAt: now },
+            origin,
             format: image,
             meta: null,
-            createdAt: now,
+            createdAt: origin.readAt,
           },
           bytes,
         );
@@ -541,9 +552,12 @@ export function createAttachmentsService({
           const message = 'A Word or Excel file is attached whole, without a line range';
           throw new AppError(ErrorCode.ValidationFailed, message, { issues: [{ path: ['lines'], message }] });
         }
-        const origin = { projectId, taskId: taskId ?? null, path: file.relativePath, lines: null, readAt: clock.now() };
         return saveOffice(basename(file.relativePath), format, bytes, { source: AttachmentSource.ProjectFile, origin });
       }
+      if (workspace)
+        throw new AppError(ErrorCode.ValidationFailed, 'Workspace text requires a versioned file reference', {
+          path: file.relativePath,
+        });
       if (bytes.length > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
       let content = asText(bytes, file.relativePath);
       if (lines !== undefined) {
@@ -556,7 +570,6 @@ export function createAttachmentsService({
         }
         content = `${all.slice(lines.from - 1, lines.to).join('\n')}\n`;
       }
-      const now = clock.now();
       const name = basename(file.relativePath) + (lines === undefined ? '' : `:${lines.from}-${lines.to}`);
       return save(
         {
@@ -564,10 +577,10 @@ export function createAttachmentsService({
           source: AttachmentSource.ProjectFile,
           name,
           sizeBytes: Buffer.byteLength(content),
-          origin: { projectId, taskId: taskId ?? null, path: file.relativePath, lines: lines ?? null, readAt: now },
+          origin,
           format: AttachmentFormat.Text,
           meta: null,
-          createdAt: now,
+          createdAt: origin.readAt,
         },
         content,
       );

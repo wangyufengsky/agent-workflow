@@ -23,6 +23,7 @@ import { deckQuery } from '../ppt/ppt.queries.ts';
 import s from './assistant.module.css';
 import styles from './cards.module.css';
 import { problemOf } from './collaboration-status.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import { deckInfo, knowledgeInfo } from './entity-link-card.tsx';
 import { byDetail, type Presence } from './entity-presence.ts';
 import { followAssistant } from './handoff.ts';
@@ -119,7 +120,12 @@ function MaterialResult({
           </span>
           <Icon name="chevRight" size="sm" />
         </button>
-        {work && !deleted && <WorkMenu item={work} />}
+        {!deleted &&
+          (work ? (
+            <WorkMenu card item={work} />
+          ) : (
+            <QuoteButton citation={{ kind: 'card', text: [title, answer].filter(Boolean).join('\n') }} />
+          ))}
       </div>
       {!deleted && action && (
         <button type="button" className={s.handle} data-problem={!!problem} onClick={() => open(true)}>

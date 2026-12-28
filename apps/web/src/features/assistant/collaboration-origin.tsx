@@ -20,6 +20,7 @@ import { conversationsQuery } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import styles from './collaboration.module.css';
 import { allCollaborationsQuery } from './collaboration.queries.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import { locateMessage, originalSession } from './reading-position.ts';
 import { useSourceVisit } from './source-location.ts';
 import { businessSelection } from './work-navigation.ts';
@@ -39,15 +40,18 @@ export function PeerMessage({ message }: { message: SessionMessageDTO }) {
       text={message.content}
       lines={PEER_PREVIEW_LINES}
       heading={
-        <Link
-          to={ROUTES.home}
-          search={{ conversation: message.peerId, original: true }}
-          className={styles.pill}
-          data-outgoing={message.outgoing}
-          title={label}
-        >
-          {label}
-        </Link>
+        <>
+          <Link
+            to={ROUTES.home}
+            search={{ conversation: message.peerId, original: true }}
+            className={styles.pill}
+            data-outgoing={message.outgoing}
+            title={label}
+          >
+            {label}
+          </Link>
+          <QuoteButton citation={{ kind: 'card', text: `${label}\n${message.content}` }} />
+        </>
       }
     />
   );

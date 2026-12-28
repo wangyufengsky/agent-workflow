@@ -15,6 +15,7 @@ import { ASSISTANT_CONTINUATION_COPY as C } from '../../copy/assistant-continuat
 import { COMMON_COPY } from '../../copy/common.ts';
 import { updateConversation } from './assistant.queries.ts';
 import styles from './conversation-continuation.module.css';
+import { ReferenceScope } from './conversation-references.tsx';
 
 const ContinuationContext = createContext<{
   start: (() => void) | null;
@@ -123,7 +124,7 @@ export function ConversationContinuation({
         select: onContinued,
       }}
     >
-      {children}
+      <ReferenceScope>{children}</ReferenceScope>
       {source !== undefined && (
         <ContinueDialog conversation={source} onClose={() => setSource(undefined)} onContinued={onContinued} />
       )}

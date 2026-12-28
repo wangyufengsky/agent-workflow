@@ -69,6 +69,18 @@ test('60 · 结果与行内卡片按轮、按页复用原会话工作台，相�
   await expect(stream).toContainText('已核对初始配置。');
   const id = new URL(page.url()).searchParams.get('conversation');
   await expect(results).toContainText('默认值为 false。');
+  const cite = results.getByRole('button', { name: '引用卡片' });
+  const draft = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await draft.fill('追问工作结论');
+  await cite.click();
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue('追问工作结论');
+  await cite.click();
+  const selection = page.getByRole('group', { name: '讨论引用' });
+  await expect(selection.getByRole('button')).toHaveCount(1);
+  await expect(selection).toContainText(inquiry);
+  await selection.getByRole('button').click();
+  await draft.clear();
   await queueWriterTurn(request, project, [{ type: 'callTool', name: 'submit_outline', args: outline }]);
   const created = getDeckOp.output.parse(
     await create(request, '/assistant/collaborations/decks', {
