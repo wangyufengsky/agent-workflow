@@ -8,6 +8,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { PathText } from '../../components/path-text.tsx';
 import { DIRECT_COPY as C } from '../../copy/development.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import s from './development.module.css';
 import { CommitDialog } from './direct-development.tsx';
 import { Preview, useEdits } from './history-actions.tsx';
@@ -92,6 +93,7 @@ function Changes({ conversation: c, entries, turnStart, turnId }: Props & { turn
         </span>
         <strong className={s.turnTitle}>{C.summary(files.length)}</strong>
         {stats.hasDelta && <DeltaBadge added={stats.added} removed={stats.removed} />}
+        <QuoteButton citation={{ kind: 'card', text: [C.summary(files.length), ...paths].join('\n') }} />
       </header>
       <div className={s.turnFiles}>
         {files.map((file) => {

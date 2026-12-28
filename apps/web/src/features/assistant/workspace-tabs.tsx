@@ -3,6 +3,7 @@ import { Icon, type IconName } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { DEV_COPY as D } from '../../copy/assistant-workbench.ts';
 import { TABS_COPY as C } from '../../copy/workspace-tabs.ts';
+import { draggableFile } from './conversation-references.tsx';
 import {
   activateTab,
   closeTab,
@@ -94,6 +95,7 @@ export function WorkspaceTabs({
         {tabs.map((tab, index) => {
           const key = tabKey(tab);
           const title = tabLabel(tab, names);
+          const file = tab.kind === 'file' ? draggableFile(id, tab, tab.path) : undefined;
           const on = key === active;
           return (
             <div
@@ -105,7 +107,12 @@ export function WorkspaceTabs({
             >
               <button
                 draggable
-                onDragStart={(e) => e.dataTransfer.setData('application/x-aw-tab', key)}
+                onDragStart={(e) => {
+                  file?.onDragStart(e);
+                  e.dataTransfer.setData('application/x-aw-tab', key);
+                  if (file) e.dataTransfer.effectAllowed = 'copyMove';
+                }}
+                onDragEnd={file?.onDragEnd}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();

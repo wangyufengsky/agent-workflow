@@ -10,9 +10,7 @@ import { EXCEL_COPY } from '../../copy/excel-script.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { useSetConversationPermission } from '../assistant/assistant.queries.ts';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
-import { useWorkbench } from '../assistant/workspace-state.ts';
-import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
-import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
+import { AttachmentList, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { AddMenu } from './add-menu.tsx';
@@ -22,6 +20,7 @@ import { useBrowserShare } from './browser-surface.tsx';
 import { useContextAttachments } from './context-attachments.tsx';
 import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
+import { useComposerFiles, useComposerReferences } from './conversation-references.tsx';
 import { UsageButton } from './usage-line.tsx';
 import { assistantDraftId, composerSubmission, useAsk, useDraftPermission } from './use-ask.ts';
 import { WorkingEnvironment } from './working-environment.tsx';
@@ -57,8 +56,7 @@ export function Composer({
   const chatMode = conversation ? (conversation.permissionMode ?? PermissionMode.Ask) : draftMode;
   const [skillIds, setSkillIds, clearSkills] = useSkillDraft(draftId);
   const projects = useQuery(projectsQuery).data ?? [];
-  const reserved = useWorkbench(draftId).refs?.length ?? 0;
-  const files = useAttachmentDraft(reserved, draftId);
+  const files = useComposerFiles(draftId);
   const boundId = conversation === undefined ? projectId : conversation.projectId;
   const pickers = useAttachmentPickers(
     files,
@@ -67,6 +65,7 @@ export function Composer({
       : undefined,
   );
   const context = useContextAttachments(files);
+  const citations = useComposerReferences(inputRef, conversation, files, !disabled);
   const submission = composerSubmission(inputRef, files, skillIds, clearText, clearSkills);
   const { ask, isPending, error } = useAsk(conversation, projectId);
   const slash = useWorkspaceInput(
@@ -84,12 +83,12 @@ export function Composer({
   );
   const abort = useAbortAssistant();
   const busy = conversation?.busy === true;
-  const empty = text.trim() === '';
+  const message = text.trim() || citations.fallback;
 
   const submit = (e: FormEvent | KeyboardEvent) => {
     e.preventDefault();
-    if (empty || busy || disabled || isPending || model.pending || files.blocked) return;
-    ask(text.trim(), submission);
+    if (!message || busy || disabled || isPending || model.pending || files.blocked) return;
+    ask(message, submission);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.keyDown(e)) return;
@@ -97,7 +96,8 @@ export function Composer({
   };
 
   return (
-    <form className={styles.composer} onSubmit={submit} {...dropFilesInto(files)}>
+    <form className={styles.composer} onSubmit={submit} {...citations.drop}>
+      {citations.feedback}
       {error !== null && <ErrorState error={error} />}
       {conversation?.excelProgress && (
         <span className="hint" role="status">
@@ -116,7 +116,7 @@ export function Composer({
           className={styles.input}
           rows={1}
           aria-label={C.inputLabel}
-          placeholder={C.inputPlaceholder}
+          placeholder={citations.fallback || C.inputPlaceholder}
           value={text}
           disabled={disabled}
           onChange={(e) => {
@@ -178,7 +178,7 @@ export function Composer({
                 className={styles.send}
                 aria-label={C.send}
                 title={C.send}
-                disabled={empty || isPending || disabled || model.pending || files.blocked}
+                disabled={!message || isPending || disabled || model.pending || files.blocked}
               >
                 {isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
               </button>

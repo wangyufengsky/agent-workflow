@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Icon } from '../../components/icon.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { STREAM_COPY } from '../../copy/attempts.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import styles from './exploration-group.module.css';
 import type { ExplorationGroupData } from './exploration-group.ts';
 
@@ -32,6 +33,14 @@ export function ExplorationGroup({ group, children }: { group: ExplorationGroupD
         {metaParts.length > 0 && <span className={styles.meta}>{metaParts.join(' · ')}</span>}
         <span className={styles.right}>
           {hasFailed && <span className={styles.failed}>{C.exploreFailed(group.failedCount)}</span>}
+          <QuoteButton
+            citation={{
+              kind: 'card',
+              text: [...titleParts, ...metaParts, hasFailed && C.exploreFailed(group.failedCount)]
+                .filter(Boolean)
+                .join(' · '),
+            }}
+          />
           <span className={styles.chev} aria-hidden="true">
             <Icon name="chevRight" size="sm" />
           </span>

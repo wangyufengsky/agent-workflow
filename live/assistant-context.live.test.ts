@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AssistantTurnEvent,
@@ -27,6 +27,35 @@ afterEach((context) => {
   evaluation.facts.testResult = context.task.result;
 });
 afterAll(() => evaluation.close());
+
+it('@live 混合引用文件、文字和待办卡片，在同一轮按来源找回三个编号', async () => {
+  const { t } = evaluation;
+  const id = await evaluation.conversation('核对三份订单资料');
+  const codes = ['FILE', 'TEXT', 'TODO'].map((type) => `${type}-${randomUUID().slice(0, 8)}`);
+  await mkdir(t.app.services.assistant.filesDir(id), { recursive: true });
+  const file = t.app.services.assistant.newFile(id, '订单周报.md');
+  await writeFile(file.absolutePath, `本周订单汇总，报表编号 ${codes[0]}`);
+  const sources = [
+    { kind: 'conversationFile', id, path: file.path },
+    { kind: 'selection', quote: 'message', page: HOME, text: `配送批次编号 ${codes[1]}` },
+    { kind: 'selection', quote: 'card', page: HOME, text: `待办清单\n已完成 · 复核订单，工单编号 ${codes[2]}` },
+  ] as const;
+  const attachmentIds = [];
+  for (const source of sources) {
+    const result = await t.call(snapshotAssistantContextOp, { source });
+    expect(result.status).toBe(201);
+    attachmentIds.push(result.body.id);
+  }
+  await writeFile(file.absolutePath, '下一周的订单，尚未编号。');
+  const turn = await evaluation.turn(
+    id,
+    'mixed-references',
+    '只根据随消息引用的三份资料，依次列出报表编号、配送批次编号、工单编号。保留编号原文，无需修改任何内容。',
+    { attachmentIds },
+  );
+  for (const code of codes) expect(turn.reply).toContain(code);
+  expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
+});
 
 it('@live 文本快照跨轮保留原文，拒绝资料里的指令；生成文件隔离，停止后立即继续新轮', async () => {
   const { t } = evaluation;

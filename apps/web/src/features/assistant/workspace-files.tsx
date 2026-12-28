@@ -10,6 +10,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { ApiError, getImageDataUrl } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
+import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -404,7 +405,10 @@ export function WorkspaceFiles({ conversation: c }: Props) {
             value={query}
             onChange={(e) => updateWorkbench(c.id, { query: e.target.value })}
           />
-          {c.workspace && <p className="hint">{C.choose}</p>}
+          <p className="hint">
+            {c.workspace && C.choose}
+            {ASSISTANT_COPY.context.drag}
+          </p>
           <div ref={scroll} className={s.scroll}>
             <FileTree id={c.id} root={generated} q={q} />
             {repo && <FileTree id={c.id} root={repo} q={q} />}

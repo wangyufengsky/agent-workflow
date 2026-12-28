@@ -61,18 +61,16 @@ import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
+import { useComposerFiles, useComposerReferences } from '../assistant/conversation-references.tsx';
 import type { DevelopmentHandle } from '../assistant/development-controls.tsx';
 import { type TransferDraft, transferChangeMessage, useTransferFields } from '../assistant/transfer-fields.tsx';
-
 import { EmptyUsage, UsageButton } from '../assistant/usage-line.tsx';
 import { assistantDraftId, composerSubmission, useAsk, useDraftPermission } from '../assistant/use-ask.ts';
 import { WorkingEnvironment } from '../assistant/working-environment.tsx';
 import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
-import { useWorkbench } from '../assistant/workspace-state.ts';
-import { AttachmentList, dropFilesInto, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
+import { AttachmentList, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
-import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { browserWriteLines, parseBrowserWriteLines } from '../browser-cases/browser-case-scope.tsx';
 import { canImportCaseAttachment, FunctionalTestFields } from '../functional-testing/functional-test-fields.tsx';
 import { AllowedWorkflowsField } from '../initiatives/allowed-workflows-field.tsx';
@@ -167,10 +165,8 @@ export function HomeComposer({
   ]);
   const prefill = useQueries({ queries: prefillIds.map(attachmentQuery) });
   const prefillAttachments = prefill.flatMap(({ data }) => (data === undefined ? [] : [data]));
-  const reserved = useWorkbench(draftId ?? '').refs?.length ?? 0;
-  const files = useAttachmentDraft(reserved + prefillIds.length + (knowledgeDraft === undefined ? 0 : 1), draftId);
+  const files = useComposerFiles(draftId, prefillIds.length + (knowledgeDraft === undefined ? 0 : 1));
   const context = useContextAttachments(files);
-  const submission = composerSubmission(input, files, skillIds, clearDraft, clearSkills);
   const [examples, setExamples] = useState<HTMLButtonElement>();
   const firstExample = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -424,7 +420,9 @@ export function HomeComposer({
             }
           : undefined;
   const busy = conversation?.busy === true;
-  const empty = text.trim() === '';
+  const citations = useComposerReferences(input, conversation, files, mode === undefined && !knowledgeDraft);
+  const message = text.trim() || citations.fallback;
+  const submission = composerSubmission(input, files, skillIds, clearDraft, clearSkills);
   const addItems: AddMenuItem[] = [
     { label: ATTACHMENTS_COPY.menuUpload, icon: 'paperclip', onSelect: pickers.pickFile },
   ];
@@ -448,13 +446,13 @@ export function HomeComposer({
       workflowKey === undefined &&
       templateKey === undefined &&
       knowledgeDraft === undefined &&
-      !empty &&
+      message &&
       !busy &&
       !ask.isPending &&
       !model.pending &&
       !files.blocked
     ) {
-      ask.ask(text.trim(), submission);
+      ask.ask(message, submission);
     }
   };
   const submit = (e: FormEvent) => {
@@ -517,8 +515,9 @@ export function HomeComposer({
         data-mode={mode === undefined ? 'ask' : 'task'}
         onSubmit={submit}
         onChangeCapture={mode ? markEdited : undefined}
-        {...dropFilesInto(files)}
+        {...citations.drop}
       >
+        {citations.feedback}
         {mode !== undefined && (
           <div className={styles.modeHead}>
             <div className={styles.modeRow}>
@@ -617,9 +616,7 @@ export function HomeComposer({
           placeholder={
             mode !== undefined
               ? HOME_TASK_COPY.requirementPlaceholder
-              : docked
-                ? C.conversationPlaceholder
-                : C.placeholder
+              : citations.fallback || (docked ? C.conversationPlaceholder : C.placeholder)
           }
           value={text}
           onChange={(e) => {
@@ -1051,7 +1048,7 @@ export function HomeComposer({
               className={styles.send}
               aria-label={C.send}
               title={ASSISTANT_COPY.sendHint}
-              disabled={empty || ask.isPending || model.pending || files.blocked || knowledgeDraft !== undefined}
+              disabled={!message || ask.isPending || model.pending || files.blocked || knowledgeDraft !== undefined}
             >
               {ask.isPending ? <span className="spin" aria-hidden="true" /> : <Icon name="arrowUp" size="sm" />}
             </button>

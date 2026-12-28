@@ -2,17 +2,20 @@ import { useId, useRef } from 'react';
 import { IconButton } from '../../components/icon-button.tsx';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import styles from './session-rail.module.css';
 import { useOpenWork, useVisitWorkOwner, type Work, workSelection } from './work-navigation.ts';
 import { addWorkReference, revealConversation, type WorkSelection } from './workspace-state.ts';
 
 export function WorkMenu({
   item,
+  card,
   onVisit,
   compact,
   selection,
 }: {
   item: Work;
+  card?: boolean;
   selection?: WorkSelection;
   onVisit?: () => void;
   compact?: boolean;
@@ -37,6 +40,7 @@ export function WorkMenu({
   }
   return (
     <>
+      {card && <QuoteButton citation={{ kind: 'work', selection: selection ?? workSelection(item) }} />}
       <IconButton
         icon="more"
         label={C.workMenu}

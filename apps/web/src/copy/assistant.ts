@@ -100,6 +100,17 @@ export const ASSISTANT_COPY = {
   /** The input's「+」menu (36 §4). */
   addMenu: '添加资料与上下文',
   context: {
+    quote: '引用',
+    quoteShortcut: '引用选中文字（Alt + Enter）',
+    quoteText: '引用片段',
+    quoteCard: '引用卡片',
+    quoteFile: (path: string) => `引用文件 ${path}`,
+    quoteOnly: '请解读引用内容。',
+    quoteLimit: (limit: number) => `引用最多支持 ${limit.toLocaleString()} 个字符，请选取较短的片段。`,
+    drag: '拖到输入框引用文件',
+    drop: '松开以引用文件',
+    reading: '正在读取引用的文件…',
+    wrongMode: '请先切回「问助手」再引用。',
     addSelection: '附上选中文字…',
     addTask: '附上任务详情',
     addNode: '附上步骤详情',

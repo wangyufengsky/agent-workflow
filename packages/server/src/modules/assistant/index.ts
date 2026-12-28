@@ -399,7 +399,7 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
         conversations,
         confirmations,
         whisper,
-        createAssistantSnapshots(deps),
+        createAssistantSnapshots(deps, conversations),
         deps.browser,
         deps.office,
         deps,

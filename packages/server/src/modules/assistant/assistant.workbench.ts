@@ -108,6 +108,22 @@ function underLock<T>(
   return deps.locks.run(project.repoPath, () => run(conversations.workspaceOf(id, workspaceId).directory));
 }
 
+/** 图片和 Office 文件没有行号。仍从当前会话绑定的工作区读取，沿用文件树的可见性与附件解析。 */
+export function snapshotWorkspaceFile(
+  conversations: AssistantService,
+  deps: Dependencies,
+  scope: Scope & { path: string },
+) {
+  return underLock(conversations, deps, scope, async (cwd) => {
+    const { projectId } = conversations.workspaceOf(scope.id, scope.workspaceId);
+    const file = await locate(cwd, scope.path, 'file');
+    return deps.attachments.snapshotProjectFile(
+      { projectId, path: scope.path },
+      { workspaceId: scope.workspaceId, file },
+    );
+  });
+}
+
 async function snapshot(cwd: string, ref: WorkspaceReference) {
   const file = await read(cwd, ref.path);
   if (file.kind !== 'text' || file.version !== ref.version)

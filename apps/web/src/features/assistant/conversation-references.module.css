@@ -1,0 +1,46 @@
+.selection {
+  position: fixed;
+  z-index: 45;
+  transform: translateX(-50%);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+
+.card {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--sub);
+}
+
+summary .card {
+  width: 22px;
+  height: 22px;
+}
+
+@media (hover: hover) {
+  summary:not(:hover, :focus-within) .card {
+    opacity: 0;
+  }
+}
+
+:global(form[data-quote-drop]) {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+:global(form[data-quote-drop])::after {
+  content: attr(data-quote-drop);
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  pointer-events: none;
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  border-radius: inherit;
+  font-weight: 600;
+}

@@ -17,6 +17,7 @@ import { ExcelTrial } from '../excel/excel-trial.tsx';
 import { lineDelta } from '../stream/stream-items.ts';
 import styles from './cards.module.css';
 import { FileLink } from './conversation-links.tsx';
+import { QuoteButton } from './conversation-references.tsx';
 import { ElapsedSeconds, formatToolDuration } from './elapsed-seconds.tsx';
 import { InputSummary } from './input-summary.tsx';
 import type { MergedPermission } from './permission-history.tsx';
@@ -148,6 +149,24 @@ export function ToolRow({
     <details className={styles.action} data-state={state} data-tool data-testid="assistant-action">
       <summary className={styles.actionHead}>
         {head}
+        <QuoteButton
+          citation={{
+            kind: 'card',
+            text: [
+              info.title,
+              info.subject,
+              state === 'failed'
+                ? C.toolFailed
+                : state === 'stopped'
+                  ? C.toolStopped
+                  : state === 'running'
+                    ? CONFIRM.running
+                    : COLLABORATION_COPY.state.completed,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }}
+        />
         <span className={styles.actionChevron} aria-hidden="true">
           <Icon name="chevRight" size="sm" />
         </span>

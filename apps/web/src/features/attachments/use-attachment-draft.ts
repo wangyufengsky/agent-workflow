@@ -51,10 +51,11 @@ function readImageDataUrl(file: File): Promise<string | undefined> {
 }
 
 /** One attachment of the input being written: uploading, ready to send, or failed with the backend's error. */
-export type DraftAttachment =
+export type DraftAttachment = { quote?: string } & (
   | { key: string; name: string; state: 'uploading'; image?: boolean | undefined; previewUrl?: string | undefined }
   | { key: string; name: string; state: 'ready'; attachment: AttachmentDTO; previewUrl?: string | undefined }
-  | { key: string; name: string; state: 'failed'; error: unknown };
+  | { key: string; name: string; state: 'failed'; error: unknown }
+);
 
 const useDraftItems = createDraftList<DraftAttachment>();
 
@@ -98,14 +99,17 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
   function track(
     name: string,
     work: () => Promise<AttachmentDTO>,
-    onReady?: (attachment: AttachmentDTO) => void,
-    imageFile?: File,
+    {
+      onReady,
+      imageFile,
+      quote,
+    }: { onReady?: (attachment: AttachmentDTO) => void; imageFile?: File; quote?: string } = {},
   ): void {
     const key = crypto.randomUUID();
     pending.current.add(key);
     setItems((list) => [
       ...list,
-      { key, name, state: 'uploading', ...(imageFile === undefined ? {} : { image: true }) },
+      { key, name, state: 'uploading', ...(imageFile === undefined ? {} : { image: true }), ...(quote && { quote }) },
     ]);
     if (imageFile !== undefined) {
       void readImageDataUrl(imageFile).then((previewUrl) => {
@@ -129,6 +133,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
             name: attachment.name,
             state: 'ready',
             attachment,
+            ...(quote && { quote }),
             ...(previewUrl === undefined ? {} : { previewUrl }),
           };
         });
@@ -152,7 +157,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
           { key: crypto.randomUUID(), name: file.name, state: 'failed', error: tooLargeError(limit) },
         ]);
       } else {
-        track(file.name, () => uploadAttachment(file), undefined, looksLikeImageFile(file) ? file : undefined);
+        track(file.name, () => uploadAttachment(file), looksLikeImageFile(file) ? { imageFile: file } : {});
       }
     }
   }
@@ -190,14 +195,18 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
         },
       );
     },
-    /** 应用生成的文字快照复用上传中、失败、预览和清理行为；不会绕过每条消息的数量上限。 */
-    addSnapshot(name: string, work: () => Promise<AttachmentDTO>, onReady: (attachment: AttachmentDTO) => void): void {
+    /** 显式引用复用上传、失败、预览、数量上限与回收逻辑。草稿中的选区文字只保存在内存中。 */
+    addSnapshot(
+      name: string,
+      work: () => Promise<AttachmentDTO>,
+      options?: { onReady?: (attachment: AttachmentDTO) => void; quote?: string },
+    ): void {
       if (items.length >= availableSlots) {
         setNotice(C.tooMany);
         return;
       }
       setNotice(undefined);
-      track(name, work, onReady);
+      track(name, work, options);
     },
     /** An uploaded one is deleted on the server too, so adding and removing files does not pile them up there. */
     remove(key: string): void {

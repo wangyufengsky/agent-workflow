@@ -28,6 +28,7 @@ import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
 import { collaborationsQuery } from './collaboration.queries.ts';
 import { openCollaboration } from './collaboration-status.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import { DelegationProposal } from './delegation-proposal.tsx';
 import { GitProposal, gitConfirmationNote } from './git-proposal.tsx';
 import { InputSummary } from './input-summary.tsx';
@@ -147,6 +148,11 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   const isMemory = confirmation.operationId === createAssistantMemoryOp.id;
   const isGit = !!confirmation.gitTarget || confirmation.operationId === startGitReviewOp.id;
   const title = operationTitle(confirmation.title);
+  // 引用可读的操作目标。其余原始参数可能包含绝对路径、内部标识或浏览器输入。
+  const { goal, requirement, question, name } = confirmation.input;
+  const subject = [confirmation.input.title, goal, requirement, question, name].filter(
+    (value): value is string => typeof value === 'string' && value.trim() !== '',
+  );
   const busy = confirm.isPending || cancel.isPending;
   const taskId = confirmation.input.id;
   const repoPath = confirmation.input.repoPath;
@@ -184,6 +190,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         <span className={styles.chip} data-status={confirmation.status}>
           {C.status[confirmation.status]}
         </span>
+        <QuoteButton
+          citation={{ kind: 'card', text: [title, C.status[confirmation.status], ...new Set(subject)].join(' · ') }}
+        />
       </header>
       {isGit ? (
         <GitProposal confirmation={confirmation} operation={contractOf(confirmation.operationId)} />

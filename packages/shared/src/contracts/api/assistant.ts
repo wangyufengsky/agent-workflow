@@ -159,8 +159,20 @@ const assistantContextSourceSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('selection'),
+    quote: z.enum(['message', 'card']).optional(),
     text: z.string().trim().min(1).max(ASSISTANT_CONTEXT_MAX_CHARS),
     page: assistantPageRefSchema,
+  }),
+  z.strictObject({
+    kind: z.literal('conversationFile'),
+    id: z.string().min(1),
+    path: z.string().min(1),
+  }),
+  z.strictObject({
+    kind: z.literal('workspaceFile'),
+    id: z.string().min(1),
+    workspaceId: z.string().min(1),
+    path: z.string().min(1),
   }),
 ]);
 export const snapshotAssistantContextRequestSchema = z.strictObject({ source: assistantContextSourceSchema });

@@ -9,6 +9,7 @@ import { LineChart } from '../../components/charts/line-chart.tsx';
 import { toneOf } from '../../components/charts/series.ts';
 import { CHART_COPY as C, formatChartAxis, formatChartValue } from '../../copy/charts.ts';
 import cards from './cards.module.css';
+import { QuoteButton } from './conversation-references.tsx';
 
 /** Bar and pie values: the checks keep null out of them (show_chart, 35 §3.1). */
 function definite(values: readonly (number | null)[]): number[] {
@@ -72,14 +73,33 @@ function StatChart({ chart }: { chart: ShowChartInput }) {
   }
 }
 
+function chartText(chart: ChartSpec) {
+  const data =
+    chart.type === ChartType.Flow
+      ? [
+          ...chart.nodes.map((node) => `${node.id} · ${node.label}`),
+          ...chart.edges.map((edge) => [`${edge.from} → ${edge.to}`, edge.label].filter(Boolean).join(' · ')),
+        ]
+      : [
+          [C.category, ...chart.series.map((series) => series.name)].join('\t'),
+          ...chart.categories.map((label, i) =>
+            [label, ...chart.series.map((series) => series.values[i] ?? '—')].join('\t'),
+          ),
+        ];
+  return [chart.title, chart.type !== ChartType.Flow && chart.unit, ...data, chart.caption].filter(Boolean).join('\n');
+}
+
 /** A chart the assistant drew (35 §5): its title, the chart, and what the numbers count. */
 export function ChartCard({ chart, fresh }: { chart: ChartSpec; fresh: boolean }) {
   return (
     <div className={`${cards.card} ${cards.chartCard}`} data-testid="assistant-chart">
       {/* The figure inside carries the title as its accessible name. */}
-      <div className={cards.chartHead} aria-hidden="true">
-        <span className={cards.chartKind}>{C.kind[chart.type]}</span>
-        <span className={cards.chartTitle}>{chart.title}</span>
+      <div className="row">
+        <div className={`${cards.chartHead} grow`} aria-hidden="true">
+          <span className={cards.chartKind}>{C.kind[chart.type]}</span>
+          <span className={cards.chartTitle}>{chart.title}</span>
+        </div>
+        <QuoteButton citation={{ kind: 'card', text: chartText(chart) }} />
       </div>
       <div className={fresh ? chartStyles.grow : undefined}>
         {chart.type === ChartType.Flow ? (

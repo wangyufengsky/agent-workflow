@@ -3,6 +3,7 @@ import { CONFIRMATION_COPY as C } from '../../copy/assistant.ts';
 import { ATTEMPT_COPY } from '../../copy/attempts.ts';
 import styles from './assistant.module.css';
 import cards from './cards.module.css';
+import { QuoteButton } from './conversation-references.tsx';
 
 type Request = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.Permission }>['data'];
 type Reply = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.PermissionReply }>['data'];
@@ -87,10 +88,12 @@ export function permissionHistory(entries: readonly TranscriptEntry[]) {
 
 export function PermissionRecord({ request, decision }: { request: Request; decision: Reply | undefined }) {
   const outcome = decision ? C.permissionDecision[decision.reply] : C.permissionUnknown;
+  const label = `${C.permissionRecord} · ${decision?.automatic ? C.automaticDecision(outcome) : outcome}`;
   return (
     <details className={styles.execution}>
       <summary>
-        {C.permissionRecord} · {decision?.automatic ? C.automaticDecision(outcome) : outcome}
+        {label}
+        <QuoteButton citation={{ kind: 'card', text: `${label} · ${request.permission}` }} />
       </summary>
       <pre className={cards.json}>{ATTEMPT_COPY.permission(request.permission, request.patterns.join(' '))}</pre>
       {decision?.command && !request.patterns.includes(decision.command) && (

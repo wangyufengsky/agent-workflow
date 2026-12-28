@@ -33,6 +33,7 @@ import { scheduleQuery } from '../schedules/schedules.queries.ts';
 import { rolesQuery, taskQuery, workflowsQuery } from '../tasks/tasks.queries.ts';
 import styles from './cards.module.css';
 import { problemOf, progressOf } from './collaboration-status.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import { byDetail, byList, type Presence } from './entity-presence.ts';
 import { followAssistant } from './handoff.ts';
 import { DeckResult, KnowledgeResult } from './material-result.tsx';
@@ -70,6 +71,11 @@ function Shell({
           inboxIds: [],
         }}
         open={open}
+        menu={
+          <QuoteButton
+            citation={{ kind: 'card', text: [task.key, task.title, task.result?.summary].filter(Boolean).join('\n') }}
+          />
+        }
         problem={task.failure && ERROR_COPY[task.failure.code]}
       />
     );
@@ -92,7 +98,11 @@ function Shell({
         <Button size="sm" disabled={deleted} onClick={open}>
           {C.open}
         </Button>
-        {work && <WorkMenu item={work} />}
+        {work ? (
+          <WorkMenu card item={work} />
+        ) : (
+          !deleted && <QuoteButton citation={{ kind: 'card', text: `${C.kind[entity.kind]} · ${entity.title}` }} />
+        )}
       </div>
       {presence.state === 'error' && <ErrorState error={presence.error} />}
     </section>
@@ -184,7 +194,7 @@ export function EntityCard({ entity, work }: { entity: EntityRef; work?: Collabo
         task={work}
         open={(inboxId) => open(work, inboxId ? { inboxId } : {})}
         problem={problemOf(work)}
-        menu={<WorkMenu item={work} />}
+        menu={<WorkMenu card item={work} />}
       />
     );
   if (

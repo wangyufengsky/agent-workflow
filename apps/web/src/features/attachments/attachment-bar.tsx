@@ -164,14 +164,20 @@ function DraftCard({
     return <DraftImageCard submitted={submitted} item={item} onOpen={onOpen} onRemove={onRemove} />;
   }
   return (
-    <li className={styles.draft} data-state={item.state}>
+    <li className={styles.draft} data-state={item.state} data-quote={item.quote ? true : undefined}>
       <div className={styles.card}>
         {item.state === 'uploading' ? (
           <span className="spin" aria-hidden="true" />
         ) : (
           <Icon
             name={
-              item.state === 'failed' ? 'alert' : item.attachment.format === AttachmentFormat.Xlsx ? 'table' : 'file'
+              item.state === 'failed'
+                ? 'alert'
+                : item.quote
+                  ? 'quote'
+                  : item.attachment.format === AttachmentFormat.Xlsx
+                    ? 'table'
+                    : 'file'
             }
             size="sm"
           />
@@ -181,16 +187,21 @@ function DraftCard({
             type="button"
             className={styles.open}
             aria-label={C.open(item.name)}
+            aria-description={item.quote}
             onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
           >
-            <FileName name={item.name} />
+            {item.quote ? <span className={styles.quote}>{item.quote}</span> : <FileName name={item.name} />}
           </button>
+        ) : item.quote ? (
+          <span className={styles.quote}>{item.quote}</span>
         ) : (
           <FileName name={item.name} />
         )}
-        <span className={styles.meta} role={submitted ? 'status' : undefined}>
-          {submitted ? C.submitting : metaOf(item)}
-        </span>
+        {(!item.quote || submitted) && (
+          <span className={styles.meta} role={submitted ? 'status' : undefined}>
+            {submitted ? C.submitting : metaOf(item)}
+          </span>
+        )}
         <IconButton icon="x" label={C.remove(item.name)} className={styles.remove} onClick={onRemove} />
       </div>
       {item.state === 'ready' && visibility !== undefined && (

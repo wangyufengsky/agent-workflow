@@ -1,5 +1,6 @@
 import { Icon } from '../../components/icon.tsx';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
+import { QuoteButton } from './conversation-references.tsx';
 import styles from './todo-list.module.css';
 import { type AssistantTodoItem, annotateTodoChanges, todoCounts } from './todo-list.ts';
 
@@ -8,6 +9,11 @@ const priorityLabel = (priority: string) =>
 
 const priorityTone = (priority: string) =>
   priority === 'high' || priority === 'medium' || priority === 'low' ? priority : 'low';
+
+function todoLabel(status: string, running: boolean) {
+  if (status === 'in_progress') return running ? C.in_progress : C.todoLastActive;
+  return status === 'pending' || status === 'completed' || status === 'cancelled' ? C[status] : status;
+}
 
 function TodoStatusMark({ status, running }: { status: string; running: boolean }) {
   if (status === 'completed') return <Icon name="check" size="sm" />;
@@ -32,14 +38,7 @@ export function TodoItems({
   return (
     <ul className={styles.list}>
       {annotated.map(({ todo, key, change }) => {
-        const label =
-          todo.status === 'in_progress'
-            ? running
-              ? C.in_progress
-              : C.todoLastActive
-            : todo.status === 'pending' || todo.status === 'completed' || todo.status === 'cancelled'
-              ? C[todo.status]
-              : todo.status;
+        const label = todoLabel(todo.status, running);
         return (
           <li
             key={key}
@@ -97,6 +96,12 @@ export function TodoCard({
           <span className={styles.barFill} style={{ width: `${percent}%` }} />
         </span>
         {delta !== '' && <span className={styles.delta}>{delta}</span>}
+        <QuoteButton
+          citation={{
+            kind: 'card',
+            text: [C.todoList, ...items.map((todo) => `${todoLabel(todo.status, false)} · ${todo.content}`)].join('\n'),
+          }}
+        />
       </div>
       <TodoItems items={items} previous={previous} />
     </section>

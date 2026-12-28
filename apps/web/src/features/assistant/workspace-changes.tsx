@@ -17,6 +17,8 @@ import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { workspaceKindLabel } from '../../copy/development.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
+import { draggableFile } from './conversation-references.tsx';
+import { repositoryRoot } from './file-scope.ts';
 import s from './workspace-changes.module.css';
 import {
   changesQuery,
@@ -276,12 +278,8 @@ function AllChanges({
     return true;
   };
 
+  const root = repositoryRoot(c.projectId, c.workspace?.id);
   const openDiffTab = (row: ChangeRow) => {
-    const root = c.workspace
-      ? { workspaceId: c.workspace.id }
-      : c.projectId !== null
-        ? { projectId: c.projectId }
-        : undefined;
     if (!root) return;
     openWorkspaceTab(c.id, { kind: 'diff', ...root, path: row.path, side: row.side, turn: false });
   };
@@ -395,6 +393,9 @@ function AllChanges({
                             className={s.manifestRow}
                             aria-pressed={active}
                             title={row.path}
+                            {...(root &&
+                              (row.side === 'conflict' || !row.code.includes('D')) &&
+                              draggableFile(c.id, root, row.path))}
                             onClick={() => handleSelectManifestRow(row)}
                           >
                             <span className={s.statusBadge} data-tone={badge.tone}>
@@ -611,6 +612,7 @@ function TurnChanges({
                           type="button"
                           className={s.manifestRow}
                           aria-pressed={file === selected}
+                          {...draggableFile(c.id, { workspaceId: c.workspace.id }, file.path)}
                           onClick={() => {
                             openWorkspaceTab(c.id, {
                               kind: 'diff',

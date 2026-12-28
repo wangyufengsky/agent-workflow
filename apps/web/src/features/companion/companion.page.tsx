@@ -16,6 +16,7 @@ import { confirmationsQuery, conversationsQuery, useCreateConversation } from '.
 import { AssistantWelcome } from '../assistant/assistant-welcome.tsx';
 import { Composer } from '../assistant/composer.tsx';
 import { ConversationMenu } from '../assistant/conversation-menu.tsx';
+import { ReferenceScope } from '../assistant/conversation-references.tsx';
 import { MessageList } from '../assistant/message-list.tsx';
 import { useSettings, useUpdateSettings } from '../settings/settings.queries.ts';
 import { Character } from './character.tsx';
@@ -170,23 +171,25 @@ export function CompanionPage() {
                 {C.closeChat}
               </Button>
             </header>
-            <div className={styles.messages}>
-              {conversations.isError && <ErrorState error={conversations.error} />}
-              {conversation === undefined ? (
-                <AssistantWelcome conversation={undefined} />
-              ) : (
-                <MessageList key={conversation.id} conversation={conversation} />
-              )}
-            </div>
-            <Composer
-              conversation={conversation}
-              inputRef={input}
-              disabled={create.isPending}
-              projectId={null}
-              onProjectChange={(projectId) =>
-                create.mutate({ projectId }, { onSuccess: (c) => useUiStore.getState().setActiveConversation(c.id) })
-              }
-            />
+            <ReferenceScope>
+              <div className={styles.messages}>
+                {conversations.isError && <ErrorState error={conversations.error} />}
+                {conversation === undefined ? (
+                  <AssistantWelcome conversation={undefined} />
+                ) : (
+                  <MessageList key={conversation.id} conversation={conversation} />
+                )}
+              </div>
+              <Composer
+                conversation={conversation}
+                inputRef={input}
+                disabled={create.isPending}
+                projectId={null}
+                onProjectChange={(projectId) =>
+                  create.mutate({ projectId }, { onSuccess: (c) => useUiStore.getState().setActiveConversation(c.id) })
+                }
+              />
+            </ReferenceScope>
           </section>
         )}
         {notice !== undefined && (

@@ -8,6 +8,7 @@ import { ENTITY_COPY as E } from '../../copy/assistant.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DIRECT_COPY as C, DEVELOPMENT_COPY } from '../../copy/development.ts';
 import cards from './cards.module.css';
+import { QuoteButton } from './conversation-references.tsx';
 import s from './development.module.css';
 import { useDelivery } from './development-delivery.tsx';
 import { useAsk } from './use-ask.ts';
@@ -22,6 +23,21 @@ export function ProposalSummary({ plan }: { plan: DevelopmentProposal }) {
         <Icon name={isolated ? 'branch' : 'folder'} />
         <strong className={cards.cardTitle}>{E.proposal}</strong>
         <span className={cards.chip}>{isolated ? C.isolated : C.current}</span>
+        <QuoteButton
+          citation={{
+            kind: 'card',
+            text: [
+              E.proposal,
+              plan.projectName,
+              isolated ? C.isolated : C.current,
+              branch,
+              C.options[plan.delivery.mode],
+              'target' in plan.delivery && plan.delivery.target,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }}
+        />
       </div>
       <dl>
         <dt>{DEVELOPMENT_COPY.project}</dt>

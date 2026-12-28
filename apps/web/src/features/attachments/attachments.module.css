@@ -60,6 +60,21 @@ button.card:hover,
   color: inherit;
 }
 
+.draft[data-quote] .card {
+  border-radius: var(--r-sm);
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.quote {
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
 .fileName {
   display: inline-flex;
   min-width: 0;
