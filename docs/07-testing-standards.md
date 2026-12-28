@@ -144,6 +144,8 @@ E2E 使用页面上的可访问名称与 `data-testid`（仅在无合适可访�
 
 登记工作区审查（J24，`git-review-workspace.browser.spec.ts`）在同一基准上验证主目录和隔离目录的历史、重新审查与证据。释放后确认旧报告可读、当前内容不可用、回到主目录仍显示其原报告。集成用例 `git-reviews.workspace.int.test.ts` 另检验三棵工作树的分支、提交、索引与文件互不干扰，工作区占用、权限撤回、目录替换、事务回滚、离线导出和重启后的来源核对。
 
+Git 审查回传与权限（J24）：`assistant.git-review-specialist.int.test.ts` 覆盖确认时继承、直接启动、繁忙排队、失败与停止、独立工作区、页面发起及后续处置不重复回传。`git-reviews.permissions.int.test.ts` 核对变更范围、审批卡保留、切档后新请求和结束后拒绝修改。浏览器用例 `conversation-business`、`git-review-specialist`、`review-progress` 验证原对话自动回复、卡片独立切档和审查页刷新后保留权限。
+
 ### 工作区评审回归（52 · R01–R09、L01）
 
 - `assistant.workspace-journey.int.test.ts` 用临时 Git、SQLite 和真实脚本串联同名报告下载、编辑撤销、转任务、携带上下文、关闭终端和释放。模型、编辑事件和终端由 FakeOpencode 驱动。真实 PTY、角色权限、外部 MCP 和大包分页分别由 `assistant.commands.oc`、`opencode.collaboration.oc`、`opencode.skills.oc` 验证。

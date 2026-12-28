@@ -8,6 +8,7 @@ import { EntityKind } from '../../enums/entity.ts';
 import { initiativeStatusSchema } from '../../enums/initiative.ts';
 import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
 import { scheduleStatusSchema } from '../../enums/schedule.ts';
+import { permissionModeSchema } from '../../enums/system.ts';
 import { taskDisplayGroupSchema, taskStatusSchema } from '../../enums/task.ts';
 import { errorCodeSchema } from '../../errors/codes.ts';
 import { sourceDesignTargetSchema, sourceReviewTabSchema } from './assistant-source.ts';
@@ -241,6 +242,7 @@ export const collaborationSchema = z.discriminatedUnion('kind', [
   summary.extend({
     kind: z.literal(EntityKind.GitReview),
     projectId: key,
+    permissionMode: permissionModeSchema,
     status: assistantTurnStatusSchema,
     attemptId: key.nullable(),
     processSeq: z.int().positive().optional(),

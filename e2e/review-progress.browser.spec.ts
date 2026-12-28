@@ -42,6 +42,11 @@ for (const target of ['worktree', 'commit', 'branch', 'range'] as const) {
       await page.goto(
         `/git/${project.id}?${target === 'worktree' ? 'view=changes&tab=review' : `view=commits&sha=${sha}&tab=review`}`,
       );
+      await page.getByRole('button', { name: '审查权限 · 始终询问' }).click();
+      await page
+        .getByRole('group', { name: '审查权限' })
+        .getByRole('button', { name: /帮我批准/ })
+        .click();
       await page.getByRole('button', { name: '开始审查', exact: true }).click();
     } else {
       await page.goto(`/git/${project.id}?view=branches`);
@@ -63,6 +68,16 @@ for (const target of ['worktree', 'commit', 'branch', 'range'] as const) {
     const stream = review.getByTestId('conversation-stream');
     await expect(stream).toContainText('正在核对金额计算与边界条件', { timeout: TASK_RUN_TIMEOUT_MS });
     await expect(stream).toContainText('已定位到需要核对的代码。');
+    if (target === 'worktree' || target === 'commit') {
+      await review.getByRole('button', { name: '审查权限 · 帮我批准' }).click();
+      await page
+        .getByRole('group', { name: '审查权限' })
+        .getByRole('button', { name: /完全访问/ })
+        .click();
+      await expect(review.getByRole('button', { name: '审查权限 · 完全访问' })).toBeVisible();
+    } else {
+      await expect(review.getByRole('button', { name: '审查权限 · 始终询问' })).toBeVisible();
+    }
     await stream.getByTestId('stream-thinking').getByRole('button').click();
     await expect(stream.getByTestId('stream-thinking')).toContainText('然后核对边界条件是否有测试覆盖。');
     await stream.getByTestId('stream-action').filter({ hasText: 'review.ts' }).getByRole('button').click();
@@ -79,6 +94,7 @@ for (const target of ['worktree', 'commit', 'branch', 'range'] as const) {
     await page.reload();
     await expect(stream).toContainText('已定位到需要核对的代码。');
     if (target === 'worktree') {
+      await expect(review.getByRole('button', { name: '审查权限 · 完全访问' })).toBeVisible();
       await stream.getByRole('link', { name: '去处理' }).click();
       await expect(page.getByTestId('inbox-permission')).toContainText('Git 审查');
       await page.goBack();

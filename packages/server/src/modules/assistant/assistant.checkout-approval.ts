@@ -271,7 +271,12 @@ export function createCheckoutApprovals(
           conversations.verifyOperation(id, impl.contract);
         };
         if (source) await revalidate();
-        return impl.run(raw, { ...(immediate && { ownerId: id }), revalidate });
+        // 确认可能晚于申请，审查只继承实际启动时会话的档位，不采纳模型或旧确认卡的权限值。
+        const input =
+          impl.contract.id === startGitReviewOp.id
+            ? { ...parsed, permissionMode: conversations.verifyOperation(id, impl.contract).permissionMode }
+            : raw;
+        return impl.run(input, { ...(immediate && { ownerId: id }), revalidate });
       },
     };
   }

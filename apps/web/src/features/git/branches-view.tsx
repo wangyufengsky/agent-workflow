@@ -3,6 +3,7 @@ import {
   GitReviewTarget,
   type GitStatusDTO,
   isTerminalState,
+  PermissionMode,
   type ProjectDetailDTO,
   resolveTaskDisplayGroup,
   taskMachine,
@@ -19,6 +20,7 @@ import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY, formatDateTime } from '../../copy/common.ts';
 import { GIT_COPY as C } from '../../copy/git.ts';
 import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
+import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { TaskBadge } from '../tasks/task-badge.tsx';
 import styles from './git.module.css';
 import {
@@ -37,11 +39,13 @@ export const isTaskOwned = (b: GitBranchDTO) => b.task !== null && !isTerminalSt
 
 function Compare({
   projectId,
+  permissionMode,
   from,
   to,
   onOpenReview,
 }: {
   projectId: string;
+  permissionMode: PermissionMode;
   from: string;
   to: string;
   onOpenReview: (id: string) => void;
@@ -59,7 +63,10 @@ function Compare({
           pending={review.isPending}
           onClick={() =>
             review.mutate(
-              { target: { kind: GitReviewTarget.Range, from: diff.data.resolvedFrom, to: diff.data.resolvedTo } },
+              {
+                permissionMode,
+                target: { kind: GitReviewTarget.Range, from: diff.data.resolvedFrom, to: diff.data.resolvedTo },
+              },
               { onSuccess: (started) => onOpenReview(started.id) },
             )
           }
@@ -79,11 +86,13 @@ function Compare({
 /** A comparison from a day (27 §4.2): the start is the commit `to` was at when the day began, in local time. */
 function CompareSince({
   projectId,
+  permissionMode,
   since,
   to,
   onOpenReview,
 }: {
   projectId: string;
+  permissionMode: PermissionMode;
   since: string;
   to: string;
   onOpenReview: (id: string) => void;
@@ -97,7 +106,13 @@ function CompareSince({
       <p className="hint">
         {C.sinceStart(start.data.sha.slice(0, 7), start.data.subject, formatDateTime(start.data.authoredAt))}
       </p>
-      <Compare projectId={projectId} from={start.data.sha} to={to} onOpenReview={onOpenReview} />
+      <Compare
+        projectId={projectId}
+        permissionMode={permissionMode}
+        from={start.data.sha}
+        to={to}
+        onOpenReview={onOpenReview}
+      />
     </div>
   );
 }
@@ -118,12 +133,13 @@ export function BranchesView({
   status: GitStatusDTO;
   onDialog: (dialog: GitDialog) => void;
   onLog: (ref: string) => void;
-  onReviewBranch: (branch: string) => void;
+  onReviewBranch: (branch: string, permissionMode: PermissionMode) => void;
   onOpenReview: (id: string) => void;
 }) {
   const branches = useQuery(gitBranchesQuery(project.id));
   const switchTo = useSwitchBranch(project.id);
   const compareEndpoints = useStartReview(project.id);
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(PermissionMode.Ask);
   const [showRemote, setShowRemote] = useState(false);
   const [from, setFrom] = useState(project.defaultBranch);
   const [since, setSince] = useState('');
@@ -182,7 +198,7 @@ export function BranchesView({
                   { label: C.push, onSelect: () => onDialog({ kind: 'push', branch: b.name }) },
                   { label: C.createPr, onSelect: () => onDialog({ kind: 'pullRequest', branch: b.name }) },
                 ]),
-            { label: C.reviewBranch, onSelect: () => onReviewBranch(b.name) },
+            { label: C.reviewBranch, onSelect: () => onReviewBranch(b.name, permissionMode) },
             { label: C.compareWith, onSelect: () => setTo(b.name) },
             { label: C.newBranch, onSelect: () => onDialog({ kind: 'newBranch', startPoint: b.name }) },
             ...(b.remote || b.current || b.name === project.defaultBranch
@@ -211,6 +227,7 @@ export function BranchesView({
           </button>
         </div>
         <span className={styles.spacer} />
+        <PermissionPicker scope="review" value={permissionMode} onChange={setPermissionMode} />
         <Button
           size="sm"
           variant="primary"
@@ -316,7 +333,7 @@ export function BranchesView({
           pending={compareEndpoints.isPending}
           onClick={() =>
             compareEndpoints.mutate(
-              { target: { kind: GitReviewTarget.Compare, from: from.trim(), to: to.trim() } },
+              { permissionMode, target: { kind: GitReviewTarget.Compare, from: from.trim(), to: to.trim() } },
               { onSuccess: (started) => onOpenReview(started.id) },
             )
           }
@@ -333,9 +350,21 @@ export function BranchesView({
       )}
       {compared !== undefined &&
         (compared.since === '' ? (
-          <Compare projectId={project.id} from={compared.from} to={compared.to} onOpenReview={onOpenReview} />
+          <Compare
+            projectId={project.id}
+            permissionMode={permissionMode}
+            from={compared.from}
+            to={compared.to}
+            onOpenReview={onOpenReview}
+          />
         ) : (
-          <CompareSince projectId={project.id} since={compared.since} to={compared.to} onOpenReview={onOpenReview} />
+          <CompareSince
+            projectId={project.id}
+            permissionMode={permissionMode}
+            since={compared.since}
+            to={compared.to}
+            onOpenReview={onOpenReview}
+          />
         ))}
     </section>
   );

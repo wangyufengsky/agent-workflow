@@ -25,7 +25,8 @@ import { batchQuery } from '../batches/batches.queries.ts';
 import { dbConnectionsQuery } from '../databases/databases.queries.ts';
 import { designQuery } from '../designs/designs.queries.ts';
 import { gitReviewQuery } from '../git/git.queries.ts';
-import { ReviewBadge } from '../git/git-parts.tsx';
+import { isActiveReview, ReviewBadge } from '../git/git-parts.tsx';
+import { ReviewPermissionPicker } from '../git/review-permission-picker.tsx';
 import { initiativeQuery } from '../initiatives/initiatives.queries.ts';
 import { projectQuery } from '../projects/projects.queries.ts';
 import { scheduleQuery } from '../schedules/schedules.queries.ts';
@@ -150,7 +151,13 @@ function InitiativeEntityCard({ entity }: { entity: EntityRef }) {
 function GitReviewEntityCard({ entity }: { entity: EntityRef }) {
   // `git_review.updated` keeps this query current while the review runs (27 §7.4).
   const query = useQuery(gitReviewQuery(entity.id));
-  const status = query.data === undefined ? undefined : <ReviewBadge review={query.data} />;
+  const status =
+    query.data === undefined ? undefined : (
+      <>
+        <ReviewBadge review={query.data} />
+        {isActiveReview(query.data) && <ReviewPermissionPicker review={query.data} />}
+      </>
+    );
   return <Shell entity={entity} presence={byDetail(query, ErrorCode.GitReviewNotFound, status)} />;
 }
 
@@ -192,7 +199,15 @@ export function EntityCard({ entity, work }: { entity: EntityRef; work?: Collabo
       <Shell
         work={work}
         entity={entity}
-        presence={{ state: 'present', status: <span className="hint">{progressOf(work)}</span> }}
+        presence={{
+          state: 'present',
+          status: (
+            <>
+              <span className="hint">{progressOf(work)}</span>
+              {work.kind === EntityKind.GitReview && work.attemptId && <ReviewPermissionPicker review={work} />}
+            </>
+          ),
+        }}
       />
     );
   switch (entity.kind) {

@@ -15,6 +15,7 @@ export function reviewProgress(db: DbExecutor, ids: string[]) {
       projectId: reviews.projectId,
       project: projects.name,
       label: reviews.label,
+      permissionMode: reviews.permissionMode,
       status: attempts.status,
       error: attempts.error,
       createdAt: reviews.createdAt,

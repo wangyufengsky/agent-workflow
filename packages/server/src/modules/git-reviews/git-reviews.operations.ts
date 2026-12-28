@@ -4,6 +4,7 @@ import {
   gitDraftCommitMessageOp,
   listGitReviewsOp,
   readGitReviewEvidenceOp,
+  setGitReviewPermissionModeOp,
   startGitReviewOp,
   stopGitReviewOp,
   updateGitFindingStatusOp,
@@ -14,7 +15,12 @@ import type { GitReviewsService } from './git-reviews.service.ts';
 
 export function gitReviewOperations(reviews: GitReviewsService, drafts: CommitDrafts) {
   return [
-    implement(startGitReviewOp, ({ id, target, focus }, execution) => reviews.start(id, target, focus, execution)),
+    implement(startGitReviewOp, ({ id, target, focus, permissionMode }, execution) =>
+      reviews.start(id, target, focus, execution, permissionMode),
+    ),
+    implement(setGitReviewPermissionModeOp, ({ reviewId, permissionMode }) =>
+      reviews.setPermissionMode(reviewId, permissionMode),
+    ),
     implement(listGitReviewsOp, ({ id, to }) => ({ items: reviews.list(id, to) })),
     implement(getGitReviewOp, ({ reviewId }) => reviews.detail(reviewId)),
     implement(readGitReviewEvidenceOp, ({ reviewId, path, side }) => reviews.evidence(reviewId, path, side)),

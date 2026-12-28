@@ -80,6 +80,7 @@ test('五类工作从原卡分屏选择具体位置，专页追问与返回都�
       { type: 'text', text: '已准备好退款检查。' },
     ]);
     await queueAssistantTurn(request, [{ type: 'text', text: '已收到审查启动回执。' }]);
+    await queueAssistantTurn(request, [{ type: 'text', text: '审查已完成，请核对退款金额精度。' }]);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/?assistantProjectId=' + projectId);
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
@@ -95,6 +96,7 @@ test('五类工作从原卡分屏选择具体位置，专页追问与返回都�
       .getByRole('button', { name: '确认', exact: true })
       .click();
     await expect(stream).toContainText('已收到审查启动回执。', { timeout: TASK_RUN_TIMEOUT_MS });
+    await expect(stream).toContainText('审查已完成，请核对退款金额精度。', { timeout: TASK_RUN_TIMEOUT_MS });
     await expect(cards).toHaveCount(5);
     const id = new URL(page.url()).searchParams.get('conversation');
     const works = listCollaborationsOp.output.parse(

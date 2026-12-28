@@ -210,7 +210,7 @@ export function watchSessions(
     if (session.stopAfterSubmit && isSubmit && finished) finishSubmitted(attempt, session);
   }
 
-  /** 完全访问仍按请求读取任务当前档位。原生答复不占人工等待，也不重置本次尝试的计时。 */
+  /** 完全访问仍按请求读取当前档位。原生答复不占人工等待，也不重置本次尝试的计时。 */
   function routePermission(attempt: Attempt, session: LiveSession, event: PermissionEvent) {
     if (session.seenPermissions.has(event.permissionId)) return;
     session.seenPermissions.add(event.permissionId);
@@ -218,7 +218,7 @@ export function watchSessions(
     const currentPolicy = () =>
       taskId === null ? deps.readonlyPolicy(attempt.kind, attempt.id) : { ...deps.taskPolicy(taskId), taskId };
     const policy = currentPolicy();
-    const direct = taskId !== null && policy?.mode === PermissionMode.Full;
+    const direct = (taskId !== null || attempt.kind === AttemptKind.GitReview) && policy?.mode === PermissionMode.Full;
     const showWait = () => {
       record(attempt, session.view.toEntries(event));
       if (attempt.status === AttemptStatus.Running) state.park(session, attempt);

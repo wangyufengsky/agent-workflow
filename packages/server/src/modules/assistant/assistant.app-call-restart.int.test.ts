@@ -20,6 +20,7 @@ import {
   McpToolName,
   OPENCODE_AGENT_NAME,
   PermissionMode,
+  ServerEventType,
   sendAssistantMessageOp,
   setConversationPermissionModeOp,
   TranscriptEntryKind,
@@ -28,6 +29,7 @@ import { expect, it } from 'vitest';
 import { createFakeOpencode, type FakeOpencode, script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
+import { waitForEvent } from '../../../test/helpers/events.ts';
 import { callTool, connectMcp } from '../../../test/helpers/mcp.ts';
 import { type AppToolEvent, OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
 
@@ -146,7 +148,24 @@ for (const permissionMode of [PermissionMode.Ask, PermissionMode.Full])
         expect((await t.call(setConversationPermissionModeOp, { id, permissionMode })).status).toBe(200);
         if (permissionMode === PermissionMode.Full) report();
         t.fake.enqueue(script().callDeferredTool(name, args));
+        // 审查结束会单独唤醒开发会话。原生请求结束时，应用可能还在复核工作区，尚未发送回传。
+        const reply = '已收到审查结论。';
+        const returned =
+          permissionMode === PermissionMode.Full
+            ? waitForEvent(
+                t.app.events,
+                ServerEventType.AssistantUpdated,
+                (c) =>
+                  c.id === id &&
+                  !c.busy &&
+                  t.app.services.assistant
+                    .history(id)
+                    .entries.some((entry) => entry.kind === TranscriptEntryKind.Text && entry.data.text === reply),
+              )
+            : undefined;
+        if (returned) t.fake.enqueue(script().text(reply));
         await send('审查这里的修改');
+        await returned;
         await t.fake.settled();
         restore();
         const sessionId = t.app.services.assistant.recordOf(id).opencodeSessionId;
@@ -198,6 +217,10 @@ for (const permissionMode of [PermissionMode.Ask, PermissionMode.Full])
         try {
           await callTool(mcp, MCP_APP_CALL, { name, args, [MCP_SESSION_ARG]: sessionId, [MCP_CALL_ARG]: callId });
           expect(await snapshot()).toEqual(prior);
+          if (permissionMode === PermissionMode.Full) {
+            const [review] = prior.reports;
+            expect(native.prompts.filter((p) => p.text.includes(`/git/reviews/${review?.id}`))).toHaveLength(1);
+          }
         } finally {
           await mcp.close();
           await t.call(abortAssistantOp, { id });

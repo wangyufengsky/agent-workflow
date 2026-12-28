@@ -145,6 +145,10 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 - 超时、提醒（nudge）照尝试的通用规则；停止 = 中止尝试。
 - 同一项目同时只允许一次审查（`GIT_REVIEW_RUNNING`）。从检查到报告入库按项目占位，尝试与报告同事务写入。模型名额用尽时排队。准备、排队和运行期间占用工作树，获得名额后再次核验目录身份和读取权限。未提交目标同时核验分支与审查基准，失效时不启动专员。
 
+从助手发起的审查继承实际启动时发起会话的权限，随后独立保存。工作台直接发起时默认「始终询问」，可在开始审查前或分支页选择档位。排队或运行时可在审查标题旁或原对话的审查卡片切换。新档位只影响后续请求，已显示的审批卡仍需处理。
+
+「帮我批准」复用只读审批流程，文件访问按本次变更清单核对。「完全访问」对角色可请求的操作逐次自动批准，包括可能改变文件和 Git 的命令。角色禁用工具和工作树身份检查仍生效。审查结束后按 [15 §4.2](15-assistant.md#42-git-审查结果回到原对话) 回传创建它的对话。
+
 ### 4.4 MCP 工具 `submit_findings`
 
 ```ts
@@ -258,7 +262,8 @@ M4-08 的 Git 管理台只做了只读浏览（分支、提交、文件、worktr
 | `git.merge` | `POST /projects/:id/git/merge` `{ source, target, strategy, message? }` → `{ merged: true, commit } \| { merged: false, conflictFiles }` | critical | 是 |
 | `git.mergeWithAi` | `POST /projects/:id/git/merge-task` `{ source, target }` → 任务（`produces: task`） | write | 是 |
 | `git.createPullRequest` | `POST /projects/:id/git/pull-requests` `{ branch, base, title, body }` → `{ url, existed }` | critical | 是 |
-| `gitReviews.start` | `POST /projects/:id/git/reviews` `{ target, focus? }` → 审查（`produces: git_review`） | write | 是 |
+| `gitReviews.start` | `POST /projects/:id/git/reviews` `{ target, focus?, permissionMode? }` → 审查（`produces: git_review`） | write | 是，隐藏 permissionMode |
+| `gitReviews.setPermissionMode` | `PATCH /git/reviews/:reviewId/permission-mode` `{ permissionMode }` → 审查 | critical | 否 |
 | `gitReviews.list` / `get` | `GET /projects/:id/git/reviews?to`、`GET /git/reviews/:reviewId` | read | 是 |
 | `gitReviews.stop` | `POST /git/reviews/:reviewId/stop` | write | 是 |
 

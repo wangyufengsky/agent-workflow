@@ -5,6 +5,7 @@ import {
   type GitReviewDTO,
   GitReviewTarget,
   type GitReviewTargetInput,
+  PermissionMode,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -18,9 +19,11 @@ import { GIT_COPY as C } from '../../copy/git.ts';
 import { GIT_REVIEW_COPY as R } from '../../copy/git-review.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
+import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import styles from './git.module.css';
 import { gitReviewQuery, useStartReview, useStopReview } from './git.queries.ts';
 import { isActiveReview } from './git-parts.tsx';
+import { ReviewPermissionPicker } from './review-permission-picker.tsx';
 import { ReviewResult } from './review-result.tsx';
 
 function StartReview({
@@ -35,6 +38,7 @@ function StartReview({
   onStarted: (id: string) => void;
 }) {
   const [focus, setFocus] = useState('');
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(PermissionMode.Ask);
   return (
     <div className={`card ${styles.startReview}`}>
       <p className="hint">{C.reviewStartHint}</p>
@@ -51,13 +55,19 @@ function StartReview({
         />
       </div>
       <div className="row">
+        <PermissionPicker
+          scope="review"
+          value={permissionMode}
+          onChange={setPermissionMode}
+          disabled={start.isPending}
+        />
         <Button
           variant="brand"
           icon="sparkle"
           pending={start.isPending}
           onClick={() =>
             start.mutate(
-              { target, ...(focus.trim() === '' ? {} : { focus: focus.trim() }) },
+              { target, permissionMode, ...(focus.trim() === '' ? {} : { focus: focus.trim() }) },
               { onSuccess: (review) => onStarted(review.id) },
             )
           }
@@ -146,6 +156,7 @@ export function ReviewPanel({
         )}
         <span className={styles.spacer} />
         {running && <Elapsed since={review.createdAt} />}
+        {running && <ReviewPermissionPicker key={review.id} review={review} />}
         {running && (
           <Button size="sm" icon="stop" pending={stop.isPending} onClick={() => stop.mutate(review.id)}>
             {C.reviewStop}

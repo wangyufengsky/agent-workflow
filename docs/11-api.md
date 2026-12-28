@@ -337,9 +337,10 @@ type AttemptDTO = AttemptSummaryDTO & {
 | POST | `/projects/:id/git/merge` | `{ source, target, strategy: merge \| squash, message }` → `{ merged: true, commit }` 或 `{ merged: false, conflictFiles }`（冲突时已中止，目标不变）；以用户身份；目标检出在主工作区时要求它干净（`WORKTREE_DIRTY`），检出在别处 `GIT_BRANCH_IN_USE`，任务分支 `GIT_BRANCH_OWNED_BY_TASK`，critical |
 | POST | `/projects/:id/git/merge-task` | `{ source, target }` → 201 任务（`system.merge_branch` 系统流程，27 §3.6），write，`produces: task` |
 | POST | `/projects/:id/git/pull-requests` | `{ branch, base, title, body }` → 201 `{ url, existed }`：该分支已有打开的 PR 时直接返回它；`HOSTING_NOT_CONFIGURED`，critical |
-| POST | `/projects/:id/git/reviews` | `{ target, focus? }` → 201 审查 `GitReviewDTO`（含 `attemptId`，复用尝试详情、会话流 API 与 SSE）。`target` 支持 `{ kind: worktree, workspaceId?, main?: true }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`。除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`。write，`produces: git_review` |
+| POST | `/projects/:id/git/reviews` | `{ target, focus?, permissionMode? }` → 201 审查 `GitReviewDTO`（含 `permissionMode`、`attemptId`，复用尝试详情、会话流 API 与 SSE）。`target` 支持 `{ kind: worktree, workspaceId?, main?: true }`、`{ kind: commit, sha, parent? }`、`{ kind: branch, branch }`、`{ kind: range, from, to }`、`{ kind: compare, from, to }`。除 compare 外没有改动返回 400，同项目已有进行中的审查 409 `GIT_REVIEW_RUNNING`，`OPENCODE_NOT_READY`。write，`produces: git_review` |
 | GET | `/projects/:id/git/reviews?to` | 审查列表，新的在前；`to` 只列该提交的 |
 | GET | `/git/reviews/:reviewId` | 一次审查；`GIT_REVIEW_NOT_FOUND` |
+| PATCH | `/git/reviews/:reviewId/permission-mode` | critical，仅用户操作。传 `{ permissionMode }`，返回更新后的 `GitReviewDTO`。已结束返回 409 `STATE_TRANSITION_INVALID`。 |
 | PATCH | `/git/reviews/:reviewId/findings/:findingId` | write，传 `{ status }` 更新一条问题的人工处置并返回本次审查。重跑会创建独立审查；找不到问题时返回 404 |
 | GET | `/git/reviews/:reviewId/evidence?path&side` | 仅本地阅读器，read。读取报告引用的 old/new 证据，返回实际版本路径、`state`、文本 `content` 和可用的单文件 `patch`。未改动的间接受影响文件可读对应提交的正文。工作区文件与记录哈希不同返回 changed；老记录无法核对、文件不可读时返回 unavailable |
 | POST | `/git/reviews/:reviewId/export` | write，传 `{targetDir, overwrite?}` 从已成功的报告导出自包含 `index.html`，返回 `{path}`。非空未知目录返回 `DESIGN_EXPORT_DIR_NOT_EMPTY`，用户明确确认覆盖后只替换报告文件。 |
@@ -1031,7 +1032,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 - `task` 含 key、projectId、当前节点 stage、当前计划的 done 和 total，以及待答问题 questions（id 与题干 title）。
 - `knowledge_conversation` 含 projectId 和最新 attemptId。 `deck` 含最新 attemptId 与页数 slides。旧对象没有首轮时 attemptId 为 null，状态为 failed，problem 分别为 KNOWLEDGE_NOT_STARTED、DECK_NOT_STARTED，不虚构执行或待办。问答列表保留原条目，turnCount 为 0，详情可由用户继续。两种旧记录直接请求停止均返回对应的 409。
 - `delegation` 含 childId、removed 和 queuePosition。queuePosition 有值就显示真实排队位置。已清理子对话仍保留父方的委派记录。
-- `git_review`、`design`、`initiative`、`batch`、`schedule` 含 projectId，设计允许为空。审查、设计和需求计划的 `attemptId` 指向当前活动执行，无活动时为空。`inboxIds` 只含该执行仍开放的续作提问和权限请求。审查有专员调用时，按会话查询附带 `processSeq` 定位过程，只计一份报告。计划含 key、done 和 total。批次含 key、ended、succeeded、failed、review 和 total，已结束数包括取消。定时任务含可空的 nextRunAt。
+- `git_review`、`design`、`initiative`、`batch`、`schedule` 含 projectId，设计允许为空。审查、设计和需求计划的 `attemptId` 指向当前活动执行，无活动时为空。`inboxIds` 只含该执行仍开放的续作提问和权限请求。审查含 `permissionMode`。有专员调用时，按会话查询附带 `processSeq` 定位过程，只计一份报告。计划含 key、done 和 total。批次含 key、ended、succeeded、failed、review 和 total，已结束数包括取消。定时任务含可空的 nextRunAt。
 - `specialist` 仅在指定对话 id 时返回。助手调用图像处理员、文档处理员或数据库分析员时，每次调用对应一项。id 由会话 ID 和调用序号组成，seq 定位原工具记录，title 为角色名。执行中为 running，按回执标记 completed 或 failed。轮次结束仍无回执时为 aborted。摘要不含参数和输出，problem 为 null，inboxIds 为空。跨对话搜索不扫描每个会话的专员调用。
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。

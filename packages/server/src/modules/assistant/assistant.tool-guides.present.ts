@@ -77,6 +77,7 @@ function reviewHints({ name, inputSchema }: GuideTool) {
     return ['Only running reviews can be stopped. Use the matching reviewId.'];
   if (name !== assistantToolName(startGitReviewOp.id) || !fields.target) return [];
   const hints = [
+    'Reviews inherit this conversation’s permission mode. Once started, end the turn without polling. The result returns automatically.',
     'Only for a requested new review, submit the target directly. The reviewer gathers the diff, so skip preliminary shell and file reads. Use target.kind worktree for pending changes and put the topic in focus. Use commit for one revision, branch for a branch, range for changes since the merge base or compare for endpoint differences.',
   ];
   if (targetField(fields.target, 'workspaceId'))
