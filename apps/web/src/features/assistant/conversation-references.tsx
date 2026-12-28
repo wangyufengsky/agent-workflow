@@ -29,7 +29,7 @@ import { snapshotProjectFile } from '../attachments/attachments.api.ts';
 import { isImageAttachment, looksLikeOffice, useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import s from './conversation-references.module.css';
-import { type FileRoot, rootLabel } from './file-scope.ts';
+import { type FileRoot, portablePath, rootLabel } from './file-scope.ts';
 import {
   addReference,
   addWorkReference,
@@ -127,7 +127,7 @@ export function useComposerReferences(
   const view = useWorkbench(c?.id ?? '');
   const refs = view.refs ?? [];
   const location = async (root: FileRoot, path: string) => {
-    const quote = C.locationOnly(rootLabel(root), path);
+    const quote = C.locationOnly(rootLabel(root), portablePath(path));
     const attachment = await callOperation(snapshotAssistantContextOp, {
       source: { kind: 'selection', quote: 'file', text: quote, page },
     });
@@ -147,7 +147,7 @@ export function useComposerReferences(
     if (!enabled || !c) return toast(C.wrongMode, StatusTone.Danger);
     if (citation.kind === 'file') {
       const { root, path } = citation;
-      const name = path.split('/').at(-1) ?? path;
+      const name = portablePath(path).split('/').at(-1) ?? path;
       if ('workspaceId' in root && c.workspace?.id !== root.workspaceId) return;
       if ('projectId' in root && (c.workspace || root.projectId !== c.projectId)) return;
       // 预览器能显示的格式不一定能作为附件发送。页面明确标记只附位置，原草稿仍可发送。
