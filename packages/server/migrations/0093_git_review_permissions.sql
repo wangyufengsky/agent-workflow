@@ -1,0 +1,1 @@
+ALTER TABLE `git_reviews` ADD `permission_mode` text DEFAULT 'ask' NOT NULL;

@@ -8,6 +8,7 @@ import {
   GitComparisonStatus,
   GitFindingStatus,
   GitReviewTarget,
+  PermissionMode,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { openDatabase } from '../../core/db/database.ts';
@@ -70,6 +71,7 @@ it('迁移 0059 中的审查后，为重复历史问题补齐各自稳定的 ID�
       const repo = createGitReviewsRepo(upgraded.db);
       const historic = repo.find('old');
       expect(historic).toMatchObject({
+        permissionMode: PermissionMode.Ask,
         summary: '摘要',
         checkout: null,
         designId: null,
@@ -129,6 +131,7 @@ it('升级 0060 数据库后仍可读取历史报告，对比基线与结果可�
       expect(repo.find('old')?.comparison).toBeUndefined();
       repo.insert({
         id: 'compare',
+        permissionMode: PermissionMode.Ask,
         projectId: 'project',
         target: GitReviewTarget.Compare,
         checkout: null,

@@ -14,7 +14,7 @@ export function PermissionPicker({
 }: {
   value: PermissionMode;
   onChange(mode: PermissionMode): void;
-  scope?: 'conversation' | 'task' | 'knowledge' | 'design';
+  scope?: 'conversation' | 'task' | 'knowledge' | 'design' | 'review';
   disabled?: boolean;
   agentRole?: DevelopmentRole | undefined;
 }) {
@@ -59,7 +59,7 @@ export function PermissionPicker({
   }, [open]);
   const limited =
     scope === 'conversation' && (agentRole === DevelopmentRole.Plan || agentRole === DevelopmentRole.Readonly);
-  const readonlyCopy = scope === 'knowledge' || scope === 'design' ? C[scope] : undefined;
+  const readonlyCopy = scope === 'knowledge' || scope === 'design' || scope === 'review' ? C[scope] : undefined;
   const label = scope === 'task' || scope === 'conversation' ? C[scope] : C[scope].label;
   return (
     <>
@@ -75,13 +75,15 @@ export function PermissionPicker({
         onClick={() => setOpen(!open)}
       >
         {scope === 'conversation' && <Icon name={value === PermissionMode.Full ? 'alert' : 'shield'} size="sm" />}
-        {scope === 'task' || scope === 'design' ? `${label} · ` : ''}
+        {scope === 'task' || scope === 'design' || scope === 'review' ? `${label} · ` : ''}
         {C[value].name}
       </button>
       {open &&
         createPortal(
           <fieldset id={id} ref={panel} className={styles.panel} style={position} aria-label={label}>
-            <span className="hint">{limited ? C.limited.hint : scope === 'design' ? C.design.hint : C.question}</span>
+            <span className="hint">
+              {limited ? C.limited.hint : scope === 'design' || scope === 'review' ? C[scope].hint : C.question}
+            </span>
             {Object.values(PermissionMode).map((m) => (
               <button
                 key={m}

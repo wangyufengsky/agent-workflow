@@ -114,8 +114,12 @@ it('审查报告和审查专员合并后，报告进度同时更新工作树、�
   const other = collaborationsQuery('other').queryKey;
   const shared = [owner, allCollaborationsQuery.queryKey, collaborationSearchQuery('Git').queryKey];
   for (const key of shared)
-    client.setQueryData(key, { items: [{ ...task, kind: 'git_review', id: 'review', attemptId: 'review-run' }] });
-  client.setQueryData(other, { items: [{ ...task, kind: 'git_review', id: 'different', attemptId: 'different-run' }] });
+    client.setQueryData(key, {
+      items: [{ ...task, kind: 'git_review', id: 'review', attemptId: 'review-run', permissionMode: 'ask' }],
+    });
+  client.setQueryData(other, {
+    items: [{ ...task, kind: 'git_review', id: 'different', attemptId: 'different-run', permissionMode: 'ask' }],
+  });
   await refreshCollaborations(client, 'git_review', 'review');
   for (const key of shared) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
   expect(client.getQueryState(other)?.isInvalidated).toBe(false);

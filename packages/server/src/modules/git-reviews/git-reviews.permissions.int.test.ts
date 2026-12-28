@@ -1,10 +1,23 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AppError, ErrorCode, getProjectOp, resolveInboxOp, startGitReviewOp } from '@aw/shared';
+import {
+  AppError,
+  AttemptStatus,
+  ErrorCode,
+  getGitReviewOp,
+  getProjectOp,
+  InboxKind,
+  McpToolName,
+  PermissionDecision,
+  PermissionMode,
+  resolveInboxOp,
+  setGitReviewPermissionModeOp,
+  startGitReviewOp,
+} from '@aw/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
-import { addProject } from '../../../test/helpers/tasks.ts';
+import { addProject, inboxOpens } from '../../../test/helpers/tasks.ts';
 import { OpencodeEventType as E } from '../opencode/index.ts';
 
 let t: TestApp;
@@ -14,6 +27,47 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await t.close();
+});
+
+it('工作台按所选档位审批。运行中切档保留已显示的卡片，只影响下一次请求', async () => {
+  const { repo, project } = await addProject(t, { files: { 'refund.ts': 'old', 'other.ts': 'unrelated' } });
+  await writeFile(join(repo.path, 'refund.ts'), 'changed');
+  const read = 'cksum refund.ts';
+  const other = 'cksum other.ts';
+  t.fake.promptDocument = async () => JSON.stringify({ decision: 'once', reason: '核对变更文件' });
+  t.fake.enqueue(
+    script()
+      .requestPermission('bash', [read], { command: read })
+      .requestPermission('bash', [other], { command: other })
+      .requestPermission('bash', [other], { command: other })
+      .callTool(McpToolName.SubmitFindings, { summary: '核对已完成', findings: [] }),
+    { agent: 'aw-code-reviewer' },
+  );
+  const waiting = inboxOpens(t, InboxKind.Permission);
+  const { body: review } = await t.call(startGitReviewOp, {
+    id: project.id,
+    target: { kind: 'worktree' },
+    permissionMode: PermissionMode.Assisted,
+  });
+  const { item } = await waiting;
+  expect(item.payload).toMatchObject({ patterns: [other] });
+  expect(t.fake.permissionReplies.map((r) => r.reply)).toEqual([PermissionDecision.Once]);
+  const reviewId = review.id;
+  expect(
+    (await t.call(setGitReviewPermissionModeOp, { reviewId, permissionMode: PermissionMode.Full })).body.permissionMode,
+  ).toBe(PermissionMode.Full);
+  expect(t.app.services.inbox.listOpen({}).map((i) => i.id)).toContain(item.id);
+  await t.call(resolveInboxOp, { id: item.id, response: { decision: PermissionDecision.Once } });
+  await t.fake.settled();
+  expect(t.fake.permissionReplies.map((r) => r.reply)).toEqual(['once', 'once', 'once']);
+  expect((await t.call(getGitReviewOp, { reviewId })).body).toMatchObject({
+    status: AttemptStatus.Succeeded,
+    permissionMode: PermissionMode.Full,
+  });
+  expect((await t.call(setGitReviewPermissionModeOp, { reviewId, permissionMode: PermissionMode.Ask })).status).toBe(
+    409,
+  );
+  expect((await t.call(getProjectOp, { id: project.id })).body.allowedBash).toEqual([]);
 });
 
 async function reviewWithPermissions() {

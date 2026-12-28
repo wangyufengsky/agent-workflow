@@ -208,6 +208,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.git.mergeWithAi': '交给 AI 解决合并冲突',
   'op.git.createPullRequest': '创建 PR',
   'op.gitReviews.start': 'AI 审查',
+  'op.gitReviews.setPermissionMode': '设置 Git 审查权限',
   'op.gitReviews.list': 'AI 审查记录',
   'op.gitReviews.get': '查看 AI 审查',
   'op.gitReviews.stop': '停止 AI 审查',

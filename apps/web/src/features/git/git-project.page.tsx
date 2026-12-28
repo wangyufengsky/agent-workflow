@@ -453,9 +453,9 @@ function Workbench({
           status={status}
           onDialog={setDialog}
           onLog={(ref) => go({ view: 'commits', ref, sha: undefined })}
-          onReviewBranch={(branch) =>
+          onReviewBranch={(branch, permissionMode) =>
             startReview.mutate(
-              { target: { kind: GitReviewTarget.Branch, branch } },
+              { target: { kind: GitReviewTarget.Branch, branch }, permissionMode },
               { onSuccess: (review) => go({ view: 'review', review: review.id }) },
             )
           }

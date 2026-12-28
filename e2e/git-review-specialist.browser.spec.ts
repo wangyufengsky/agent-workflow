@@ -69,6 +69,21 @@ test('Git 审查先确认，专员跟随实际执行与停止，点击回到原�
   await writeFile(join(project.repoPath, 'refund.ts'), 'export const refund = 1;\n');
   await confirmation.getByRole('button', { name: '确认', exact: true }).click();
   await expect(confirmation).toContainText('审查已启动');
+  const card = stream.getByTestId('entity-card').filter({ hasText: 'Git 审查' });
+  await card.getByRole('button', { name: '审查权限 · 始终询问' }).click();
+  for (const theme of [ThemeId.Codex, ThemeId.Default]) {
+    await patchSettings(request, { 'ui.theme': theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(page.getByRole('group', { name: '审查权限' })).toBeVisible();
+    expect(await inspectPage(page)).toMatchObject({ contrast: [], overflow: [] });
+    await page.screenshot({ path: info.outputPath(`review-permissions-${theme}.png`), animations: 'disabled' });
+  }
+  await page
+    .getByRole('group', { name: '审查权限' })
+    .getByRole('button', { name: /帮我批准/ })
+    .click();
+  await expect(card.getByRole('button', { name: '审查权限 · 帮我批准' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '对话权限 · 始终询问' })).toBeVisible();
   await open.click({ timeout: TASK_RUN_TIMEOUT_MS });
   const panel = page.getByRole('complementary', { name: '协作' });
   const row = panel.getByRole('button', { name: /Git 评审员.*退款服务.*main/ });
@@ -78,6 +93,7 @@ test('Git 审查先确认，专员跟随实际执行与停止，点击回到原�
   const [review] = listGitReviewsOp.output.parse(await reviews.json()).items;
   if (!review) throw new Error('Expected the created Git review');
   expect(review.from).toBe(atStart);
+  expect(review.permissionMode).toBe(PermissionMode.Assisted);
   expect(review.files.map((file) => file.path)).toEqual(['refund.ts']);
   const stopped = await request.post(`${API_BASE}/git/reviews/${review.id}/stop`, { headers: AUTH, data: {} });
   await expect(stopped).toBeOK();
@@ -89,7 +105,7 @@ test('Git 审查先确认，专员跟随实际执行与停止，点击回到原�
     await page.screenshot({ path: info.outputPath(`review-specialist-${theme}.png`), animations: 'disabled' });
   }
   await row.click();
-  const card = stream.getByTestId('entity-card').filter({ hasText: 'Git 审查' });
+  await expect(card.getByRole('button', { name: /审查权限/ })).toHaveCount(0);
   await expect(card).toBeInViewport();
   await card.getByRole('button', { name: '打开', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/git/reviews/${review.id}`));

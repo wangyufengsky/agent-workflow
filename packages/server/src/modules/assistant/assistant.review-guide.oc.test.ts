@@ -70,12 +70,15 @@ it('@opencode T04 项目和 Build 只在按需加载后收到一份审查正文�
       const receipt = transcript.entries.find((entry) => entry.kind === TranscriptEntryKind.ToolResult);
       if (receipt?.kind !== TranscriptEntryKind.ToolResult) throw new Error('Missing review guide');
       expect(receipt.data).toMatchObject({ tool: name, status: 'completed', callId: reply?.tool_call_id });
-      expect(JSON.parse(receipt.data.output ?? '')).toMatchObject({
+      const described = JSON.parse(receipt.data.output ?? '');
+      expect(described).toMatchObject({
         guide: expect.stringContaining('## Git review'),
         tools: expect.arrayContaining([
           expect.objectContaining({ name: 'gitReviews_start', inputSchema: expect.any(Object) }),
         ]),
       });
+      expect(JSON.stringify(described.tools)).not.toContain('permissionMode');
+      expect(JSON.stringify(described.tools)).not.toContain('gitReviews_setPermissionMode');
       expect((await t.call(listConfirmationsOp, { id })).body.items).toEqual([]);
       const followup = await send('按这个方法申请审查第二个独立工作区，等我确认。', {
         name: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_CALL,

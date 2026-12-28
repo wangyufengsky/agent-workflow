@@ -30,7 +30,9 @@ import {
   gitUnstageOp,
   listGitReviewsOp,
   listWorktreesOp,
+  type PermissionMode,
   pruneWorktreesOp,
+  setGitReviewPermissionModeOp,
   startGitReviewOp,
   stopGitReviewOp,
   updateGitFindingStatusOp,
@@ -237,9 +239,18 @@ export function useDraftCommitMessage(id: string) {
 export function useStartReview(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { target: GitReviewTargetInput; focus?: string }) =>
+    mutationFn: (input: { target: GitReviewTargetInput; focus?: string; permissionMode: PermissionMode }) =>
       callOperation(startGitReviewOp, { id, ...input }),
     onSuccess: (review) => refreshGitReview(queryClient, id, review.id),
+  });
+}
+
+export function useSetGitReviewPermissionMode(reviewId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (permissionMode: PermissionMode) =>
+      callOperation(setGitReviewPermissionModeOp, { reviewId, permissionMode }),
+    onSuccess: (review) => refreshGitReview(queryClient, review.projectId, review.id),
   });
 }
 

@@ -1,4 +1,4 @@
-import type { DesignKnowledgeMatch, GitReviewTarget } from '@aw/shared';
+import { type DesignKnowledgeMatch, type GitReviewTarget, PermissionMode } from '@aw/shared';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { attemptsTable } from '../attempts/attempts.table.ts';
 import { projectDesignsTable } from '../designs/designs.table.ts';
@@ -23,6 +23,7 @@ export const gitReviewsTable = sqliteTable(
     /** 版本化的工作树来源。历史报告没有来源记录。 */
     checkout: text('checkout'),
     focus: text('focus'),
+    permissionMode: text('permission_mode').$type<PermissionMode>().notNull().default(PermissionMode.Ask),
     attemptId: text('attempt_id')
       .notNull()
       .references(() => attemptsTable.id),

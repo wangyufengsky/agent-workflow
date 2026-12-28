@@ -9,6 +9,12 @@ export const PERMISSIONS_COPY = {
     [PermissionMode.Assisted]: '审批员核对允许的只读操作，拿不准时询问你。',
     [PermissionMode.Full]: '只自动批准此角色范围内的新请求。',
   },
+  review: {
+    label: '审查权限',
+    hint: '仅对本次审查的新请求生效。已有审批卡仍需处理。',
+    [PermissionMode.Ask]: '需要额外权限时，由你逐次确认。',
+    [PermissionMode.Assisted]: '审批员核对变更范围内的只读命令，拿不准时询问你。',
+  },
   design: {
     label: '设计权限',
     hint: '适用于本设计之后的权限请求和章节。已出现的审批卡仍需处理。',

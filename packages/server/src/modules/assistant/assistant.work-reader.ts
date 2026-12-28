@@ -173,6 +173,7 @@ export function createWorkReader(
   return {
     list,
     addSource: repo.addSource,
+    source: repo.source,
     business: businessPosition.bind(null, deps),
     visibleFamily: repo.visibleFamily,
     positions: repo.positions,

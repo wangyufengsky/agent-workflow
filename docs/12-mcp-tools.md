@@ -811,7 +811,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 单次目录回复按 UTF-8 JSON 计，最多 32 KiB。主题过大时保留按单项继续查询的入口，单项定义不会截断或分页。指令中的其他操作同样遵守角色投影，查询不运行任何业务。手选内置方法首轮有独立软预算，余量不足时保留其必读名称与 `describe` 指引。
 
-例如 `{"action":"describe","query":"git-review"}` 可取回审查说明。同项目对话用 `{"name":"gitReviews_list","args":{}}` 实时查询历史。用 `{"name":"gitReviews_start","args":{"target":{"kind":"worktree"}}}` 审查当前工作区，明确选择另一处时在 target 内传 workspaceId 或 main。嵌套字段拼写错误必须拒绝，不得丢失后改到主目录。
+例如 `{"action":"describe","query":"git-review"}` 可取回审查说明。同项目对话用 `{"name":"gitReviews_list","args":{}}` 实时查询历史。用 `{"name":"gitReviews_start","args":{"target":{"kind":"worktree"}}}` 审查当前工作区，明确选择另一处时在 target 内传 workspaceId 或 main。嵌套字段拼写错误必须拒绝，不得丢失后改到主目录。 `permissionMode` 由服务端从发起会话读取，模型不能指定或修改。异步审查结束会回传原对话，无需轮询。
 
 桥接插件只向外层注入原生会话与稳定调用 ID。服务端从活动回合确定主体，对外层、内层、祖先委派、项目和工作区分别复核。拒绝递归、伪造元参数、前缀别名、已迁移的原直接入口和反向包装的直连工具。超出角色范围不返回目标定义。已授权的按需参数错误返回 `VALIDATION_FAILED`、`details.issues` 和该操作的 `details.inputSchema`。风险和“总是允许”只使用原 operation ID。审查开始保留逐次批准语义，取消不启动任何专员。
 

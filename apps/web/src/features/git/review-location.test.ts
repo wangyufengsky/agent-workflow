@@ -12,6 +12,7 @@ const review = (overrides: Partial<GitReviewDTO>): GitReviewDTO => ({
   to: 'merge',
   parent: null,
   focus: null,
+  permissionMode: 'ask',
   files: [],
   status: 'succeeded',
   model: null,

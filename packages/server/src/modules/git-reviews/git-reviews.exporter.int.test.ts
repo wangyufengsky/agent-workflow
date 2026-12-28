@@ -16,6 +16,7 @@ import {
   GitImpactTargetKind,
   type GitReviewDTO,
   GitReviewTarget,
+  PermissionMode,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exportGitReviewReport } from './git-reviews.exporter.ts';
@@ -32,6 +33,7 @@ function review(): GitReviewDTO {
     to: 'head-sha',
     parent: 1,
     focus: null,
+    permissionMode: PermissionMode.Ask,
     files: [],
     status: AttemptStatus.Succeeded,
     model: null,

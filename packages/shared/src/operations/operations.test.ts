@@ -60,6 +60,7 @@ describe('操作清单的标注（M5-10）', () => {
         'git.deleteBranch',
         'git.merge',
         'git.push',
+        'gitReviews.setPermissionMode',
         'inbox.resolve',
         'initiativeTemplates.delete',
         'initiatives.delete',

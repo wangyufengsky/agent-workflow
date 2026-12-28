@@ -46,6 +46,7 @@ import {
   type SaveWorkbenchReportDraft,
   type SendAssistantMessageRequest,
   ServerEventType,
+  startGitReviewOp,
   TranscriptEntryKind,
   type TranscriptPage,
   TranscriptSystemEvent,
@@ -126,7 +127,7 @@ import { type Conversation, createAssistantRepo } from './assistant.repo.ts';
 import { createConversationSearch, isBusinessCreation } from './assistant.search.ts';
 import { prepareHandoffs } from './assistant.source-context.ts';
 import { createSourceRepo } from './assistant.sources.repo.ts';
-import { specialistHistory } from './assistant.specialists.ts';
+import { reviewResultMessage, specialistHistory } from './assistant.specialists.ts';
 import { createTerminals } from './assistant.terminals.ts';
 import { AssistantTimers, type InternalMessageMeta } from './assistant.timers.ts';
 import { isDeferred } from './assistant.tool-guides.ts';
@@ -280,6 +281,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   const transcriptFile = (c: { id: string }) => join(directory, ASSISTANT_CONVERSATIONS_DIR, `${c.id}.jsonl`);
   const index = createConversationSearch(db, transcriptFile);
   const work = createWorkReader(deps, index.refresh);
+  // 只按真实创建来源回传，工作台直接发起的审查及查看报告的其他会话没有接收权。
+  deps.gitReviews.onEnded((reviewId) => {
+    const origin = work.source(EntityKind.GitReview, reviewId);
+    if (origin?.available)
+      deliverInternalMessage(origin.conversationId, reviewResultMessage(deps.gitReviews.get(reviewId)));
+  });
   const conditions = createConditionWaits(deps, {
     repo,
     work,
@@ -2437,6 +2444,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           [{ kind: TranscriptEntryKind.EntityRef, data: entity, operationId: contract.id, sourceSeq }],
           unit.afterRollback,
         );
+        // 启动回执返回到登记来源之间也可能结束。回执已含终态时无需再唤醒。
+        if (contract.id === startGitReviewOp.id) {
+          const review = deps.gitReviews.get(entity.id);
+          if (review.finishedAt !== null && startGitReviewOp.output.parse(output).finishedAt === null)
+            deliverInternalMessage(id, reviewResultMessage(review));
+        }
         unit.afterCommit(() => publish(id));
       });
     },

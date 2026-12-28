@@ -11,6 +11,7 @@ import {
   gitFindingSchema,
   gitReviewImpactsSchema,
   gitReviewRegressionChecksSchema,
+  type PermissionMode,
 } from '@aw/shared';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -107,6 +108,9 @@ export function createGitReviewsRepo(db: DbExecutor) {
         .orderBy(desc(r.createdAt))
         .all()
         .map(toReview);
+    },
+    setPermissionMode(id: string, permissionMode: PermissionMode): void {
+      db.update(r).set({ permissionMode }).where(eq(r.id, id)).run();
     },
     setResult(
       id: string,

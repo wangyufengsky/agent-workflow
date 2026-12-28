@@ -26,6 +26,7 @@ import {
   gitReviewEvidenceStateSchema,
   gitReviewTargetSchema,
 } from '../../enums/git.ts';
+import { permissionModeSchema } from '../../enums/system.ts';
 import { attemptStatusSchema, taskStatusSchema } from '../../enums/task.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { designRelativePathSchema, designTitleSchema } from '../design/block.ts';
@@ -348,6 +349,7 @@ export const gitReviewSchema = z.object({
   /** For a commit: the parent (1-based) it was compared with; null for other targets. */
   parent: z.number().nullable(),
   focus: z.string().nullable(),
+  permissionMode: permissionModeSchema,
   files: z.array(diffFileSchema),
   status: attemptStatusSchema,
   model: z.string().nullable(),

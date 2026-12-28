@@ -7,7 +7,7 @@ import {
 } from '../contracts/api/git.ts';
 import { EntityKind, InputRef } from '../enums/entity.ts';
 import { diffSideSchema, gitFindingStatusSchema } from '../enums/git.ts';
-import { OperationRisk } from '../enums/system.ts';
+import { OperationRisk, permissionModeSchema } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
 
 // AI reviews in the Git workbench (27 §4, D109): read-only, structured findings.
@@ -22,7 +22,13 @@ export const startGitReviewOp = defineOperationContract({
   title: 'op.gitReviews.start',
   description:
     'Review uncommitted changes, a commit, a branch or a merge-base range read-only, or compare two commit endpoints directly',
-  input: z.strictObject({ id: projectId, target: gitReviewTargetInputSchema, focus: gitReviewFocusSchema.optional() }),
+  assistantOmit: ['permissionMode'],
+  input: z.strictObject({
+    id: projectId,
+    target: gitReviewTargetInputSchema,
+    focus: gitReviewFocusSchema.optional(),
+    permissionMode: permissionModeSchema.optional(),
+  }),
   output: gitReviewSchema,
   // Starts a model session that reads the repository and uses model quota.
   risk: OperationRisk.Write,
@@ -58,6 +64,18 @@ export const getGitReviewOp = defineOperationContract({
   output: gitReviewSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/git/reviews/:reviewId' },
+});
+
+export const setGitReviewPermissionModeOp = defineOperationContract({
+  ...common,
+  id: 'gitReviews.setPermissionMode',
+  title: 'op.gitReviews.setPermissionMode',
+  description: 'Set the approval policy for subsequent requests in an active Git review',
+  input: z.object({ reviewId: z.string(), permissionMode: permissionModeSchema }),
+  output: gitReviewSchema,
+  http: { method: 'PATCH', path: '/git/reviews/:reviewId/permission-mode' },
+  risk: OperationRisk.Critical,
+  expose: { palette: false, assistant: false },
 });
 
 export const stopGitReviewOp = defineOperationContract({

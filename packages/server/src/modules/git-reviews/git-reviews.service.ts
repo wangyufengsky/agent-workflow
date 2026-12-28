@@ -11,6 +11,7 @@ import {
   type GitReviewDTO,
   GitReviewTarget,
   type GitReviewTargetInput,
+  PermissionMode,
   ServerEventType,
   SessionAgent,
   type SubmitFindingsInput,
@@ -19,6 +20,7 @@ import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { OperationExecution } from '../../core/operations/operations.ts';
 import type { AttemptsService } from '../attempts/index.ts';
+import type { ReadonlyPermissionPolicy } from '../permissions/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { SettingsService } from '../settings/index.ts';
@@ -85,6 +87,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
       to: review.toSha,
       parent: review.parent,
       focus: review.focus,
+      permissionMode: review.permissionMode,
       files: review.files.map(({ worktreeHash: _hash, designUncovered: _uncovered, ...file }) => file),
       uncoveredPaths: [...new Set(review.files.flatMap((file) => file.designUncovered ?? []))],
       designId: review.designId,
@@ -130,6 +133,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     }
   }
 
+  const ended = new Set<(reviewId: string) => void>();
   attempts.onSignal(({ type, attempt }) => {
     if (attempt.kind !== AttemptKind.GitReview) return;
     const review = repo.findByAttempt(attempt.id);
@@ -138,6 +142,8 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     unit.transact(() => {
       if (type === 'ended') repo.finish(review.id, clock.now());
       publish(review);
+      // 只有结束信号触发回传，和结束时间一起入库。提交发现、切档与处置只更新卡片。
+      if (type === 'ended') for (const listener of ended) listener(review.id);
     });
   });
 
@@ -145,10 +151,32 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
     inspectWorktree(deps.resolveCheckout, review, attempts.get(review.attemptId).directory);
 
   return {
+    onEnded(listener: (reviewId: string) => void) {
+      ended.add(listener);
+    },
     // 取证期间尚无尝试行。插入后由统一的尝试占用检查接管。
     occupiesWorkspace: (id: string | undefined, directory: string) =>
       [...starting.values()].some((s) => (id !== undefined && id === s.id) || directory === s.directory),
     get: (id: string): GitReviewDTO => toDto(mustFind(id)),
+    permissionPolicy(attemptId: string): ReadonlyPermissionPolicy | undefined {
+      const review = repo.findByAttempt(attemptId);
+      // 始终询问沿用原来的人工审批路径。帮我批准只核对本次变更清单中的文件。
+      if (!review || review.permissionMode === PermissionMode.Ask) return undefined;
+      return {
+        mode: review.permissionMode,
+        intent: `Review ${review.label}\n${review.focus ?? ''}`,
+        canReadFile: (path) => review.files.some((file) => file.path === path || file.oldPath === path),
+      };
+    },
+    setPermissionMode(id: string, permissionMode: PermissionMode): GitReviewDTO {
+      const review = mustFind(id);
+      if (!isRunning(review)) throw new AppError(ErrorCode.StateTransitionInvalid, 'This Git review has ended');
+      unit.transact(() => {
+        repo.setPermissionMode(id, permissionMode);
+        publish(review);
+      });
+      return toDto({ ...review, permissionMode });
+    },
     async detail(id: string): Promise<GitReviewDTO> {
       const review = mustFind(id);
       const dto = toDto(review);
@@ -171,6 +199,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
       input: GitReviewTargetInput,
       focus: string | undefined,
       execution?: OperationExecution,
+      permissionMode: PermissionMode = PermissionMode.Ask,
     ): Promise<GitReviewDTO> {
       const project = projects.getRepository(projectId);
       attempts.requireReady();
@@ -181,7 +210,7 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
       try {
         await execution?.revalidate();
         const { review, directory, prompt } = await prepareReview(deps, project, input, focus, workspaceId);
-        await execution?.revalidate();
+        await execution?.revalidate(undefined, permissionMode);
         const reviewer = roles.getByKey(BuiltinRoleKey.Reviewer);
         await attempts.start(
           {
@@ -194,15 +223,16 @@ export function createGitReviewsService(deps: GitReviewsServiceDeps) {
             roleId: reviewer.id,
             directory,
             beforeLaunch: async () => {
-              await execution?.revalidate('launch');
               await resolveReviewCheckout(deps.resolveCheckout, review, directory, 'dispatch');
+              // 排队、创建原生会话期间双方都可以切档，首条消息派发前必须按保存的档位复核。
+              await execution?.revalidate('launch', mustFind(review.id).permissionMode);
             },
             title: `${SESSION_TITLE_PREFIX} · ${project.name} · ${review.label}`,
             model: reviewer.model ?? settings.get('ai.defaultModel'),
             prompt,
           },
           () => {
-            repo.insert(review);
+            repo.insert({ ...review, permissionMode });
             publish(review);
           },
         );

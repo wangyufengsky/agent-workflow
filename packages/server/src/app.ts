@@ -559,6 +559,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     readonlyPolicy: (kind, id): ReadonlyPermissionPolicy | undefined => {
       if (isDesignAttemptKind(kind)) return designs.permissionPolicy(id);
       if (kind === AttemptKind.Research) return readKnowledgePermissionPolicy(database.db, id);
+      if (kind === AttemptKind.GitReview) return gitReviews.service.permissionPolicy(id);
       return undefined;
     },
     sessions,
