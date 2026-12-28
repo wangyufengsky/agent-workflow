@@ -132,6 +132,37 @@ test('侧栏只引用实际选中的文字，允许直接发送，不会把引�
   await expect(panel.getByTestId('assistant-user-message').last()).toHaveText('请解读引用内容。');
 });
 
+test('PDF 卡片和无法解析的二进制文件只引用相对位置，原有草稿仍能发送', async ({ page, request }) => {
+  await queueAssistantTurn(request, [
+    { type: 'edit', file: '材料/订单.pdf', content: '%PDF-1.7\n\0合成数据甲' },
+    { type: 'edit', file: '材料/批次.bin', content: '\0合成数据乙' },
+    { type: 'text', text: '订单材料已生成。' },
+  ]);
+  await page.goto('/?assistant=true');
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const form = input.locator('xpath=ancestor::form');
+  const history = page.getByTestId('home-messages');
+  await input.fill('生成两份材料');
+  await input.press('Enter');
+  await expect(history).toContainText('订单材料已生成。');
+  await input.fill('只说明这两份文件在哪里');
+  for (const file of ['订单.pdf', '批次.bin']) {
+    const card = history.getByRole('region', { name: '助手生成的文件' }).filter({ hasText: file });
+    await card.getByRole('button', { name: '引用卡片' }).click();
+    const location = form.getByRole('button', { name: '查看 文件位置.txt' }).filter({ hasText: file });
+    await expect(location).toContainText('仅引用位置');
+    await location.click();
+    const preview = page.getByRole('dialog', { name: '文件位置.txt' });
+    await expect(preview).toContainText(`材料/${file}`);
+    await expect(preview).not.toContainText('合成数据');
+    await page.keyboard.press('Escape');
+  }
+  await expect(input).toHaveValue('只说明这两份文件在哪里');
+  await queueAssistantTurn(request, [{ type: 'text', text: '都在材料目录中。' }]);
+  await input.press('Enter');
+  await expect(history).toContainText('都在材料目录中。');
+});
+
 test('项目文件和对话产物同名时分别读取，工作区拖放沿用版本核对', async ({ page, request, ownConversation }) => {
   const project = await createProject(request, null);
   const path = '清单.txt';

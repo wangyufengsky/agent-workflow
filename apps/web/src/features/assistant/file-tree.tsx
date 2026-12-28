@@ -6,13 +6,10 @@ import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { assistantFilesQuery } from './assistant.queries.ts';
 import { draggableFile, QuoteButton } from './conversation-references.tsx';
-import { type FileRoot, generatedEntries, parents, treeKey } from './file-scope.ts';
+import { type FileRoot, generatedEntries, parents, rootLabel, treeKey } from './file-scope.ts';
 import s from './workspace.module.css';
 import { directoryQuery, openWorkspaceTab, updateWorkbench, useWorkbench } from './workspace-state.ts';
 
-function rootLabel(root: FileRoot) {
-  return 'source' in root ? C.generated : 'projectId' in root ? C.projectFiles : C.workspaceFiles;
-}
 type Props = { id: string; root: FileRoot; selected?: string; q?: string };
 type Branch = Props & { path: string; tree: string[]; expand: (next: string[]) => void };
 

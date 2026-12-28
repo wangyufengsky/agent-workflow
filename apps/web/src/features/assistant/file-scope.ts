@@ -1,6 +1,12 @@
+import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
+
 export type RepositoryRoot = { workspaceId: string } | { projectId: string };
 export type FileRoot = RepositoryRoot | { source: 'conversation' };
 export const generated = { source: 'conversation' } as const;
+
+export function rootLabel(root: FileRoot) {
+  return 'source' in root ? C.generated : 'projectId' in root ? C.projectFiles : C.workspaceFiles;
+}
 
 export function repositoryRoot(projectId: string | null, workspaceId: string | undefined): RepositoryRoot | undefined {
   if (workspaceId) return { workspaceId };

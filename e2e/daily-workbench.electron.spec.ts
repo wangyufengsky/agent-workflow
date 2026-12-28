@@ -396,7 +396,12 @@ test('日常工作台 · 空库浏览登录，选用目录 Skill，审批期间�
     await model.selectOption('daily/chat');
     await openWorkspaceTab(page, '文件');
     const filesPanel = page.getByRole('complementary', { name: '文件', exact: true });
-    await filesPanel.getByRole('button', { name: file }).click();
+    const fileRow = filesPanel.getByRole('button', { name: file, exact: true });
+    await fileRow.dragTo(input);
+    await expect(input).toBeFocused();
+    await button(`移除引用 ${file}`).click();
+    await expect(page.getByRole('group', { name: '工作区引用' })).toHaveCount(0);
+    await fileRow.click();
     await filesPanel.getByText('引用文件', { exact: true }).click();
     await filesPanel.getByLabel('起始行').fill('2');
     await filesPanel.getByLabel('结束行').fill('2');

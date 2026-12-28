@@ -44,13 +44,14 @@ export function createAssistantSnapshots(
         source = '会话中的本机表格，仅引用文件位置，保留原可见范围';
         body = input.path;
       } else if (input.kind === 'selection') {
-        name = input.quote === 'message' ? '引用片段.txt' : input.quote === 'card' ? '引用卡片.txt' : '选中文字.txt';
-        const description =
-          input.quote === 'card'
-            ? '用户引用的会话卡片'
-            : input.quote === 'message'
-              ? '用户选取的会话片段'
-              : '用户选取或粘贴的文字';
+        const labels = {
+          message: ['引用片段.txt', '用户选取的会话片段'],
+          card: ['引用卡片.txt', '用户引用的会话卡片'],
+          file: ['文件位置.txt', '只引用文件相对位置，未附带文件内容'],
+          selection: ['选中文字.txt', '用户选取或粘贴的文字'],
+        } as const;
+        const [filename, description] = labels[input.quote ?? 'selection'];
+        name = filename;
         source = `${description}；来源页面 ${input.page.page} ${JSON.stringify(input.page.params)}`;
         body = input.text;
       } else {

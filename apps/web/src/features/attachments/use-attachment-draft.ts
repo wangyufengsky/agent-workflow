@@ -50,6 +50,9 @@ function readImageDataUrl(file: File): Promise<string | undefined> {
   });
 }
 
+/** 服务端按内容判定为二进制后，草稿改为显示文件位置说明。 */
+type Snapshot = AttachmentDTO | { attachment: AttachmentDTO; quote: string };
+
 /** One attachment of the input being written: uploading, ready to send, or failed with the backend's error. */
 export type DraftAttachment = { quote?: string } & (
   | { key: string; name: string; state: 'uploading'; image?: boolean | undefined; previewUrl?: string | undefined }
@@ -98,7 +101,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
 
   function track(
     name: string,
-    work: () => Promise<AttachmentDTO>,
+    work: () => Promise<Snapshot>,
     {
       onReady,
       imageFile,
@@ -122,9 +125,10 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
       });
     }
     work().then(
-      (attachment) => {
+      (result) => {
         // 移除正在生成的快照后，迟到的响应不能重开预览；未引用的原件由附件清理回收。
         if (!pending.current.delete(key)) return;
+        const { attachment, quote: excerpt } = 'attachment' in result ? result : { attachment: result, quote };
         const keepPreview = isImageAttachment(attachment);
         update(key, (item) => {
           const previewUrl = keepPreview && item.state !== 'failed' ? item.previewUrl : undefined;
@@ -133,7 +137,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
             name: attachment.name,
             state: 'ready',
             attachment,
-            ...(quote && { quote }),
+            ...(excerpt && { quote: excerpt }),
             ...(previewUrl === undefined ? {} : { previewUrl }),
           };
         });
@@ -198,7 +202,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     /** 显式引用复用上传、失败、预览、数量上限与回收逻辑。草稿中的选区文字只保存在内存中。 */
     addSnapshot(
       name: string,
-      work: () => Promise<AttachmentDTO>,
+      work: () => Promise<Snapshot>,
       options?: { onReady?: (attachment: AttachmentDTO) => void; quote?: string },
     ): void {
       if (items.length >= availableSlots) {

@@ -2,6 +2,7 @@ import {
   ASSISTANT_CONTEXT_MAX_CHARS,
   type AssistantConversationDTO,
   ATTACHMENTS_PER_INPUT_MAX,
+  ErrorCode,
   StatusTone,
   snapshotAssistantContextOp,
 } from '@aw/shared';
@@ -16,7 +17,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { callOperation } from '../../api/client.ts';
+import { ApiError, callOperation } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { toast } from '../../components/toast.tsx';
@@ -24,10 +25,11 @@ import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { dropFilesInto } from '../attachments/attachment-bar.tsx';
+import { snapshotProjectFile } from '../attachments/attachments.api.ts';
 import { isImageAttachment, looksLikeOffice, useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import s from './conversation-references.module.css';
-import type { FileRoot } from './file-scope.ts';
+import { type FileRoot, rootLabel } from './file-scope.ts';
 import {
   addReference,
   addWorkReference,
@@ -124,15 +126,20 @@ export function useComposerReferences(
   const client = useQueryClient();
   const view = useWorkbench(c?.id ?? '');
   const refs = view.refs ?? [];
+  const location = async (root: FileRoot, path: string) => {
+    const quote = C.locationOnly(rootLabel(root), path);
+    const attachment = await callOperation(snapshotAssistantContextOp, {
+      source: { kind: 'selection', quote: 'file', text: quote, page },
+    });
+    return { attachment, quote };
+  };
   const read = useMutation({
     mutationKey: readingKey(c?.id),
     mutationFn: async (path: string) => {
       if (!inWorkspace(c)) return;
       const file = await client.fetchQuery({ ...fileQuery(c, path), staleTime: 0 });
-      if (file.kind !== 'text') {
-        toast(file.kind === 'large' ? DEV_COPY.large(file.size) : DEV_COPY.binary, StatusTone.Danger);
-        return;
-      }
+      if (file.kind === 'large') return toast(DEV_COPY.large(file.size), StatusTone.Danger);
+      if (file.kind === 'binary') return files.addSnapshot(path, () => location({ workspaceId: c.workspace.id }, path));
       addReference(c.id, { workspaceId: c.workspace.id, path, version: file.version });
     },
   });
@@ -141,26 +148,31 @@ export function useComposerReferences(
     if (citation.kind === 'file') {
       const { root, path } = citation;
       const name = path.split('/').at(-1) ?? path;
-      if ('workspaceId' in root) {
-        if (c.workspace?.id !== root.workspaceId) return;
+      if ('workspaceId' in root && c.workspace?.id !== root.workspaceId) return;
+      if ('projectId' in root && (c.workspace || root.projectId !== c.projectId)) return;
+      // 预览器能显示的格式不一定能作为附件发送。页面明确标记只附位置，原草稿仍可发送。
+      if (/\.(pdf|webp|gif|avif|pptx?)$/i.test(name)) {
+        files.addSnapshot(name, () => location(root, path));
+      } else if ('workspaceId' in root && !isImageAttachment({ name }) && !looksLikeOffice(name)) {
         if (files.full && !refs.some((ref) => ref.path === path && !ref.lines))
           return toast(ATTACHMENTS_COPY.tooMany, StatusTone.Danger);
-        if (isImageAttachment({ name }) || looksLikeOffice(name)) {
-          files.addSnapshot(name, () =>
-            callOperation(snapshotAssistantContextOp, {
-              source: { kind: 'workspaceFile', id: c.id, workspaceId: root.workspaceId, path },
-            }),
-          );
-        } else read.mutate(path);
-      } else if ('projectId' in root) {
-        if (c.workspace || root.projectId !== c.projectId) return;
-        files.addProjectFile({ projectId: root.projectId, path });
+        read.mutate(path);
       } else {
-        files.addSnapshot(name, () =>
-          callOperation(snapshotAssistantContextOp, {
-            source: { kind: 'conversationFile', id: c.id, path },
-          }),
-        );
+        files.addSnapshot(name, async () => {
+          try {
+            if ('projectId' in root) return await snapshotProjectFile({ projectId: root.projectId, path });
+            return await callOperation(snapshotAssistantContextOp, {
+              source:
+                'workspaceId' in root
+                  ? { kind: 'workspaceFile', id: c.id, workspaceId: root.workspaceId, path }
+                  : { kind: 'conversationFile', id: c.id, path },
+            });
+          } catch (error) {
+            if (error instanceof ApiError && error.code === ErrorCode.AttachmentInvalidType)
+              return location(root, path);
+            throw error;
+          }
+        });
       }
     } else if (citation.kind === 'work') {
       addWorkReference(c.id, citation.selection);

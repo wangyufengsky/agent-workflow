@@ -105,6 +105,7 @@ export const ASSISTANT_COPY = {
     quoteText: '引用片段',
     quoteCard: '引用卡片',
     quoteFile: (path: string) => `引用文件 ${path}`,
+    locationOnly: (root: string, path: string) => `仅引用位置 · ${root} / ${path}`,
     quoteOnly: '请解读引用内容。',
     quoteLimit: (limit: number) => `引用最多支持 ${limit.toLocaleString()} 个字符，请选取较短的片段。`,
     drag: '拖到输入框引用文件',

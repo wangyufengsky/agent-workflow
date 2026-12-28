@@ -159,7 +159,7 @@ const assistantContextSourceSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('selection'),
-    quote: z.enum(['message', 'card']).optional(),
+    quote: z.enum(['message', 'card', 'file']).optional(),
     text: z.string().trim().min(1).max(ASSISTANT_CONTEXT_MAX_CHARS),
     page: assistantPageRefSchema,
   }),
