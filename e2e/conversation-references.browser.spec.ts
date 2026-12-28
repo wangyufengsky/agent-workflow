@@ -134,7 +134,8 @@ test('侧栏只引用实际选中的文字，允许直接发送，不会把引�
 
 test('PDF 卡片和无法解析的二进制文件只引用相对位置，原有草稿仍能发送', async ({ page, request }) => {
   await queueAssistantTurn(request, [
-    { type: 'edit', file: '材料/订单.pdf', content: '%PDF-1.7\n\0合成数据甲' },
+    // 同时覆盖 Windows 返回的反斜杠和文件栏使用的正斜杠。
+    { type: 'edit', file: '材料\\订单.pdf', content: '%PDF-1.7\n\0合成数据甲' },
     { type: 'edit', file: '材料/批次.bin', content: '\0合成数据乙' },
     { type: 'text', text: '订单材料已生成。' },
   ]);
@@ -150,7 +151,7 @@ test('PDF 卡片和无法解析的二进制文件只引用相对位置，原有�
     const card = history.getByRole('region', { name: '助手生成的文件' }).filter({ hasText: file });
     await card.getByRole('button', { name: '引用卡片' }).click();
     const location = form.getByRole('button', { name: '查看 文件位置.txt' }).filter({ hasText: file });
-    await expect(location).toContainText('仅引用位置');
+    await expect(location).toContainText(`仅引用位置 · 对话文件 / 材料/${file}`);
     await location.click();
     const preview = page.getByRole('dialog', { name: '文件位置.txt' });
     await expect(preview).toContainText(`材料/${file}`);
