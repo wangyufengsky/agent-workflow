@@ -29,8 +29,11 @@ test('将待确认的 AI 计划保存为固定流程', async ({ page, request })
   const original = await saveTemplate.getAttribute('href');
   if (!original) throw new Error('Missing link to plan version 1');
   await page.getByRole('button', { name: '编辑计划' }).click();
-  await page.getByTestId('step-impl').click();
-  await page.getByTestId('plan-node-form').getByLabel('标题').fill('实现功能第二版');
+  // 编辑器已选中第一步。画布初次缩放时重复点击可能落在空白处，清掉选择。
+  await expect(page.getByTestId('step-impl')).toBeVisible();
+  const title = page.getByTestId('plan-node-form').getByLabel('标题');
+  await expect(title).toHaveValue('实现功能');
+  await title.fill('实现功能第二版');
   await page.getByRole('button', { name: '保存修改' }).click();
   await expect(page.getByText('AI 的计划 · 第 2 版')).toBeVisible();
   // 旧链接应仍指向第一版，不影响当前正在确认的计划。
