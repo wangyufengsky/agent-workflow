@@ -30,7 +30,11 @@ function payload(evidence: ReportEvidence, review: ReturnType<typeof dailyReview
   const { kind, periodStart, periodEnd, projectIds, template, current, journals, todos } = report;
   const keys = new Set(items.map((item) => item.key));
   // 自动稿可能仍把今天刚勾完的事项列为明日计划。重新取证时只延续人工修订、主会话要求和已关联的未完安排。
-  const keepDraft = !review || current?.manuallyEdited || current?.trigger === WorkbenchReportTrigger.Agent;
+  const keepDraft =
+    !review ||
+    current?.manuallyEdited ||
+    current?.sourceConversationId != null ||
+    current?.trigger === WorkbenchReportTrigger.Agent;
   const pending = new Set(todos.filter((todo) => todo.status !== WorkbenchTodoStatus.Done).map((todo) => todo.id));
   const plans = current?.tomorrowSuggestions.filter((item) => item.todoId && pending.has(item.todoId));
   return JSON.stringify({

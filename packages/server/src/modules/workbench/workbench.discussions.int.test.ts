@@ -9,10 +9,13 @@ import {
   listWorkbenchTodosOp,
   ServerEventType,
   saveWorkbenchJournalOp,
+  saveWorkbenchReportDraftOp,
   sendAssistantMessageOp,
   updateConversationOp,
   updateSettingsOp,
   upsertWorkbenchTodoOp,
+  WorkbenchReportTrigger,
+  workbenchReportSchema,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { script } from '../../../test/fakes/fake-opencode.ts';
@@ -109,6 +112,43 @@ it('同名待办按完整编号核对引用，只保留未完成计划，未知�
     expect((await t.call(generateWorkbenchReportOp, daily)).status).toBe(502);
     expect((await t.call(getWorkbenchReportOp, { id: first.body.id })).body).toEqual(first.body);
   }
+});
+
+it('主会话草稿连续两次手动整理，保留来源和限制，记录最新触发方式', async () => {
+  const id = (await t.call(createConversationOp, {})).body.id;
+  await t.call(updateSettingsOp, { 'assistant.alwaysAllow': [saveWorkbenchReportDraftOp.id] });
+  await t.call(saveWorkbenchJournalOp, { date, content: '已联调', updatedAt: 0 });
+  const report = {
+    title: '联调日报',
+    content: '已联调，未上线，请勿发群',
+    evidenceKeys: [`journal:${date}`],
+    tomorrowSuggestions: [],
+  };
+  const [, written] = await runAssistantTurn(
+    t,
+    id,
+    script()
+      .callDeferredTool('workbench_activity', { from: date, to: date, reportKind: daily.kind })
+      .callDeferredTool('workbench_saveReportDraft', { ...daily, ...report }),
+  );
+  const draft = workbenchReportSchema.parse(written?.result);
+  expect(draft).toMatchObject({ trigger: WorkbenchReportTrigger.Agent, manuallyEdited: false });
+  const inputs: string[] = [];
+  t.fake.promptDocument = async ({ text }) => {
+    inputs.push(text);
+    return JSON.stringify(report);
+  };
+  const first = await t.call(generateWorkbenchReportOp, daily);
+  expect(first.status).toBe(200);
+  const second = await t.call(generateWorkbenchReportOp, daily);
+  expect(second.status).toBe(200);
+  expect(inputs.map((text) => JSON.parse(text).current?.content)).toEqual([report.content, report.content]);
+  expect(second.body).toMatchObject({
+    id: draft.id,
+    trigger: WorkbenchReportTrigger.Manual,
+    sourceConversationId: id,
+    manuallyEdited: false,
+  });
 });
 
 it('一键日报用当天可见对话核对待办，隔日重整仍能找到原结论，原文不会复制进证据卡或活动列表', async () => {

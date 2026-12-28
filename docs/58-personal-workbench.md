@@ -135,8 +135,8 @@
 | `content` | TEXT | NOT NULL | Markdown 正文 |
 | `evidence_json` | TEXT | NOT NULL DEFAULT `'[]'` | 结构化依据快照 `WorkbenchEvidenceItem[]` |
 | `tomorrow_suggestions_json` | TEXT | NOT NULL DEFAULT `'[]'` | [明日计划](#tomorrow)的 `{ text, todoId? }[]`，沿用原列 |
-| `source_conversation_id` | TEXT | NULL → `assistant_conversations.id` ON DELETE SET NULL | 自然语言请求的真实来源会话。按钮和定时不关联聊天 |
-| `trigger` | TEXT | NOT NULL | `manual`、`agent`、`schedule`，记录整理来源 |
+| `source_conversation_id` | TEXT | NULL → `assistant_conversations.id` ON DELETE SET NULL | 自然语言请求的真实来源会话。按钮和定时新建时为空，重整已有日报时保留原来源，其他主会话接手时更新 |
+| `trigger` | TEXT | NOT NULL | `manual`、`agent`、`schedule`，记录最近一次整理的触发方式 |
 | `manually_edited`（59 PR 2） | INTEGER | NOT NULL DEFAULT true | `manuallyEdited`。手工编辑后置为真，历史稿保留为受保护稿。新生成且未手改的草稿为假 |
 | `evidence_at`（59 PR 3） | INTEGER | 可空 | `evidenceAt`，本次跨项目取证的开始时间，随成功结果写入。没有可靠起点时不自动重写 |
 | `created_at` / `updated_at` | INTEGER | NOT NULL | 创建与更新时间 |
