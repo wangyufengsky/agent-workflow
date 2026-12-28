@@ -627,7 +627,7 @@ function Stream({
   const segments = useMemo(
     () =>
       segmentExploration(ordered, {
-        busy: conversation.busy,
+        activeTurnStart: conversation.busy ? turnStart : null,
         results,
         seconds,
         mergedByToolSeq: permissions.mergedByToolSeq,
@@ -637,6 +637,7 @@ function Stream({
     [
       ordered,
       conversation.busy,
+      turnStart,
       results,
       seconds,
       permissions.mergedByToolSeq,
@@ -675,10 +676,10 @@ function Stream({
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);
   const thinking = conversation.busy && writingKey === undefined && !runningCall;
   const lastLength = last !== undefined && 'partId' in last ? last.data.text.length : 0;
-  // Follows the newest message until the user scrolls up (25 §4.1).
+  // 会话往来的正文由协作查询补齐，可能晚于最后一条回复。只在仍跟随最新消息时贴底。
   const liveCount = entries.filter((entry) => entry.seq > openedThrough).length;
   const stick = useStickToBottom(
-    `${last?.seq}:${lastLength}:${conversation.busy}:${confirmations?.length ?? 0}`,
+    `${last?.seq}:${lastLength}:${conversation.busy}:${confirmations?.length ?? 0}:${peers.size}`,
     liveCount,
   );
   const scroll = useReadingPosition(conversation.id, stick, pages, loadingConfirmations);

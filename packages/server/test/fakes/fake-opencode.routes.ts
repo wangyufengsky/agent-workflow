@@ -13,6 +13,7 @@ const stepSchema = z.discriminatedUnion('type', [
     tool: z.string(),
     input: z.record(z.string(), z.unknown()),
     output: z.string().default(''),
+    error: z.string().optional(),
   }),
   z.object({
     type: z.literal('callTool'),

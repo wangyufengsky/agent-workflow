@@ -15,6 +15,7 @@ import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { TRANSFER_COPY as C } from '../../copy/task-transfer.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { ClampedText } from '../stream/clamped-text.tsx';
 import { conversationsQuery } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import styles from './collaboration.module.css';
@@ -24,6 +25,8 @@ import { useSourceVisit } from './source-location.ts';
 import { businessSelection } from './work-navigation.ts';
 import { addWorkReference, openPanel, revealConversation, type WorkSelection } from './workspace-state.ts';
 
+const PEER_PREVIEW_LINES = 3;
+
 export function PeerMessage({ message }: { message: SessionMessageDTO }) {
   const label = COLLABORATION_COPY.peer(
     message.outgoing,
@@ -31,18 +34,22 @@ export function PeerMessage({ message }: { message: SessionMessageDTO }) {
     message.peerTitle || ASSISTANT_COPY.untitled,
   );
   return (
-    <div className={styles.peer}>
-      <Link
-        to={ROUTES.home}
-        search={{ conversation: message.peerId, original: true }}
-        className={styles.pill}
-        data-outgoing={message.outgoing}
-        title={label}
-      >
-        {label}
-      </Link>
-      <p>{message.content}</p>
-    </div>
+    <ClampedText
+      className={styles.peer}
+      text={message.content}
+      lines={PEER_PREVIEW_LINES}
+      heading={
+        <Link
+          to={ROUTES.home}
+          search={{ conversation: message.peerId, original: true }}
+          className={styles.pill}
+          data-outgoing={message.outgoing}
+          title={label}
+        >
+          {label}
+        </Link>
+      }
+    />
   );
 }
 

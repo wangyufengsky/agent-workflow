@@ -23,6 +23,7 @@ const reads: FakeStep[] = Array.from({ length: READS }, (_, i) => ({
   type: 'tool',
   tool: 'read',
   input: { filePath: `src/module-${i}.ts` },
+  ...(i === 0 && { error: 'File not found' }),
 }));
 
 test.beforeEach(({ request }) => patchSettings(request, { 'ui.theme': 'codex' }));
@@ -99,7 +100,12 @@ test('J22 步骤的会话流：思考、固定高度、上翻后回到最新、�
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(ended).toContainText(`已提交结果 · 思考 1 段 · ${READS + 1} 个动作`);
   await toggle.click();
-  await expect(ended.getByTestId('stream-group')).toContainText(`查看 ${READS} 个文件`);
+  const group = ended.getByTestId('stream-group');
+  const summary = group.getByRole('button', { name: `查看 ${READS} 个文件 · 1 个失败` });
+  await expect(summary).toHaveAttribute('aria-expanded', 'false');
+  await summary.click();
+  await group.getByRole('button', { name: /src\/module-0\.ts/ }).click();
+  await expect(group.getByText('File not found')).toBeVisible();
   await expect(ended.getByTestId('stream-thinking')).toContainText('思考了');
 
   // Expanded step page: every attempt in its own stream, ended ones folded; long instructions stay in their column.

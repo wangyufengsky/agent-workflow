@@ -46,7 +46,7 @@ export type FakeStep =
   /** The model's reasoning, streamed like text (25 §2.1). */
   | { type: 'think'; text: string }
   /** A native tool call that only reads (`read`, `grep`, a bash command …): reported, nothing happens. */
-  | { type: 'tool'; tool: string; input: Record<string, unknown>; output: string }
+  | { type: 'tool'; tool: string; input: Record<string, unknown>; output: string; error?: string | undefined }
   | { type: 'callTool'; server: FakeMcpServer; name: string; args: Record<string, unknown> }
   | { type: 'permission'; permission: string; patterns: string[]; input?: Record<string, unknown> | undefined }
   | { type: 'hang' }
@@ -338,10 +338,15 @@ export function createFakeOpencode(clock = systemClock) {
           break;
         }
         case 'tool': {
-          const { tool, input, output } = step;
+          const { tool, input, output, error } = step;
+          const call = { type: E.Tool, ...ids, callId: partId, tool, input } as const;
+          emit({ ...call, status: ToolCallStatus.Running });
+          if (error !== undefined) {
+            emit({ ...call, status: ToolCallStatus.Error, error });
+            break;
+          }
           if (tool === 'todowrite') todos.set(sessionId, assistantTodoSchema.array().parse(input.todos));
-          emit({ type: E.Tool, ...ids, callId: partId, tool, status: ToolCallStatus.Running, input });
-          emit({ type: E.Tool, ...ids, callId: partId, tool, status: ToolCallStatus.Completed, input, output });
+          emit({ ...call, status: ToolCallStatus.Completed, output });
           break;
         }
         case 'text':
