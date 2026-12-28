@@ -344,11 +344,16 @@
 
 .peer {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
   min-width: 0;
+  max-height: 50dvh;
   padding: var(--s-2) var(--s-3);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--panel);
+  color: var(--sub);
   overflow-wrap: anywhere;
 }
 .peer::before {
@@ -362,8 +367,9 @@
   pointer-events: none;
 }
 .pill {
-  display: inline-block;
-  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: var(--s-1) var(--s-3);
   border-radius: var(--r-pill);
   background: var(--accent-fill);
@@ -380,10 +386,9 @@
 .pill:hover {
   text-decoration: underline;
 }
-.peer p {
-  margin-top: var(--s-1);
-  white-space: pre-wrap;
-  color: var(--sub);
+.peer p[data-open="true"] {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 /* Nested Session Detail Card */

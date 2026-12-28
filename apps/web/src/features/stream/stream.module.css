@@ -559,6 +559,23 @@ button.actionHead:hover {
   font-size: var(--fs-xs);
   color: var(--accent);
 }
+.clampHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.clampHeader .more {
+  flex: none;
+  margin: 0;
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  color: var(--accent-ink);
+}
+.clampHeader .more:hover {
+  background: var(--accent-fill);
+}
 
 /* A browser action's frame (29 §8.3): what the page showed after it. */
 .frame {

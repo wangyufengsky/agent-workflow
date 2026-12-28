@@ -101,7 +101,7 @@ describe('探索过程分组', () => {
       ],
     ]);
     const segments = segmentExploration(entries, {
-      busy: false,
+      activeTurnStart: null,
       results,
       seconds: new Map([['think-1', 62]]),
       mergedByToolSeq: merged,
@@ -123,19 +123,44 @@ describe('探索过程分组', () => {
     expect(segments[1]?.kind).toBe('entry');
   });
 
-  it('运行中位于流末尾的探索过程保持展开', () => {
+  it('回复期间连续完成的读操作已归组，仍在执行的操作单独显示', () => {
+    const read = toolResult(2, 1, 'read');
+    const search = toolResult(4, 3, 'grep', 'error');
+    const running = toolCall(5, 'read', { filePath: 'b.ts' });
+    const segments = segmentExploration(
+      [toolCall(1, 'read', { filePath: 'a.ts' }), read, toolCall(3, 'grep', { pattern: 'foo' }), search, running],
+      {
+        activeTurnStart: 0,
+        results: new Map([
+          ['c1', read],
+          ['c3', search],
+        ]),
+        seconds: new Map(),
+        mergedByToolSeq: new Map(),
+        foldedPermissions: new Set(),
+        foldedHistory: new Set(),
+      },
+    );
+    expect(segments).toMatchObject([
+      { kind: 'exploration', group: { readCount: 1, searchCount: 1, failedCount: 1 } },
+      { kind: 'entry', entry: running },
+    ]);
+  });
+
+  it('尚无结果的并行操作在当前轮显示进度，新一轮开始后旧记录保持折叠', () => {
     const entries: TranscriptEntry[] = [
       toolCall(1, 'read', { filePath: 'a.ts' }),
       toolCall(2, 'grep', { pattern: 'foo' }),
     ];
-    const segments = segmentExploration(entries, {
-      busy: true,
+    const options = {
       results: new Map(),
       seconds: new Map(),
       mergedByToolSeq: new Map(),
-      foldedPermissions: new Set(),
-      foldedHistory: new Set(),
-    });
+      foldedPermissions: new Set<number>(),
+      foldedHistory: new Set<number>(),
+    };
+    const segments = segmentExploration(entries, { ...options, activeTurnStart: 0 });
     expect(segments.every((segment) => segment.kind === 'entry')).toBe(true);
+    expect(segmentExploration(entries, { ...options, activeTurnStart: 3 })).toMatchObject([{ kind: 'exploration' }]);
   });
 });

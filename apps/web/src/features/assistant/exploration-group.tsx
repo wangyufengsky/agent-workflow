@@ -23,7 +23,6 @@ export function ExplorationGroup({ group, children }: { group: ExplorationGroupD
       data-exploration
       data-failed={hasFailed || undefined}
       data-testid="exploration-group"
-      open={hasFailed || undefined}
     >
       <summary className={styles.head}>
         <span className={styles.icon} aria-hidden="true">

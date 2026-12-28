@@ -119,9 +119,9 @@ export function ActionBar({ item, detailed }: { item: StreamAction; detailed: bo
   );
 }
 
-/** Calls in a row of an ended stream, folded into one line; a group with a failed call starts open. */
+/** 失败数已在摘要中标明，明细由用户展开。 */
 export function ActionGroup({ actions, detailed }: { actions: StreamAction[]; detailed: boolean }) {
-  const [open, setOpen] = useState(() => actions.some((a) => a.state === 'failed'));
+  const [open, setOpen] = useState(false);
   return (
     <div className={styles.group} data-testid="stream-group">
       <button type="button" className={styles.groupHead} aria-expanded={open} onClick={() => setOpen(!open)}>

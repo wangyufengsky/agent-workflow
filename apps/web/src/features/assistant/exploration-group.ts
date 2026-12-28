@@ -57,21 +57,18 @@ export type StreamSegment =
   | { kind: 'entry'; entry: TranscriptEntry }
   | { kind: 'exploration'; group: ExplorationGroupData };
 
-/**
- * Collapses contiguous completed runs of read-only tool calls (and intermediate reasoning) into summary groups.
- * Runs that are still active at the end of a busy conversation stay expanded.
- */
+/** 连续完成的只读操作及时归组，尚在执行的工具保留各自的进度。 */
 export function segmentExploration(
   entries: readonly TranscriptEntry[],
   {
-    busy,
+    activeTurnStart,
     results,
     seconds,
     mergedByToolSeq,
     foldedPermissions,
     foldedHistory,
   }: {
-    busy: boolean;
+    activeTurnStart: number | null;
     results: ReadonlyMap<string, ToolResultEntry>;
     seconds: ReadonlyMap<string, number>;
     mergedByToolSeq: ReadonlyMap<number, readonly MergedPermission[]>;
@@ -89,7 +86,7 @@ export function segmentExploration(
     (entry.kind === TranscriptEntryKind.Permission && foldedPermissions.has(entry.seq)) ||
     foldedHistory.has(entry.seq);
 
-  const flush = (isAtEnd: boolean) => {
+  const flush = () => {
     if (buffer.length === 0) return;
     // Keep trailing reasoning outside the group so conclusions or active thought stay visible.
     const trailing: TranscriptEntry[] = [];
@@ -97,7 +94,7 @@ export function segmentExploration(
       const tail = buffer.pop();
       if (tail !== undefined) trailing.unshift(tail);
     }
-    if (toolCount >= EXPLORATION_MIN_TOOLS && !(busy && isAtEnd)) {
+    if (toolCount >= EXPLORATION_MIN_TOOLS) {
       let readCount = 0;
       let searchCount = 0;
       let commandCount = 0;
@@ -149,7 +146,11 @@ export function segmentExploration(
       else segments.push({ kind: 'entry', entry });
       continue;
     }
-    if (entry.kind === TranscriptEntryKind.ToolCall && classifyExplorationTool(entry) !== null) {
+    if (
+      entry.kind === TranscriptEntryKind.ToolCall &&
+      (activeTurnStart === null || entry.seq <= activeTurnStart || results.has(entry.data.callId)) &&
+      classifyExplorationTool(entry) !== null
+    ) {
       buffer.push(entry);
       toolCount += 1;
       continue;
@@ -158,9 +159,9 @@ export function segmentExploration(
       buffer.push(entry);
       continue;
     }
-    flush(false);
+    flush();
     segments.push({ kind: 'entry', entry });
   }
-  flush(true);
+  flush();
   return segments;
 }
