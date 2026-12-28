@@ -5,7 +5,16 @@ import {
   TranscriptEntryKind,
 } from '@aw/shared';
 import { mergeTranscriptParts } from '../attempts/index.ts';
+import { redact } from '../browser/index.ts';
 import type { OpencodeClient } from '../opencode/index.ts';
+
+/** 跨会话阅读和工作台摘录共用同一套凭据过滤。 */
+export function redactSessionText(text: string) {
+  return redact(text).replace(
+    /\b(?:sk-[\w-]{8,}|gh[pousr]_[\w-]{8,}|github_pat_[\w-]{8,}|AKIA[A-Z0-9]{16})/g,
+    '[redacted]',
+  );
+}
 
 /** 只保留可见对话文字。合并同一段流式回复，保持它在对话中的位置。 */
 export function visibleAssistantMessages(entries: readonly TranscriptEntry[]) {

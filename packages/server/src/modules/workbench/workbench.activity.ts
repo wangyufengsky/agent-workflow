@@ -266,12 +266,19 @@ export function createWorkbenchActivity(deps: ActivityDeps) {
       });
     }
 
-    // 4. Assistant conversations (excluding archived short-lived scheduled runs)
+    // 继续讨论会推进 updated_at。按轮次找回该日期的会话，跨日回合在开始和结束日都能查到。
     const chatRows = deps.db.all<{ id: string; projectId: string | null; title: string; updatedAt: number }>(sql`
-      SELECT id, project_id AS projectId, title, updated_at AS updatedAt
-      FROM assistant_conversations
-      WHERE archived = 0 AND updated_at >= ${startMs} AND updated_at <= ${endMs}${projectClause}
-      ORDER BY updated_at DESC
+      WITH activity(id, at) AS (
+        SELECT id, updated_at FROM assistant_conversations WHERE updated_at BETWEEN ${startMs} AND ${endMs}
+        UNION ALL
+        SELECT conversation_id, CASE WHEN ended_at BETWEEN ${startMs} AND ${endMs} THEN ended_at ELSE started_at END
+        FROM assistant_turns
+        WHERE started_at BETWEEN ${startMs} AND ${endMs} OR ended_at BETWEEN ${startMs} AND ${endMs}
+      )
+      SELECT id, project_id AS projectId, title, MAX(at) AS updatedAt
+      FROM assistant_conversations JOIN activity USING (id)
+      WHERE archived = 0${projectClause}
+      GROUP BY id ORDER BY updatedAt DESC, id
       LIMIT 51
     `);
     for (const c of take(chatRows, 50)) {

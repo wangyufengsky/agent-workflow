@@ -348,6 +348,10 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 报告整理见 `workbench.reports.int.test.ts`、`assistant.workbench-reports.int.test.ts`、`workbench-reports.browser.spec.ts` 和 `assistant-report.browser.spec.ts`。推进受控时钟核对取证后新增、同毫秒写入、手稿、定稿、删除、新增第二份以及模型超时。确认失败不改原稿、取证时间或待办。用同一期的多份报告、切页、切日与键盘操作核对模板、来源、确认次数及最终 ID。日视图挂起时仍能按周期选稿、切日后查看新日报。并发读取同一天时，各次待办和时间线都应反映本次读取时的进度。手改后紧接着追加工作志，挂起旧日视图响应，核对浏览器已取消旧请求、页面能显示新正文与进展。0088 的原库同时检查定稿、原始 JSON、检索、实际 Markdown 和首次定时动作。
 
+手动日报在 `workbench.discussions.int.test.ts` 用临时会话跑完整的发言、委派和回传。核对文档模型实际收到的当日问答、子任务交付、长回复末尾修订、待办关联及统计。跨天补写、排除、项目筛选和归档分别检查。确认工具输出和内部推理未进入请求，新增的对话摘录未进入日视图、定时任务、周报或工作台工具回执。
+
+在 `workbench-reports.browser.spec.ts` 只录入三条待办，整理一次，再全部勾完后重新整理。核对仍为同一份报告，证据变为三项完成，省略空的明日计划不报错。集成用例再核对新请求不混入旧结论，重名事项按完整编号区分，未知引用不改原稿。
+
 真实模型对照运行 `pnpm build:plugin` 后用 `TZ=UTC pnpm test:live live/workbench-reports.live.test.ts`。同一场景先在浏览器点整理，再经主会话修改，核对真实 Git 来源、排除项、原待办、限定语、工作台回执和 SQLite 重读。主会话修订阶段不得发起额外的文档归纳。页面与主会话保存的明日计划都要保留原待办 ID，未勾选时待办内容和日期不变。
 
 交接见 `assistant.workbench-handoff.int.test.ts` 与 `workbench-handoff.browser.spec.ts`。检查原会话、普通/项目草稿、权限受限和已归档的接收方，核对实际模型请求、历史链接、关联回填以及未发输入。请求准备过程中修改或删除原记录不能把旧内容送给模型，另一条消息或旧回执也不能接管这条待办。

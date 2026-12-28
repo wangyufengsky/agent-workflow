@@ -308,7 +308,7 @@ export function createWorkbenchService(deps: WorkbenchServiceDeps) {
   }
 
   async function generate(evidence: ReportEvidence, trigger: WorkbenchReportTrigger) {
-    const output = await deps.aiRunner(evidence);
+    const output = await deps.aiRunner(evidence, trigger);
     return writeDraft(prepareReport(evidence, output), trigger, null);
   }
 

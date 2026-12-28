@@ -144,6 +144,49 @@ for (const previous of [false, true]) {
   });
 }
 
+test('今日只写三条待办，整理后全部勾完再整理，原日报更新为三项已完成', async ({ page, request }) => {
+  const date = '2034-03-15';
+  await createProject(request, null);
+  await page.clock.setFixedTime(new Date(`${date}T12:00:00`));
+  await page.goto('/workbench');
+  const input = page.getByPlaceholder('添加待办，回车保存…');
+  const suggestions: { text: string; todoId: string }[] = [];
+  try {
+    for (const text of ['整理接口清单', '补充设计文档', '发送联调通知']) {
+      await input.fill(text);
+      const saved = page.waitForResponse(`${base}/todos/upsert`);
+      await input.press('Enter');
+      const todo = workbenchTodoSchema.parse(await (await saved).json());
+      suggestions.push({ text, todoId: todo.id });
+    }
+    const evidenceKeys = suggestions.map(({ todoId }) => `todo:${todoId}`);
+    const draft = {
+      title: '联调准备日报',
+      content: '三项准备工作待完成',
+      evidenceKeys,
+      tomorrowSuggestions: suggestions,
+    };
+    await queueDocument(request, JSON.stringify(draft));
+    const first = await generate(page, '整理日报');
+    await expect(page.getByText(draft.content, { exact: true })).toBeVisible();
+    for (let count = 1; count <= 3; count++) {
+      await button(page, '标记完成').first().click();
+      await expect(button(page, '取消完成')).toHaveCount(count);
+    }
+    const content = '三项准备工作均已完成';
+    await queueDocument(request, JSON.stringify({ title: draft.title, content, evidenceKeys }));
+    const second = await generate(page, '整理日报');
+    await expect(page.getByText(content, { exact: true })).toBeVisible();
+    expect(second).toMatchObject({ id: first.id, content, tomorrowSuggestions: [] });
+    expect(second.evidence.map(({ key, summary }) => [key, summary])).toEqual(evidenceKeys.map((key) => [key, 'done']));
+    expect(await reportsFor(request, date)).toEqual([second]);
+    await expect(button(page, '取消完成')).toHaveCount(3);
+  } finally {
+    await clean(request, date);
+    for (const { todoId } of suggestions) await request.delete(`${base}/todos/${todoId}`, { headers: AUTH });
+  }
+});
+
 test('01 · 今日卡读取人工修订，新工作志只提醒进展，主动重排先确认', async ({ page, request }, info) => {
   const date = '2033-06-20';
   await prepare(request, page, date);

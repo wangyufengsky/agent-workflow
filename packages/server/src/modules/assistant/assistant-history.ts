@@ -69,6 +69,22 @@ export function readAssistantHistory(file: string, before?: number): AssistantHi
   return { entries: mergeTranscriptParts(entries.reverse()), lastSeq, before: offset || null };
 }
 
+/** 从尾部读到当天起点。在合并流式分片前按日期筛选，跨午夜的回复只取当天部分。 */
+export function readDiscussionEntries(
+  file: string,
+  startMs: number,
+  endMs: number,
+  effective: (seq: number) => boolean,
+) {
+  const entries: TranscriptEntry[] = [];
+  for (const { entry } of newestEntries(file)) {
+    if (entry.ts < startMs) break;
+    if (entry.ts > endMs || !effective(entry.seq)) continue;
+    if (entry.kind === TranscriptEntryKind.UserMessage || entry.kind === TranscriptEntryKind.Text) entries.push(entry);
+  }
+  return entries.reverse();
+}
+
 // 仅使用原始发言明确指定的唯一待办。不能把其他回合或一组同名事项猜作这次任务的来源。
 export function sourceTodo(file: string, seq: number) {
   for (const { entry } of newestEntries(file)) {
