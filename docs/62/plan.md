@@ -85,4 +85,5 @@
 
 - macOS arm64 上使用临时 Linux OpenSSH 容器。密码、带口令私钥、独立 SSH Agent 均完成真实认证。核对首次与轮换后的主机指纹、非默认端口、真实 PTY 尺寸、中文空格和单引号目录、SFTP 不可用时的终端、独立关闭及凭据重启行为。
 - Electron 构建与 `electron-builder --dir` 生成的应用均从界面测试连接，再以密码登录。两次启动间只恢复配置和指纹，未保存密码为空。远端实际写入的两份工作目录记录与期望一致。个人终端未调用模型。[亮色](evidence/personal-codex.png) · [暗色](evidence/personal-default.png)。
+- 在打包的 Mac 应用内补验了加密私钥选择和临时 Agent 登录。检索后只将选区加入指定的对话草稿，预览内容与选区逐字相同。主机公钥变更时界面列出新旧指纹，取消核实后仍保持断开。
 - Windows 和 Linux 桌面端的实体设备及系统 Agent 未在本机验证。Linux CI 的真实 SSH 集成与桌面启动检查分开记录。

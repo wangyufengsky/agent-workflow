@@ -6,6 +6,7 @@ test('命令面板与左栏共用服务器页，配置可独立于对话增删�
   const project = await createProject(request, null);
   await page.setViewportSize({ width: 1024, height: 700 });
   await page.goto('/');
+  await expect(page.getByLabel('告诉助手，或开始任务', { exact: true })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   const command = page.getByRole('dialog', { name: '命令面板' }).getByRole('combobox');
   await command.fill('服务器');
