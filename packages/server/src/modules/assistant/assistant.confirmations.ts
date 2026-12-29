@@ -16,6 +16,7 @@ import {
   ErrorCode,
   followUpKnowledgeOp,
   hasCodeSource,
+  isSshOperation,
   type NeedsConfirmationOutput,
   OperationRisk,
   replaceRequirementsOp,
@@ -59,6 +60,7 @@ function toolOf({ operationId, input }: Confirmation) {
   return input.targetProjectId ? AssistantToolName.SessionSpawn : AssistantToolName.DelegateWork;
 }
 export type ConfirmationsDeps = Omit<DelegatedOperationDeps, 'reviewInScope'> & {
+  ssh: import('../ssh/index.ts').SshService;
   delegationProgress: (id: string, requestId: string, input?: Record<string, unknown>) => unknown;
   db: Db;
   unit: UnitOfWork;
@@ -181,7 +183,10 @@ export function createConfirmations(deps: ConfirmationsDeps) {
 
   function publish(record: Confirmation): AssistantConfirmationDTO {
     const dto = toDto(record);
-    deps.events.publish({ type: ServerEventType.AssistantConfirmation, data: dto });
+    deps.events.publish({
+      type: ServerEventType.AssistantConfirmation,
+      data: isSshOperation(record.operationId) ? { id: dto.id, conversationId: dto.conversationId } : dto,
+    });
     return dto;
   }
 
@@ -211,6 +216,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
         : undefined;
       const lifetime = turn && signal ? AbortSignal.any([turn, signal]) : (turn ?? signal);
       let input = await operationTarget(deps.db, conversations.development, deps.decks, origin, impl.contract, scoped);
+      if (isSshOperation(operationId)) input = await deps.ssh.conversations.capture(conversationId, operationId, input);
       // 只记录模型提出整页替换时的目标页基准，批准时仍使用原卡上的值。
       if (operationId === updateSlideOp.id) {
         const { id, slideId } = assistantSlideInputSchema.parse(input);
@@ -301,6 +307,8 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       let completed: AssistantConfirmationDTO | undefined;
       try {
         const confirmed = publish(get(id));
+        const remote = isSshOperation(c.operationId);
+        const answer = remote ? deps.ssh.conversations.answer(c.conversationId) : undefined;
         const seq = isCreation(impl) ? conversations.requestSource(c.conversationId, c.id) : undefined;
         const onCreated = (entityId: string) => repo.linkConfirmation(id, entityId);
         const linked = deps.linkedTool(impl, { id: c.conversationId, seq, onCreated });
@@ -313,7 +321,7 @@ export function createConfirmations(deps: ConfirmationsDeps) {
               ? checkouts.guarded(linked, c.conversationId, c.approval, false).run(input)
               : deps.run(
                   c.conversationId,
-                  checkouts.guarded(authorized, c.conversationId, c.approval, false),
+                  checkouts.guarded(authorized, c.conversationId, c.approval, false, answer),
                   input,
                   onCreated,
                 );
@@ -326,9 +334,11 @@ export function createConfirmations(deps: ConfirmationsDeps) {
             settings.update({ 'assistant.alwaysAllow': [...allowed, c.operationId] });
         }
         // 对话和确认记录已被删除时，仍把这次执行的真实结果交还发起人。
-        if (linked && !repo.findConversation(c.conversationId)) return { ...confirmed, result, executing: undefined };
+        if ((linked || remote) && !repo.findConversation(c.conversationId))
+          return { ...confirmed, result, executing: undefined };
         deps.unit.transact(() => {
           repo.setConfirmationResult(id, result);
+          if (answer?.aborted) return;
           conversations.queueMessage(
             c.conversationId,
             renderTemplate(prompts[PromptName.AssistantConfirmed], {

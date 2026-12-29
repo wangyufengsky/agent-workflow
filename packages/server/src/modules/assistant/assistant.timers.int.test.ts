@@ -116,7 +116,9 @@ it('等待替换旧记录，免确认唤醒同一个空闲会话，完成后不�
   expect((await list(id)).waits).toMatchObject([{ id: second.body.waitId, reason: watch.reason }]);
   await wake(4999);
   expect(t.fake.prompts).toHaveLength(1);
+  t.fake.enqueue(script().callDeferredTool('ssh_list_servers', {}));
   await wake(1);
+  expect(t.fake.toolCalls.at(-1)?.isError).toBe(true);
   expect(t.fake.prompts.at(-1)).toMatchObject({
     sessionId: t.fake.prompts[0]?.sessionId,
     text: expect.stringContaining('[Wait elapsed] check build. Resume your previous task.'),

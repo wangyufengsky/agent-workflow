@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AppError,
   type ConnectSshServer,
   CredentialKind,
+  ErrorCode,
   type SaveSshServer,
   ServerEventType,
   SshAuthKind,
@@ -25,6 +27,7 @@ import {
   openPty,
   type SshConnection,
 } from './ssh.client.ts';
+import { sshConversations } from './ssh.conversations.ts';
 import { type StoredServer, sshRepo } from './ssh.repo.ts';
 import { createSshTerminals } from './ssh.terminals.ts';
 
@@ -59,10 +62,15 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
   }
   const terminals = createSshTerminals(connection, (id) => repo.get(id).initialDirectory, changed);
 
+  const conversations = sshConversations(
+    { clock, unit },
+    { describe: (id) => describe(repo.get(id)), connection, changed, reconnect: (id) => connect({ id }) },
+  );
   function disconnect(id: string, reason: SshDisconnect = SshDisconnect.User) {
     const current = connections.get(id);
     connecting.delete(id);
     disconnectedBy.set(id, reason);
+    if (reason === SshDisconnect.Changed) conversations.forget(id);
     if (current) {
       connections.delete(id);
       current.active = false;
@@ -81,7 +89,7 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
       connectionId: connected?.id ?? null,
       sftp: connected?.sftp ?? null,
       disconnectReason: disconnectedBy.get(id) ?? null,
-      conversations: 0,
+      conversations: conversations.count(id),
       transfers: 0,
     };
   }
@@ -149,6 +157,15 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
     connecting.set(id, attempt);
     try {
       return await establish(previous, attempt, secret, trustedHost, remember);
+    } catch (error) {
+      if (
+        connecting.get(id) === attempt &&
+        previous.hostKey &&
+        error instanceof AppError &&
+        error.code === ErrorCode.SshHostUnverified
+      )
+        disconnect(id, SshDisconnect.Changed);
+      throw error;
     } finally {
       if (connecting.get(id) === attempt) connecting.delete(id);
     }
@@ -210,17 +227,20 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
       disconnect(id);
     },
     terminals,
+    conversations,
     remove(id: string) {
       const server = repo.get(id);
       unit.transact(() => {
         repo.remove(id);
         if (server.credentialId) credentials.remove(server.credentialId, db);
       });
+      conversations.forget(id);
       disconnect(id);
       disconnectedBy.delete(id);
     },
     dispose() {
       connecting.clear();
+      conversations.dispose();
       for (const id of connections.keys()) disconnect(id);
     },
   };

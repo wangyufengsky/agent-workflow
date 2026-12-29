@@ -8,7 +8,10 @@ import {
   delegateConversationOp,
   OPERATION_CONTRACTS,
   OperationRisk,
+  SshState,
   saveWorkbenchReportDraftOp,
+  sshExecOp,
+  sshExecResultSchema,
   startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -21,8 +24,10 @@ import { ASSISTANT_BROWSER_COPY, CONFIRMATION_COPY as C, MEMORY_COPY } from '../
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { operationTitle } from '../../copy/operations.ts';
+import { SSH_COPY } from '../../copy/ssh.ts';
 import { GitInitSummary } from '../projects/git-init-summary.tsx';
 import { gitInitPreviewQuery, projectsQuery } from '../projects/projects.queries.ts';
+import { CommandProposal } from '../ssh/command-step.tsx';
 import { taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
@@ -85,6 +90,15 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   if (status === AssistantConfirmationStatus.Cancelled) return <p className={styles.note}>{C.cancelled}</p>;
   if (result === null) return <MissingReceipt confirmation={confirmation} />;
   if (result.ok) {
+    if (confirmation.operationId === sshExecOp.id) {
+      const receipt = sshExecResultSchema.parse(result.output);
+      return (
+        <div className={styles.outcome} data-tone={receipt.state === SshState.Completed ? 'ok' : 'danger'}>
+          {SSH_COPY.receipt(receipt)}
+          {receipt.stderr && <pre>{receipt.stderr}</pre>}
+        </div>
+      );
+    }
     return (
       <p className={styles.outcome} data-tone="ok">
         <Icon name="check" size="sm" />
@@ -165,7 +179,8 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     enabled: pending && gitInitPath !== undefined,
   });
   const awaitsPreview = gitInitPath !== undefined && !gitInit.isSuccess;
-  if (confirmation.executing)
+  const remote = confirmation.operationId === sshExecOp.id;
+  if (confirmation.executing && !remote)
     return (
       <section className={styles.outcome} role="status" data-testid="confirmation-card">
         <span className="spin" aria-hidden="true" />
@@ -194,7 +209,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           citation={{ kind: 'card', text: [title, C.status[confirmation.status], ...new Set(subject)].join(' · ') }}
         />
       </header>
-      {isGit ? (
+      {remote ? (
+        <CommandProposal confirmation={confirmation} />
+      ) : isGit ? (
         <GitProposal confirmation={confirmation} operation={contractOf(confirmation.operationId)} />
       ) : isBrowser ? (
         <BrowserActionProposal input={confirmation.input} />
@@ -223,7 +240,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
         ) : (
           gitInit.data !== undefined && <GitInitSummary preview={gitInit.data} />
         ))}
-      {pending ? (
+      {remote && confirmation.executing ? (
+        <p role="status">{C.running}</p>
+      ) : pending ? (
         <>
           <p className={styles.note}>
             {isBrowser

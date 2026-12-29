@@ -4,6 +4,12 @@ import {
   connectSshServerSchema,
   saveSshServerSchema,
   sshCapabilitiesSchema,
+  sshExecResultSchema,
+  sshExecSchema,
+  sshModelServerSchema,
+  sshOperationRefSchema,
+  sshRefSchema,
+  sshSelectionSchema,
   sshServerSchema,
   sshTerminalSchema,
   testSshServerSchema,
@@ -139,7 +145,73 @@ export const closeSshTerminalOp = defineOperationContract({
   http: { method: 'DELETE', path: '/ssh/servers/:id/terminals/:terminalId', status: 204 },
 });
 
+export const listSelectedSshOp = defineOperationContract({
+  ...common,
+  id: 'ssh.selected',
+  title: 'op.ssh.selected',
+  description: 'List servers and recent activity selected for this conversation',
+  input: sshRefSchema.pick({ conversationId: true }),
+  output: sshSelectionSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/ssh/conversations/:conversationId' },
+});
+
+export const selectSshServerOp = defineOperationContract({
+  ...common,
+  id: 'ssh.select',
+  title: 'op.ssh.select',
+  description: 'Select or remove a connected server for this conversation',
+  input: sshRefSchema.extend({ selected: z.boolean(), connectionId: z.string().optional() }),
+  output: sshSelectionSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/ssh/conversations/:conversationId/servers/:serverId' },
+});
+
+export const stopSshActivityOp = defineOperationContract({
+  ...common,
+  id: 'ssh.stop',
+  title: 'op.ssh.stop',
+  description: 'Stop a running operation in this conversation',
+  input: sshOperationRefSchema,
+  output: z.void(),
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/conversations/:conversationId/servers/:serverId/operations/:operationId/stop' },
+});
+
+export const sshListServersOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  id: 'ssh.list_servers',
+  title: 'op.ssh.list_servers',
+  description:
+    'List only servers selected by the user in this conversation, including their IDs and current connection status',
+  input: z.object({}),
+  output: z.object({ items: z.array(sshModelServerSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/ssh/actions/servers' },
+});
+
+export const sshExecOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  id: 'ssh.exec',
+  title: 'op.ssh.exec',
+  description:
+    'Execute one command on the selected Linux server using an independent SSH channel. Returns the exit status and bounded output. Do not replay if the result is unknown',
+  assistantOmit: ['target'],
+  input: sshExecSchema,
+  output: sshExecResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/exec' },
+});
+
+export const sshAssistantContracts = [sshListServersOp, sshExecOp] as const;
+export const isSshOperation = (id: string) => sshAssistantContracts.some((op) => op.id === id);
 export const sshOperationsContracts = [
+  ...sshAssistantContracts,
+  listSelectedSshOp,
+  selectSshServerOp,
+  stopSshActivityOp,
   listSshServersOp,
   saveSshServerOp,
   testSshServerOp,

@@ -2,6 +2,7 @@ import {
   type AssistantConfirmationDTO,
   AssistantConfirmationStatus,
   EntityKind,
+  isSshOperation,
   TranscriptEntryKind as Kind,
   type TranscriptEntry,
 } from '@aw/shared';
@@ -54,7 +55,12 @@ export function executionHistory(
     let anchor = turn;
     if (entry.kind === Kind.Confirmation) {
       const card = confirmations.get(entry.data.confirmationId);
-      if (card?.status !== AssistantConfirmationStatus.Confirmed || !card.result?.ok) continue;
+      if (
+        card?.status !== AssistantConfirmationStatus.Confirmed ||
+        !card.result?.ok ||
+        isSshOperation(card.operationId)
+      )
+        continue;
       if (entry.sourceSeq !== undefined) anchor = turns.has(entry.sourceSeq) ? entry.sourceSeq : undefined;
     } else if (entry.kind !== Kind.ToolCall || !hasReceipt(entry, results.get(entry.data.callId), entities)) continue;
     const key = anchor ?? entry.seq;

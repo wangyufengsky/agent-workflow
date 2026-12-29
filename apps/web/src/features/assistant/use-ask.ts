@@ -13,10 +13,11 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { ROUTES } from '../../app/routes.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import type { AttachmentDraft } from '../attachments/use-attachment-draft.ts';
+import { setSelected } from '../ssh/servers.queries.ts';
 import { conversationsQuery, useCreateConversation, useSendMessage } from './assistant.queries.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import { followReply, originalSession } from './reading-position.ts';
-import { selectedWork, updateWorkbench, workspaceFiles } from './workspace-state.ts';
+import { draftServers, selectedWork, updateWorkbench, workspaceFiles } from './workspace-state.ts';
 
 /** 正文和侧栏共享未发出的会话选项。切到另一个项目时不能沿用原项目的授权。 */
 type DraftOptions = { modelPreference?: ModelEffort | null; permissionMode?: PermissionMode };
@@ -92,7 +93,10 @@ export function useAsk(
     select: (m) => m.options.mutationKey?.[1],
   });
   // 切项目、切换为任务或离开后再回来，属于另一次编辑，不能继续沿用旧的跳转或重发目标。
-  const editor = useRef<{ draftId: string; retry?: { id: string; options: DraftOptions | undefined } } | null>(null);
+  const editor = useRef<{
+    draftId: string;
+    retry?: { id: string; options: DraftOptions | undefined; servers?: ReturnType<typeof draftServers> };
+  } | null>(null);
   useLayoutEffect(() => {
     editor.current = enabled ? { draftId } : null;
     return () => {
@@ -106,13 +110,14 @@ export function useAsk(
     const origin = editor.current;
     const refs = workspaceFiles(draftId);
     const work = selectedWork(draftId);
+    const servers = draftServers(draftId);
     const recipient = useUiStore.getState().assistantRecipient;
 
     // 首发还在等待时，用户也可以在会话列表中删除或归档刚建好的目标。
     function available(id: string) {
       return cache.getQueryData(conversationsQuery.queryKey)?.some((c) => c.id === id && !c.archived);
     }
-    async function createTarget() {
+    async function createChat() {
       if (origin?.retry && origin.retry.options === options && available(origin.retry.id)) return origin.retry.id;
       const target = await create.mutateAsync({
         projectId,
@@ -123,6 +128,14 @@ export function useAsk(
       return target.id;
     }
 
+    async function createTarget() {
+      const id = await createChat();
+      const retry = origin?.retry;
+      for (const old of retry?.servers ?? []) if (!servers.includes(old)) await setSelected(id, old, false);
+      if (retry) retry.servers = servers;
+      for (const server of servers) await setSelected(id, server, true);
+      return id;
+    }
     function accepted(target: AssistantConversationDTO) {
       const ui = useUiStore.getState();
       const sameOptions = useDraftPreferences.getState()[key] === options;
@@ -137,6 +150,8 @@ export function useAsk(
             ? router.state.location.pathname === ROUTES.home && !ui.assistantOpen
             : onDesktop || ui.assistantOpen);
       const newId = follow && !conversation ? target.id : undefined;
+      if (!conversation && servers.length)
+        updateWorkbench(draftId, { sshDraft: draftServers(draftId).filter((s) => !servers.includes(s)) });
       if (origin) delete origin.retry;
       if (!conversation && sameOptions) useDraftPreferences.setState({ [key]: undefined });
       const workRefs = selectedWork(draftId).filter((w) => !work.includes(w));

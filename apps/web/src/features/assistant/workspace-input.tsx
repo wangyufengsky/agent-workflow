@@ -19,7 +19,9 @@ import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COLLABORATION_COPY as COL } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
+import { SSH_COPY } from '../../copy/ssh.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { useServerChoice } from '../ssh/server-choice.tsx';
 import type { AddMenuItem } from './add-menu.tsx';
 import { useUpdateConversation } from './assistant.queries.ts';
 import { allCollaborationsQuery } from './collaboration.queries.ts';
@@ -120,10 +122,7 @@ export function useWorkspaceInput(
       .filter((item) => family.has(item.conversationId))
       .flatMap((item) => (item.kind === 'specialist' ? [] : [workSelection(item)]));
   }, [all, c?.id]);
-  const mention =
-    enabled && (inWorkspace(c) || discussion.length > 0) && cursor !== null
-      ? text.slice(0, cursor).match(/(?:^|\s)(@[^@\n]*)$/u)?.[1]
-      : undefined;
+  const mention = enabled && cursor !== null ? text.slice(0, cursor).match(/(?:^|\s)(@[^@\n]*)$/u)?.[1] : undefined;
   const query = mention?.slice(1) ?? '';
   const range = query.match(/:(\d+)(?:-(\d+))?$/);
   const needle = range ? query.slice(0, range.index) : query;
@@ -138,7 +137,15 @@ export function useWorkspaceInput(
   });
   const related =
     !mention || range ? [] : discussion.filter((item) => item.label.toLowerCase().includes(needle.toLowerCase()));
-  const results = [...related, ...(search.data ?? [])];
+  const servers = useServerChoice(
+    c,
+    projectId,
+    draftId,
+    enabled && !c?.delegationParentId && !c?.archived,
+    range ? undefined : mention,
+  );
+  if (servers.menu) items.push(servers.menu);
+  const results = [...related, ...(search.data ?? []), ...servers.suggestions];
   const position = Math.max(0, Math.min(results.length - 1, active));
   function home() {
     if (c && window.location.pathname !== ROUTES.home)
@@ -179,7 +186,10 @@ export function useWorkspaceInput(
   function select(i: number) {
     const item = results[i];
     if (!item || cursor === null || !mention) return;
-    if ('ref' in item) {
+    if ('server' in item) {
+      finishMention(cursor, mention);
+      servers.choose(item.server);
+    } else if ('ref' in item) {
       if (c) addWorkReference(c.id, item);
       finishMention(cursor, mention);
     } else if (item.directory) {
@@ -252,7 +262,8 @@ export function useWorkspaceInput(
   const slash = useCommands(input, text, setText, skillIds, setSkillIds, enabled, c, projectId, action, submission);
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
-    if (mention === undefined) return slash.keyDown(e);
+    if (mention === undefined || (!inWorkspace(c) && !discussion.length && !servers.suggestions.length))
+      return slash.keyDown(e);
 
     if (e.key === 'Escape') at(null);
     else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -308,6 +319,7 @@ export function useWorkspaceInput(
     panel: (
       <>
         {slash.panel}
+        {servers.panel}
         {dialog === 'plan' && (
           <WorkspaceDialog source={c} initialProjectId={projectId} agentId={DevelopmentRole.Plan} close={close} />
         )}
@@ -349,7 +361,7 @@ export function useWorkspaceInput(
             })}
           </fieldset>
         )}
-        {mention !== undefined && (
+        {mention !== undefined && (inWorkspace(c) || discussion.length > 0 || servers.suggestions.length > 0) && (
           <div className={s.suggestions}>
             {inWorkspace(c) && <small>{C.choose}</small>}
             {inWorkspace(c) && search.isPending ? (
@@ -361,9 +373,16 @@ export function useWorkspaceInput(
             ) : null}
             <div id={id} role="listbox" aria-label={inWorkspace(c) ? C.suggest : COL.chooseWork}>
               {results.map((item, i) => (
-                <Fragment key={'ref' in item ? `${item.ref.kind}:${item.ref.id}` : item.path}>
+                <Fragment
+                  key={
+                    'server' in item ? item.server.id : 'ref' in item ? `${item.ref.kind}:${item.ref.id}` : item.path
+                  }
+                >
                   {i === 0 && related.length > 0 && <small>{COL.workGroup}</small>}
-                  {i === related.length && related.length > 0 && <small>{C.files}</small>}
+                  {i === related.length && related.length > 0 && (search.data?.length ?? 0) > 0 && (
+                    <small>{C.files}</small>
+                  )}
+                  {i === results.length - servers.suggestions.length && <small>{SSH_COPY.title}</small>}
                   <button
                     type="button"
                     id={`${id}-${i}`}
@@ -373,7 +392,13 @@ export function useWorkspaceInput(
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => select(i)}
                   >
-                    {'ref' in item ? item.label : item.path + (item.directory ? '/' : '')}
+                    {'server' in item
+                      ? [item.server.environment, item.server.name, SSH_COPY.account(item.server)]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : 'ref' in item
+                        ? item.label
+                        : item.path + (item.directory ? '/' : '')}
                   </button>
                 </Fragment>
               ))}

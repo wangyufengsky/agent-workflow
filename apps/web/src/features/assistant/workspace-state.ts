@@ -25,6 +25,7 @@ type Position = { line: number; column: number };
 type Location = { left: number; top: number; selection?: [number, number] };
 export type WorkspaceTab = (
   | { kind: Exclude<Panel, 'terminal' | 'browser'> }
+  | { kind: 'server'; id: string; title?: string | undefined; panel: 'terminal' }
   | { kind: 'start'; id: string; input?: string }
   | { kind: 'terminal'; id?: string; font?: number; selectRunning?: boolean }
   | { kind: 'browser'; id?: string }
@@ -51,6 +52,9 @@ export type WorkspaceTab = (
 ) & { scroll?: Location; recent?: number };
 
 type View = {
+  followed?: boolean;
+  sshDraft?: { id: string; connectionId: string }[];
+
   tabs: WorkspaceTab[];
   active: string | null;
   open?: boolean;
@@ -239,6 +243,17 @@ export function openPanel(id: string, panel: Panel | null) {
   if (recent?.kind === 'terminal' && recent.selectRunning)
     return openWorkspaceTab(id, { kind: 'terminal', selectRunning: false });
   openWorkspaceTab(id, recent ?? { kind: panel });
+}
+export function draftServers(id: string) {
+  return viewOf(id).sshDraft ?? [];
+}
+export function showServer(id: string, serverId: string, title?: string) {
+  openWorkspaceTab(id, { kind: 'server', id: serverId, title, panel: 'terminal' });
+}
+export function followServer(id: string, serverId: string, title?: string) {
+  if (viewOf(id).followed) return;
+  updateWorkbench(id, { followed: true });
+  showServer(id, serverId, title);
 }
 export function followBrowser(id: string, tabId: string) {
   const view = viewOf(id);

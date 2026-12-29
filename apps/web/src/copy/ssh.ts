@@ -1,7 +1,52 @@
-import { SshAuthKind, type SshConfig, SshDisconnect, type SshServerDTO } from '@aw/shared';
+import { type SshActivity, SshAuthKind, type SshConfig, SshDisconnect, type SshServerDTO, SshState } from '@aw/shared';
 
 export const SSH_COPY = {
   title: '服务器',
+  search: '搜索名称、环境或账号',
+  choose: '选择服务器',
+  chooseHint: '选入后，AI 可在当前对话的权限范围内使用这台服务器。个人终端始终独立。',
+  select: '选入当前对话',
+  attachToChat: '加入对话',
+  removeFromChat: '从对话移除',
+  removed: '这台服务器已从当前对话移除，请在输入框重新选择。',
+  view: '查看现场',
+  back: '返回对话',
+  terminal: '终端',
+  ready: '已选入对话。AI 执行命令后，输入和返回内容会显示在这里。',
+  observing: 'AI 输入 · 只读观察',
+  initial: '登录目录',
+  stop: '停止本次操作',
+  stopped: '本次操作已停止',
+  noResult: '未收到退出回执。请先检查服务器状态，重新连接不会重发命令。',
+  check: '检查状态',
+  latest: '回到最新',
+  lostStream: '输出订阅已断开，重新查看近期输出',
+  recent: '仅显示近期输出',
+  selected: '已选入',
+  command: '远程命令',
+  steps: (n: number) => `（${n} 步）`,
+  sending: '正在提交',
+  stale: '原连接已失效，请重新发起操作。',
+  excerpt: '引用到对话',
+  outputFile: (name: string) => `${name} · 终端选区.txt`,
+  state: {
+    [SshState.Running]: '执行中',
+    [SshState.Stopping]: '正在停止',
+    [SshState.Completed]: '已完成',
+    [SshState.Stopped]: '已停止',
+    [SshState.Failed]: '执行失败',
+    [SshState.Unknown]: '结果未知',
+  },
+  receipt: (r: Omit<SshActivity, 'conversationId'>) =>
+    [
+      SSH_COPY.state[r.state],
+      r.exitCode !== null ? `退出码 ${r.exitCode}` : r.exitSignal,
+      r.finishedAt !== null ? `${((r.finishedAt - r.startedAt) / 1000).toFixed(2)} 秒` : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  checkPrompt: (name: string) => `请核对「${name}」上一次操作的实际状态，不要重发结果未知的命令。`,
+
   add: '添加服务器',
   edit: '编辑',
   editing: (name: string) => `编辑「${name}」`,

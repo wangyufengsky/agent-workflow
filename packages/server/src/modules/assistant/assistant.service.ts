@@ -33,6 +33,7 @@ import {
   getWorkbenchActivityOp,
   DevelopmentWorkspaceKind as Kind,
   MCP_ASSISTANT_SERVER_NAME,
+  MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
   type ModelEffort,
   type OfficeLossItem,
@@ -47,6 +48,7 @@ import {
   type SaveWorkbenchReportDraft,
   type SendAssistantMessageRequest,
   ServerEventType,
+  sshAssistantContracts,
   startGitReviewOp,
   TranscriptEntryKind,
   type TranscriptPage,
@@ -146,7 +148,10 @@ import {
   readDiscussionEntries,
   sourceTodo,
 } from './assistant-history.ts';
+
+const sshTools = new Set<string>(sshAssistantContracts.map((op) => assistantToolName(op.id)));
 export type AssistantServiceDeps = BusinessDeps & {
+  ssh: import('../ssh/index.ts').SshService;
   prompts: Prompts;
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
@@ -216,7 +221,7 @@ type Turn = PeerTurn &
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
     source: 'user' | 'app';
-    inbox?: { fromParent: boolean; fromCondition: boolean; wakeIds: number[] };
+    inbox?: { independent: boolean; fromParent: boolean; fromCondition: boolean; wakeIds: number[] };
     sourceSeq?: number;
     userRequest?: string;
     confirmedStop: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout | null;
@@ -314,7 +319,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     fileOf: transcriptFile,
     onAppend: (c, entries) => {
       live.get(c.id)?.specialists?.append(entries);
-      unit.publish({ type: ServerEventType.AssistantTranscript, data: { conversationId: c.id, entries } });
+      // 远端工具的参数和回执留在所属会话中。全局事件只提示该会话刷新。
+      const visible = entries.filter(
+        (entry) =>
+          (entry.kind !== TranscriptEntryKind.ToolCall && entry.kind !== TranscriptEntryKind.ToolResult) ||
+          !entry.data.tool.startsWith(MCP_ASSISTANT_TOOL_PREFIX) ||
+          !sshTools.has(entry.data.tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length)),
+      );
+      unit.publish({
+        type: ServerEventType.AssistantTranscript,
+        data: { conversationId: c.id, entries: visible, refresh: visible.length !== entries.length || undefined },
+      });
     },
     clock,
   });
@@ -1040,7 +1055,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       agent: agentName(turn.agent),
       model,
       baseSystem,
-      references: [...turnReferences(facts, pageInfo, memory), ...updates],
+      references: [
+        ...turnReferences(facts, pageInfo, memory),
+        ...updates,
+        ...(turn.inbox?.independent ? [] : deps.ssh.conversations.context(id)),
+      ],
       section,
       images,
       command,
@@ -1114,7 +1133,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const { messages, fromParent, wakeIds } = turnMessages(id, turn.source, job);
     if (turn.source === 'app') {
       turn.autoHop = repo.peerHop(id, messages);
-      turn.inbox = { fromParent, wakeIds, fromCondition: messages.some((m) => m.kind === 'condition') };
+      turn.inbox = {
+        independent: wakeIds.length > 0,
+        fromParent,
+        wakeIds,
+        fromCondition: messages.some((m) => m.kind === 'condition'),
+      };
     }
     return messages;
   }
@@ -1504,6 +1528,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   /** 中止请求尚未完成时仍锁住发送入口，避免旧会话结束事件落到下一轮。 */
   async function stopTurn(id: string, reason: typeof AssistantTurnEvent.Abort | typeof AssistantTurnEvent.Timeout) {
+    deps.ssh.conversations.stopAll(id);
     const c = get(id);
     const state = liveOf(id);
     if (state.deleting) throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is being deleted`, { id });
@@ -1858,9 +1883,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       }
       const kind = c.workspaceId ? development.info(c.workspaceId).kind : undefined;
       const allowed = conversationToolScope(deps, c, kind, agent);
-      if (!turn?.inbox?.fromCondition) return allowed;
+      if (!turn?.inbox?.independent) return allowed;
+      if (!turn.inbox.fromCondition) return (name: string) => !sshTools.has(name) && allowed(name);
       // 一次性接续不得借计时或周期任务继续唤醒自己。
       return (name: string) =>
+        !sshTools.has(name) &&
         name !== AssistantToolName.SessionWait &&
         name !== AssistantToolName.SessionScheduleCreate &&
         name !== AssistantToolName.SessionWaitFor &&
@@ -1975,6 +2002,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         if (archived) timers.archive(id);
         else if (agentId !== undefined) conditions.refresh(id);
       });
+      if (archived) deps.ssh.conversations.release(id);
       if (archived === false && c.archived) flushLater(id);
       return publish(id);
     },
@@ -2184,6 +2212,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         live.delete(id);
         transcripts.forget(c);
         rmSync(join(directory, ASSISTANT_CONVERSATIONS_DIR, `${id}.jsonl`), { force: true });
+        deps.ssh.conversations.release(id);
         conversationFiles.remove(id);
         log.info({ conversationId: id }, 'assistant conversation deleted');
       } finally {

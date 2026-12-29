@@ -26,7 +26,7 @@ import { projectsQuery } from '../projects/projects.queries.ts';
 import s from './servers.module.css';
 import { serversQuery } from './servers.queries.ts';
 
-type Intent = 'save' | 'test' | 'connect';
+type Intent = 'save' | 'test' | 'connect' | 'select';
 const blank: SshConfig = {
   name: '',
   environment: '',
@@ -50,10 +50,11 @@ type ConnectionProps = {
   server?: SshServerDTO | undefined;
   loginOnly?: boolean;
   failure?: unknown;
+  select?: ((server: SshServerDTO) => void) | undefined;
   close: () => void;
   done: (item: SshServerDTO) => void;
 };
-export function ConnectionDialog({ server, loginOnly = false, failure, close, done }: ConnectionProps) {
+export function ConnectionDialog({ server, loginOnly = false, failure, close, done, select }: ConnectionProps) {
   const client = useQueryClient();
   const servers = useQuery(serversQuery);
   const projects = useQuery({ ...projectsQuery, enabled: !loginOnly });
@@ -62,7 +63,7 @@ export function ConnectionDialog({ server, loginOnly = false, failure, close, do
   const [remember, setRemember] = useState(server?.hasCredential ?? false);
   const [saved, setSaved] = useState(server);
   const [intent, busy] = useState<Intent>();
-  const [verify, ask] = useState(() => challenge(failure, 'connect'));
+  const [verify, ask] = useState(() => challenge(failure, select ? 'select' : 'connect'));
   const [trusted, trust] = useState<SshHostKey>();
   const [error, fail] = useState(failure);
   const [tested, report] = useState<SshCapabilities>();
@@ -123,10 +124,11 @@ export function ConnectionDialog({ server, loginOnly = false, failure, close, do
         setSaved(item);
       }
       if (!item) return;
-      if (next === 'connect')
+      if (next === 'connect' || next === 'select')
         item = await callOperation(connectSshServerOp, { id: item.id, secret: value, remember, trustedHost });
       await client.invalidateQueries({ queryKey: serversQuery.queryKey });
-      done(item);
+      if (next === 'select') select?.(item);
+      else done(item);
     } catch (e) {
       ask(challenge(e, next));
       fail(e);
@@ -234,11 +236,22 @@ export function ConnectionDialog({ server, loginOnly = false, failure, close, do
               </Button>
             </>
           )}
+          {select && (
+            <Button
+              size="sm"
+              pending={intent === 'select'}
+              variant="primary"
+              disabled={!!intent || !canLogin}
+              onClick={() => void submit('select')}
+            >
+              {C.select}
+            </Button>
+          )}
           {!server?.connectionId && (
             <Button
               size="sm"
               pending={intent === 'connect'}
-              variant="primary"
+              variant={select ? 'secondary' : 'primary'}
               disabled={!!intent || !canLogin}
               onClick={() => void submit('connect')}
             >
@@ -391,6 +404,46 @@ export function ConnectionDialog({ server, loginOnly = false, failure, close, do
 }
 
 /** 复用已有身份。未保存密码、首次验证主机或登录失败时才要求补充。 */
+
+export function useServerLogin(done: (item: SshServerDTO) => void, privateOnly?: () => void) {
+  const [login, show] = useState<{ server: SshServerDTO; failure?: unknown }>();
+  const [pending, busy] = useState(false);
+  function finish(server: SshServerDTO) {
+    show(undefined);
+    done(server);
+  }
+  async function connect(server: SshServerDTO) {
+    if (server.connectionId) return finish(server);
+    if (server.authKind === SshAuthKind.Password && !server.hasCredential) return show({ server });
+    busy(true);
+    try {
+      finish(await callOperation(connectSshServerOp, { id: server.id }));
+    } catch (failure) {
+      show({ server, failure });
+    } finally {
+      busy(false);
+    }
+  }
+  return {
+    connect,
+    pending,
+    dialog: login && (
+      <ConnectionDialog
+        server={login.server}
+        failure={login.failure}
+        select={privateOnly ? finish : undefined}
+        loginOnly
+        close={() => show(undefined)}
+        done={(item) => {
+          show(undefined);
+          if (privateOnly) privateOnly();
+          else done(item);
+        }}
+      />
+    ),
+  };
+}
+
 export function ConnectServer({
   server,
   done,
@@ -400,37 +453,13 @@ export function ConnectServer({
   done: (item: SshServerDTO) => void;
   children?: ReactNode;
 }) {
-  const [login, show] = useState<{ failure?: unknown }>();
-  const [pending, setPending] = useState(false);
-  async function connect() {
-    if (server.connectionId) return done(server);
-    if (server.authKind === SshAuthKind.Password && !server.hasCredential) return show({});
-    setPending(true);
-    try {
-      done(await callOperation(connectSshServerOp, { id: server.id }));
-    } catch (failure) {
-      show({ failure });
-    } finally {
-      setPending(false);
-    }
-  }
+  const { connect, pending, dialog } = useServerLogin(done);
   return (
     <>
-      <Button size="sm" variant="primary" pending={pending} onClick={() => void connect()}>
+      <Button size="sm" variant="primary" pending={pending} onClick={() => void connect(server)}>
         {children ?? (server.disconnectReason ? C.reconnect : C.connect)}
       </Button>
-      {login && (
-        <ConnectionDialog
-          server={server}
-          failure={login.failure}
-          loginOnly
-          close={() => show(undefined)}
-          done={(item) => {
-            show(undefined);
-            done(item);
-          }}
-        />
-      )}
+      {dialog}
     </>
   );
 }

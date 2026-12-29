@@ -55,6 +55,7 @@ it('等指定修复交付，重启后由真实合入唤醒一次，回执不能�
     expect(t.fake.prompts).toHaveLength(count);
     t.fake.enqueue(
       script()
+        .callDeferredTool('ssh_list_servers', {})
         .callDeferredTool(tool, args)
         .callAppTool('session_wait', { delaySeconds: 60, reason: '自行循环' })
         .callDeferredTool('session_schedule_create', {
@@ -71,7 +72,7 @@ it('等指定修复交付，重启后由真实合入唤醒一次，回执不能�
     expect(t.fake.prompts).toHaveLength(count + 1);
     expect(t.fake.prompts.at(-1)?.text).toContain(args.instruction);
     expect(t.fake.prompts.at(-1)?.text).toContain(result.body.lastDelivery?.commitSha);
-    expect(t.fake.toolCalls.slice(-3).map((call) => call.isError)).toEqual([true, true, true]);
+    expect(t.fake.toolCalls.slice(-4).map((call) => call.isError)).toEqual([true, true, true, true]);
     const list = (await t.call(listSessionTimersOp, { conversationId: id })).body;
     expect(list).toMatchObject({ waits: [], schedules: [], conditions: [{ status: 'woken', id: waiting.body.id }] });
   } finally {

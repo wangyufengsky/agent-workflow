@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OperationRisk } from '../enums/system.ts';
 import {
   createManagedMcpServerOp,
+  isSshOperation,
   OPERATION_CONTRACTS,
   setOpencodeHeadersOp,
   setStartupEnvironmentOp,
@@ -75,6 +76,8 @@ describe('操作清单的标注（M5-10）', () => {
         'roles.delete',
         'schedules.delete',
         'skills.delete',
+        'ssh.exec',
+        'ssh.stop',
         'ssh.connect',
         'ssh.disconnect',
         'ssh.test',
@@ -104,7 +107,7 @@ describe('操作清单的标注（M5-10）', () => {
   });
 
   it('个人服务器配置与输入输出只能由用户操作', () => {
-    const own = OPERATION_CONTRACTS.filter((op) => op.id.startsWith('ssh.'));
+    const own = OPERATION_CONTRACTS.filter((op) => op.id.startsWith('ssh.') && !isSshOperation(op.id));
     expect(own.length).toBeGreaterThan(0);
     expect(own.filter((op) => op.expose.assistant || op.expose.palette)).toEqual([]);
   });

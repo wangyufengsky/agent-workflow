@@ -40,22 +40,37 @@ export function projects() {
   };
 }
 
-export async function desktop(root: string, profile: string, site: string, request: APIRequestContext, live = false) {
+export async function desktop(
+  root: string,
+  profile: string,
+  site: string,
+  request: APIRequestContext,
+  live: boolean | { model: string } = false,
+) {
   const config = join(root, 'opencode.json');
   writeFileSync(
     config,
-    JSON.stringify({
-      model: 'local/chat',
-      small_model: 'local/chat',
-      provider: {
-        local: {
-          npm: '@ai-sdk/openai-compatible',
-          name: 'Local',
-          options: { apiKey: 'unused', baseURL: `${site}/v1` },
-          models: { chat: { name: '本地演练', tool_call: true } },
-        },
-      },
-    }),
+    JSON.stringify(
+      typeof live === 'object'
+        ? {
+            model: live.model,
+            small_model: live.model,
+            enabled_providers: ['opencode'],
+            provider: { opencode: { whitelist: [live.model.split('/')[1]] } },
+          }
+        : {
+            model: 'local/chat',
+            small_model: 'local/chat',
+            provider: {
+              local: {
+                npm: '@ai-sdk/openai-compatible',
+                name: 'Local',
+                options: { apiKey: 'unused', baseURL: `${site}/v1` },
+                models: { chat: { name: '本地演练', tool_call: true } },
+              },
+            },
+          },
+    ),
   );
   const executablePath = process.env.AW_E2E_EXECUTABLE;
   const app = await electron.launch({

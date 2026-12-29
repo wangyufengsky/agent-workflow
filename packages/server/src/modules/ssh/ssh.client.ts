@@ -102,7 +102,10 @@ export async function login(
 
 /** 服务器目录是 POSIX 路径，作为单个字面参数交给登录 Shell。 */
 export const inDirectory = (path: string, command: string) =>
-  path ? `cd -- '${path.replaceAll("'", "'\\''")}' && ${command}` : command;
+  path
+    ? `cd -- '${path.replaceAll("'", "'\\''")}' || exit $?
+${command}`
+    : command;
 export function openPty(client: Client, directory: string) {
   return new Promise<ClientChannel>((resolve, reject) => {
     const ready = (error: Error | undefined, channel: ClientChannel) => {

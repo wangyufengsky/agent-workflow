@@ -167,6 +167,7 @@ export const ServerEventType = {
   InboxUpdated: 'inbox.updated',
   DeliveryUpdated: 'delivery.updated',
   SshUpdated: 'ssh.updated',
+  SshActivity: 'ssh.activity',
   RuntimeUpdated: 'runtime.updated',
   /** Model slot use changed: a session started, ended or waits, the queue moved, the limit changed (D186). */
   ModelSlotsUpdated: 'model_slots.updated',

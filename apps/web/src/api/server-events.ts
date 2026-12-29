@@ -5,6 +5,8 @@ import {
   isDesignAttemptKind,
   type ServerEvent,
   ServerEventType,
+  type SshSelection,
+  SshState,
   serverEventSchema,
   specialistTool,
   TranscriptEntryKind,
@@ -12,6 +14,7 @@ import {
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { ROUTES } from '../app/routes.ts';
 import {
   conversationTranscript,
   updateConfirmation,
@@ -19,6 +22,7 @@ import {
 } from '../features/assistant/assistant.queries.ts';
 import { refreshCollaborations } from '../features/assistant/collaboration.queries.ts';
 import { transfersQuery } from '../features/assistant/task-transfer.queries.ts';
+import { followServer, updateWorkbench } from '../features/assistant/workspace-state.ts';
 import {
   appendTranscript,
   attemptTranscript,
@@ -48,8 +52,22 @@ const refreshInsights = (qc: QueryClient) => qc.invalidateQueries({ queryKey: qu
 /** How each SSE event updates the cache; events are invalidation hints and increments, the queries stay the source of truth. */
 async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
   switch (event.type) {
+    case ServerEventType.SshActivity: {
+      const { conversationId, serverId, state } = event.data;
+      const key = queryKeys.sshSelection(conversationId);
+      if (
+        state === SshState.Running &&
+        window.location.pathname === ROUTES.home &&
+        new URLSearchParams(window.location.search).get('conversation') === conversationId &&
+        !useUiStore.getState().assistantOpen
+      ) {
+        const server = qc.getQueryData<SshSelection>(key)?.items.find((s) => s.id === serverId);
+        followServer(conversationId, serverId, server?.name);
+      }
+      return refreshServerQueries(qc, key);
+    }
     case ServerEventType.SshUpdated:
-      return qc.invalidateQueries({ queryKey: queryKeys.ssh });
+      return refreshServerQueries(qc, queryKeys.ssh);
     case ServerEventType.SettingsUpdated:
       // Attempts carry no cost in the offline environment (D181), so pages already showing them follow the switch.
       if (event.data.keys.includes('network.offline')) await refreshAttempts(qc);
@@ -129,7 +147,11 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       ]);
       return;
     case ServerEventType.AssistantTranscript: {
-      appendTranscript(qc, conversationTranscript(event.data.conversationId), event.data.entries);
+      if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.UserMessage))
+        updateWorkbench(event.data.conversationId, { followed: false });
+      const source = conversationTranscript(event.data.conversationId);
+      if (event.data.entries.length) appendTranscript(qc, source, event.data.entries);
+      if (event.data.refresh) void refreshServerQueries(qc, source.key);
       if (
         event.data.entries.some(
           (e) =>
@@ -210,7 +232,9 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.AssistantBrowserUpdated:
       return qc.invalidateQueries({ queryKey: queryKeys.assistantBrowserControl(event.data.conversationId) });
     case ServerEventType.AssistantConfirmation:
-      return updateConfirmation(qc, event.data);
+      return 'input' in event.data
+        ? updateConfirmation(qc, event.data)
+        : refreshServerQueries(qc, queryKeys.assistantConfirmations(event.data.conversationId));
     // Requests of the assistant to the renderer, carried out by the shell (15 §6).
     case ServerEventType.AssistantNavigate:
       return useUiStore.getState().requestFromAssistant({ kind: 'navigate', target: event.data.target });
