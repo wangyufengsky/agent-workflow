@@ -59,7 +59,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [59-work-continuity.md](59-work-continuity.md) | 可用性与工作连续性，含 6 个 PR、12 个问题的验收条件、旧逻辑清理与三段独立桌面旅程 | 产品 / 开发 / 测试 |
 | [60-conversation-cards.md](60-conversation-cards.md) | 对话流统一卡片（P0–P2 已实现），含文件拖放、文字与卡片引用、问答与文稿、委派、业务链接和相关工作 | 产品 / 开发 / 测试 |
 | [61-main-conversation-continuity.md](61-main-conversation-continuity.md) | 主会话引用、五类工作往返与一次性条件唤醒，含修复前实测与 [v2.0.19 联合验收](design/main-conversation-continuity/acceptance.md) | 产品 / 开发 / 测试 |
-| [62 · SSH 远程服务器工作台](62/README.md) | 选择服务器、AI 操作时自动展开侧栏、复用 63 传输原件与人工接管，含[交互原型](62/index.html)和[开发计划](62/plan.md)（P0 已实现） | 产品 / 开发 / 测试 |
+| [62 · SSH 远程服务器工作台](62/README.md) | 选择服务器、AI 操作时自动展开侧栏、复用 63 传输原件与人工接管，含[交互原型](62/index.html)和[开发计划](62/plan.md)（A 至 D 已实现） | 产品 / 开发 / 测试 |
 | [63 · 本地文件引用与大文件支持](63/README.md) | 桌面文件选择与拖放、快照与路径引用、AI 按需读取和 SSH 文件来源，含[开发计划](63/plan.md)（A、B 已实现） | 产品 / 开发 / 测试 |
 
 ## 维护规则

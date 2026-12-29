@@ -34,6 +34,7 @@ export function TerminalSurface({
   actions,
   font,
   onFont,
+  shared,
   path: outputPath,
 }: {
   terminal: Omit<AssistantTerminalDTO, 'conversationId' | 'workspaceId'>;
@@ -43,6 +44,7 @@ export function TerminalSurface({
   actions: TerminalActions;
   font: number;
   onFont: (font: number) => void;
+  shared?: { readOnly: boolean; notice: string };
   path: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -52,6 +54,17 @@ export function TerminalSurface({
   const [needle, setNeedle] = useState('');
   const api = useRef(actions);
   api.current = actions;
+  const readOnly = shared?.readOnly ?? false;
+  const isShared = !!shared;
+  const [scrolled, setScrolled] = useState(false);
+  const observing = useRef(readOnly);
+  observing.current = readOnly;
+  useEffect(() => {
+    const term = screen.current;
+    if (!term) return;
+    term.options.disableStdin = readOnly;
+    if (!readOnly) term.focus();
+  }, [readOnly]);
   const trackDirectory = onSendText !== undefined;
   const [selected, changeSelection] = useState(false);
   const [reportedDirectory, report] = useState<string>();
@@ -63,10 +76,13 @@ export function TerminalSurface({
   const queue = useRef(Promise.resolve());
   // 按顺序发送按键，不把输入放入 React Query 的缓存。
   const send = useCallback((data: string) => {
+    if (observing.current) return;
+    // 一批按键沿用发出时的写入权。交回再接管也不能重放旧按键。
+    const write = api.current.write;
     queue.current = queue.current
       .then(() => {
         if (/[\r\n]/u.test(data)) submission.current = 'submitted';
-        return api.current.write(data);
+        return write(data);
       })
       .catch((error) => fail(error));
   }, []);
@@ -123,7 +139,12 @@ export function TerminalSurface({
         foreground: style.getPropertyValue('--ink').trim(),
         cursor: style.getPropertyValue('--ink').trim(),
       });
-      const term = new Terminal({ fontSize: currentFont.current, cursorBlink: true, theme: colors() });
+      const term = new Terminal({
+        disableStdin: observing.current,
+        fontSize: currentFont.current,
+        cursorBlink: true,
+        theme: colors(),
+      });
       palette = new MutationObserver(() => {
         term.options.theme = colors();
       });
@@ -165,7 +186,12 @@ export function TerminalSurface({
       observer = new ResizeObserver(() => fit.fit());
       observer.observe(host);
       fit.fit();
-      term.focus();
+      if (isShared) {
+        term.onScroll(() => {
+          const buffer = term.buffer.active;
+          setScrolled(buffer.viewportY < buffer.baseY);
+        });
+      } else term.focus();
       const url = API_PREFIX + outputPath;
       const res = await fetch(url, { headers: { Authorization: `Bearer ${apiToken()}` }, signal });
       if (!res.ok) throw new ApiError(res.status, errorResponseSchema.parse(await res.json()).error);
@@ -189,7 +215,7 @@ export function TerminalSurface({
       screen.current?.dispose();
       screen.current = null;
     };
-  }, [outputPath, send, t.running, trackDirectory]);
+  }, [isShared, outputPath, send, t.running, trackDirectory]);
   function zoom(delta: number) {
     const next = font + delta;
     onFont(next);
@@ -256,8 +282,13 @@ export function TerminalSurface({
         </div>
       )}
       <div ref={container} className={s.view} />
+      {isShared && scrolled && (
+        <Button size="sm" onClick={() => screen.current?.scrollToBottom()}>
+          {C.latest}
+        </Button>
+      )}
       <div className={s.tools}>
-        <Button size="sm" onClick={() => open('command')}>
+        <Button size="sm" disabled={readOnly} onClick={() => open('command')}>
           {C.command}
         </Button>
         <Button
@@ -268,7 +299,7 @@ export function TerminalSurface({
         >
           {C.copy}
         </Button>
-        <Button size="sm" variant="ghost" disabled={!t.running} onClick={() => void paste()}>
+        <Button size="sm" variant="ghost" disabled={!t.running || readOnly} onClick={() => void paste()}>
           {C.paste}
         </Button>
         <Button
@@ -279,16 +310,16 @@ export function TerminalSurface({
         >
           {C.attach}
         </Button>
-        <Button size="sm" variant="ghost" disabled={!t.running} onClick={() => send('\x03')}>
+        <Button size="sm" variant="ghost" disabled={!t.running || readOnly} onClick={() => send('\x03')}>
           {C.interrupt}
         </Button>
-        <Button size="sm" variant="ghost" disabled={!t.running} onClick={() => send('\x04')}>
+        <Button size="sm" variant="ghost" disabled={!t.running || readOnly} onClick={() => send('\x04')}>
           {C.exit}
         </Button>
         <Button size="sm" variant="ghost" icon="search" aria-pressed={finding} onClick={() => setFinding(!finding)}>
           {C.find}
         </Button>
-        <small>{C.user}</small>
+        {!shared && <small>{C.user}</small>}
       </div>
       {modal && (
         <Dialog
@@ -320,7 +351,7 @@ export function TerminalSurface({
                   )}
                   <Button
                     variant="primary"
-                    disabled={!value.trim() || !t.running}
+                    disabled={!value.trim() || !t.running || readOnly}
                     onClick={() => {
                       send(`${value}\r`);
                       open(undefined);
@@ -352,7 +383,7 @@ export function TerminalSurface({
             </label>
           ) : (
             <>
-              <p>{modal === 'snippet' ? C.privacy : onSendText ? C.explain : C.personal}</p>
+              <p>{modal === 'snippet' ? C.privacy : onSendText ? C.explain : (shared?.notice ?? C.personal)}</p>
               <textarea
                 className="input"
                 aria-label={modal === 'snippet' ? C.review : C.commandPrompt}

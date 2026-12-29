@@ -5,8 +5,11 @@ import {
   cancelSshTransferOp,
   closeSshTerminalOp,
   connectSshServerOp,
+  controlSharedSshOp,
   disconnectSshServerOp,
   ErrorCode,
+  inputSharedSshOp,
+  SshActivityKind as Kind,
   listSshServersOp,
   listSshTerminalsOp,
   openSshTerminalOp,
@@ -18,10 +21,16 @@ import {
   sshListServersOp,
   sshReadFileOp,
   sshRefSchema,
+  sshSharedRefSchema,
+  sshTerminalCloseOp,
+  sshTerminalOpenOp,
+  sshTerminalReadOp,
+  sshTerminalWriteOp,
   sshUploadOp,
   terminalRefSchema,
   testSshServerOp,
   transferSshOp,
+  updateSharedSshOp,
   updateSshTerminalOp,
   writeSshTerminalOp,
 } from '@aw/shared';
@@ -52,6 +61,21 @@ export function createSshModule(deps: SshDeps) {
       implement(sshReadFileOp, (input, exec) => service.conversations.browse(owner(exec), input, false, exec?.signal)),
       implement(sshUploadOp, (input, exec) => service.conversations.upload(owner(exec), input, exec?.signal)),
       implement(sshDownloadOp, (input, exec) => service.conversations.download(owner(exec), input, exec?.signal)),
+      implement(sshTerminalOpenOp, (input, exec) =>
+        service.conversations.pty(owner(exec), { ...input, kind: Kind.Open }, exec?.signal),
+      ),
+      implement(sshTerminalReadOp, (input, exec) =>
+        service.conversations.pty(owner(exec), { ...input, kind: Kind.ReadTerminal }, exec?.signal),
+      ),
+      implement(sshTerminalWriteOp, (input, exec) =>
+        service.conversations.pty(owner(exec), { ...input, kind: Kind.Write }, exec?.signal),
+      ),
+      implement(sshTerminalCloseOp, (input, exec) =>
+        service.conversations.pty(owner(exec), { ...input, kind: Kind.Close }, exec?.signal),
+      ),
+      implement(controlSharedSshOp, (input) => service.conversations.current(input).shared.control(input)),
+      implement(inputSharedSshOp, (input) => service.conversations.current(input).shared.input(input)),
+      implement(updateSharedSshOp, (input) => service.conversations.current(input).shared.update(input)),
       implement(browseSshOp, service.personal.browse),
       implement(transferSshOp, service.personal.transfer),
       implement(cancelSshTransferOp, service.personal.stop),
@@ -76,6 +100,14 @@ export function createSshModule(deps: SshDeps) {
         const output = service.conversations.output(parseInput(sshRefSchema, req.params));
         return reply.type('application/x-ndjson').header('Cache-Control', 'no-store').send(output);
       });
+      server.get(
+        `${API_PREFIX}/ssh/conversations/:conversationId/servers/:serverId/terminals/:terminalId/output`,
+        async (req, reply) => {
+          const ref = parseInput(sshSharedRefSchema, req.params);
+          const output = service.conversations.current(ref).shared.output(ref.terminalId);
+          return reply.type('application/octet-stream').header('Cache-Control', 'no-store').send(output);
+        },
+      );
       server.get(`${API_PREFIX}/ssh/servers/:id/terminals/:terminalId/output`, async (req, reply) => {
         const output = terminals.output(parseInput(terminalRefSchema, req.params));
         return reply.type('application/octet-stream').header('Cache-Control', 'no-store').send(output);

@@ -5,6 +5,10 @@ export const SshDisconnect = { User: 'user', Lost: 'lost', Changed: 'changed' } 
 export type SshDisconnect = (typeof SshDisconnect)[keyof typeof SshDisconnect];
 export const SshActivityKind = {
   Exec: 'exec',
+  Open: 'terminal_open',
+  ReadTerminal: 'terminal_read',
+  Write: 'terminal_write',
+  Close: 'terminal_close',
   List: 'list',
   Read: 'read',
   Upload: 'upload',
@@ -25,3 +29,13 @@ export const SshWriteMode = { Create: 'create', Replace: 'replace', Overwrite: '
 export type SshWriteMode = (typeof SshWriteMode)[keyof typeof SshWriteMode];
 export const sshTransfer = (kind: SshActivityKind) =>
   kind === SshActivityKind.Upload || kind === SshActivityKind.Download;
+export function sshInteractive(kind: SshActivityKind) {
+  return (
+    kind === SshActivityKind.Open ||
+    kind === SshActivityKind.ReadTerminal ||
+    kind === SshActivityKind.Write ||
+    kind === SshActivityKind.Close
+  );
+}
+export const SshWriter = { Assistant: 'assistant', User: 'user' } as const;
+export type SshWriter = (typeof SshWriter)[keyof typeof SshWriter];

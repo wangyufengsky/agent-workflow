@@ -1091,3 +1091,9 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 - `POST /transfers` 接收 `{connectionId,localPath,path,kind,conversationId?}`。方向为 `upload / download`。个人页通过 `GET /transfers/output` 订阅 NDJSON，`POST /transfers/:operationId/stop` 停止。对话页手动操作复用所选目标的流和停止入口。只有 AI 操作触发首项跟随。
 - 助手工具均带 `serverId` 和远端 `path`。`ssh_list_files`、`ssh_read_file` 为 Read，按 `page.next` 传回可选 `cursor`。`ssh_upload` 为 Critical，指定 `attachment_id` 或 `workspace:{workspaceId,path}` 其一。`ssh_download` 可选 `name`，默认 Read 并创建会话文件。指定 `workspaceId` 要求开发写入权限，按 Critical 审批。模型无需本机绝对路径。
 - 文件活动的 `record.file` 记录方向对应的本地与远端路径、实际字节数、已知大小、写入方式和目录批量的完成数与跳过项。`page` 携带预览。下载只返回结果引用。失败可含 `error`、`file.incomplete` 或 `file.cleanupPath`。全局事件不传文件内容。
+
+**共享终端。** 已选目标查询的 `terminals` 提供当前终端、服务器、写入方、交接次数和截断状态。界面以 `/ssh/conversations/:conversationId/servers/:serverId/terminals/:terminalId` 为前缀。
+
+- `GET /output` 按需订阅近期及后续原始回显。`PATCH` 修改标题或尺寸。`POST /control` 接收 `{revision,action}`，动作为 `take / return / close`。`POST /input` 接收 `{revision,data}`，只允许当前接管方写入。
+- 助手用 `ssh_terminal_open` 打开或取回当前终端。四项操作都传 `serverId`，其余三项还需返回的 `terminalId`。`ssh_terminal_write` 传原始 `data`，需换行时在输入块内提供。`ssh_terminal_close` 结束通道。三者均为 Critical。
+- `ssh_terminal_read` 为 Read。省略 `cursor` 读取最新片段，或传上次的 `next`，用 `more` 和 `truncated` 区分仍可继续和已丢弃。每次最多 12000 个 UTF-16 码元，`waitMs` 最长 15000。回执标明 `writer` 和 `running`。

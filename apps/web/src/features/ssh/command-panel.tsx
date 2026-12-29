@@ -6,9 +6,11 @@ import {
   type SshRecord,
   type SshRef,
   type SshServerDTO,
+  type SshShared,
   SshState,
   sshActive,
   sshFrameSchema,
+  sshInteractive,
   sshTransfer,
   transferSshOp,
 } from '@aw/shared';
@@ -29,6 +31,7 @@ import { FilePanel } from './file-panel.tsx';
 import { ServerIdentity } from './identity.tsx';
 import { PersonalTerminal } from './personal-terminal.tsx';
 import { selectionQuery } from './servers.queries.ts';
+import { SharedTerminal } from './shared-terminal.tsx';
 import { StopSsh, Transfer } from './transfer.tsx';
 
 /** 短命令也可从首帧恢复，切页只释放订阅。输出不进入全局状态。 */
@@ -135,7 +138,13 @@ function Output({
       >
         {records.length === 0 && <p className="hint">{C.ready}</p>}
         {records.map((record) =>
-          record.file ? (
+          sshInteractive(record.kind) ? (
+            <div className={s.entry} key={record.operationId}>
+              <Button size="sm" variant="ghost" onClick={() => change('shared')}>
+                {C.action[record.kind]} · {C.receipt(record)} · {C.view}
+              </Button>
+            </div>
+          ) : record.file ? (
             <div className={s.entry} key={record.operationId}>
               {sshTransfer(record.kind) && <Transfer record={record} compact />}
               <Button size="sm" variant="ghost" onClick={() => change(serverPanel(record.kind), record.operationId)}>
@@ -223,11 +232,12 @@ function Output({
 type Panel = { panel: ServerPanel; operationId?: string | undefined };
 function ServerTools({
   server,
+  shared,
   conversationId,
   panel,
   operationId,
   change,
-}: { server: SshServerDTO; conversationId?: string; change: Change } & Panel) {
+}: { server: SshServerDTO; shared?: SshShared | undefined; conversationId?: string; change: Change } & Panel) {
   const { records, lost, reconnect } = useOutput(server.id, conversationId);
   const transfers = records.filter((r) => sshTransfer(r.kind)).reverse();
   const count = transfers.filter((r) => sshActive(r.state)).length;
@@ -249,17 +259,19 @@ function ServerTools({
     <>
       <section className={s.bar} aria-label={C.operations}>
         <div className={s.controls}>
-          {(['terminal', 'files', 'transfers'] as const).map((key) => (
-            <Button
-              size="sm"
-              variant={panel === key ? 'secondary' : 'ghost'}
-              aria-pressed={panel === key}
-              key={key}
-              onClick={() => change(key)}
-            >
-              {key === 'transfers' && count ? C.moreTransfers(count) : C.panels[key]}
-            </Button>
-          ))}
+          {(['terminal', 'shared', 'files', 'transfers'] as const).map((key) =>
+            key === 'shared' && !shared && panel !== 'shared' ? null : (
+              <Button
+                size="sm"
+                variant={panel === key ? 'secondary' : 'ghost'}
+                aria-pressed={panel === key}
+                key={key}
+                onClick={() => change(key)}
+              >
+                {key === 'transfers' && count ? C.moreTransfers(count) : C.panels[key]}
+              </Button>
+            ),
+          )}
         </div>
         {panel === 'terminal' && conversationId && <span>{C.observing}</span>}
       </section>
@@ -269,6 +281,14 @@ function ServerTools({
           <Output conversationId={conversationId} records={records} name={server.name} change={change} />
         ) : (
           <PersonalTerminal id={server.id} />
+        )
+      ) : panel === 'shared' ? (
+        shared && conversationId ? (
+          <SharedTerminal key={shared.id} conversationId={conversationId} name={server.name} terminal={shared} />
+        ) : (
+          <p className="hint">
+            {latest?.kind === Kind.Open && sshActive(latest.state) ? T.loading : C.terminalMissing}
+          </p>
         )
       ) : panel === 'files' ? (
         <FilePanel
@@ -336,6 +356,7 @@ export function CommandPanel({
       </div>
       <ServerTools
         key={server.id}
+        shared={selected.data?.terminals.find((t) => t.serverId === serverId)}
         server={server}
         panel={panel}
         operationId={operationId}

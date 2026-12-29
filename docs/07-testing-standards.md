@@ -443,3 +443,5 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 `pnpm test:int commands.ssh.int` 和 `pnpm exec playwright test ssh-commands.browser --project browser` 以远端文件放行验证前后两段输出，核实双对话、断网、审批失效、后台及下一轮跟随。Linux CI 预建 SSH 镜像。桌面实模运行 `pnpm exec playwright test ssh-live.electron --project electron`，显式设置已核实免费的 `AW_OC_TEST_MODEL`。只在模型通过 SSH 读取后才要求它答出随机编号。不得把远程口令写入模型提示。
 
 文件往返用 `pnpm test:int files.ssh.int` 和 `pnpm exec playwright test ssh-files.browser --project browser`。临时服务可关闭 SFTP 或关闭 OpenSSH 的安全替换扩展，覆盖同名写入、拒绝、停止和断网。桌面额外用 `ssh.electron` 检验个人文件和终端。设置已核实免费的 `AW_OC_TEST_MODEL`、备好 JDK 的 `jar` 命令并构建后，运行 `pnpm exec playwright test ssh-files-live.electron --project electron`。实测用带随机标识的未压缩 JAR，完成前核对进度，完成后比较字节、原始报告、工具输入、卡片数量和下一轮跟随。哈希只用于测试。
+
+共享终端用 `pnpm test:int shared.ssh.int` 和 `pnpm exec playwright test ssh-shared.browser --project browser` 覆盖写入权、无回显、游标、焦点与陈旧确认。构建后显式选择已核实免费的 `AW_OC_TEST_MODEL` 运行 `pnpm exec playwright test ssh-shared-live.electron --project electron`。三次进程号应一致，交回后用相对路径核实目录，用户接管时读出的合成随机值须出现在模型最终答复。

@@ -1,4 +1,5 @@
 export const TERMINAL_COPY = {
+  latest: '回到最新',
   loginDirectory: '登录目录',
   find: '查找',
   prev: '上一个',

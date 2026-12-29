@@ -13,6 +13,7 @@ import {
 import type { Clock } from '../../core/clock.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { outputFeed } from '../../core/terminal-output.ts';
+import { sharedTerminal } from './ssh.shared.ts';
 export type ActivityDeps = { clock: Clock; unit: UnitOfWork };
 
 const encode = (frame: SshFrame) => JSON.stringify(frame) + '\n';
@@ -21,13 +22,15 @@ const snapshot = (record: SshRecord) => encode({ type: 'record', record });
 /** 每个已选目标一份近期现场。全局只发定位信息与状态，命令和输出走按需订阅。 */
 export function selection(ref: SshRef, { clock, unit }: ActivityDeps, personal = false) {
   const feed = outputFeed();
+  const changed = () => unit.publish({ type: ServerEventType.SshUpdated, data: { serverId: ref.serverId } });
+  const shared = sharedTerminal(ref.serverId, changed);
   const recent: SshRecord[] = [];
   const active = new Map<string, AbortController>();
   function publish(record: SshRecord) {
     feed.write(snapshot(record));
     if (!personal && !record.manual)
       unit.publish({ type: ServerEventType.SshActivity, data: sshActivitySchema.parse(record) });
-    if (sshTransfer(record.kind)) unit.publish({ type: ServerEventType.SshUpdated, data: { serverId: ref.serverId } });
+    if (sshTransfer(record.kind)) changed();
   }
   function start(input: Pick<SshRecord, 'kind' | 'command' | 'directory' | 'file' | 'manual'>, parent?: AbortSignal) {
     parent?.throwIfAborted();
@@ -92,12 +95,14 @@ export function selection(ref: SshRef, { clock, unit }: ActivityDeps, personal =
   }
   return {
     id: randomUUID(),
+    shared,
     start,
     list: () => recent.map((record) => sshActivitySchema.parse(record)),
     output: () => feed.subscribe(recent.map(snapshot).join('')),
     stop: (operationId: string) => active.get(operationId)?.abort(),
     remove() {
       for (const controller of active.values()) controller.abort();
+      shared.dispose();
       feed.end();
     },
   };

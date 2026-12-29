@@ -4,17 +4,24 @@ import { PassThrough } from 'node:stream';
 export const TERMINAL_SCROLLBACK = 128 * 1024;
 export function terminalOutput() {
   let tail = '';
+  let length = 0;
   const feed = outputFeed();
+  // 边界可能恰好切在代理对中间。只在读取快照时修正，避免每个小数据块都扫描缓冲。
+  const recent = () => tail.replace(/^[\uDC00-\uDFFF]/u, '');
   return {
+    get length() {
+      return length;
+    },
     get tail() {
-      return tail;
+      return recent();
     },
     write(chunk: string) {
+      length += chunk.length;
       tail = (tail + chunk).slice(-TERMINAL_SCROLLBACK);
       feed.write(chunk);
     },
     end: feed.end,
-    subscribe: () => feed.subscribe(tail),
+    subscribe: () => feed.subscribe(recent()),
   };
 }
 
