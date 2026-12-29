@@ -433,3 +433,9 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 参见[分批与联合验收](design/main-conversation-continuity/acceptance.md)。排队时改变或删除选中的原件，核对真实模型请求、原发言和待办关联。交接以实际受理和重启后的结果为准，同批无关回执仍须送达。按原始实体和发言验证创建来源，检查从专页选择具体位置后草稿仍可编辑。
 
 `assistant.condition-wait.int.test.ts` 用临时 Git、SQLite、托管状态样本和可控时钟检查实际交付、指定回归、暂停、到期、重启和重复通知。核对中英文等待请求，否定语句与引用的指令不能授权接续。`condition-wait.browser.spec.ts` 核对原发言、全局入口和状态。联合旅程分别核实唤醒与实际写入，在审批期间手动保存同页后检查新稿。
+
+## SSH 工作台验收（62）
+
+先用 `docker build -t aw-test-sshd:3.23 packages/server/test/fixtures/ssh` 准备临时 Linux OpenSSH 镜像，运行 `pnpm test:int connections.ssh.int.test`。每个用例单独生成凭据、主机密钥和回环端口，结束时移除容器。测试 Agent 只加载本轮生成的密钥。没有容器运行时的 CI 作业沿用 `AW_TEST_WITHOUT_DB_CONTAINERS=1` 分工。
+
+`pnpm build` 后执行 `pnpm exec playwright test ssh.electron --project electron`。设置 `AW_E2E_EXECUTABLE` 可直接验证打包产物。个人终端用例不请求模型。需要推理的用例只用核过免费且支持工具的模型，显式设置测试变量，见 [62 验收和环境记录](62/plan.md#实际验收记录)。

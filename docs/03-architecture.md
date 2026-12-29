@@ -114,7 +114,8 @@ opencode 全局事件 `permission.asked`（含 `id`、`sessionID`、`permission`
 | 子进程 | execa | 10.2.0 |
 | GitHub / GitLab | @octokit/rest / @gitbeaker/rest | 22.0.1 / 43.8.0 |
 | 日志 | pino | 10.4.0 |
-| 开发工作台终端模拟器与窗口适配 | @xterm/xterm / @xterm/addon-fit | 6.0.0 / 0.11.0 |
+| 本地和 SSH 终端显示、适配与搜索 | @xterm/xterm / @xterm/addon-fit / @xterm/addon-search（MIT） | 6.0.0 / 0.11.0 / 0.16.0 |
+| 服务器认证与 SSH、SFTP 通道 | ssh2（MIT，服务端随 Electron 打包，使用 Node 内建算法，排除可选原生加速依赖） / @types/ssh2（仅开发） | 2.0.0 / 1.15.6 |
 | 读取本机语言服务的 JSON-RPC 诊断 | vscode-jsonrpc | 8.2.1 |
 | 读取带注释的 OpenCode 命令配置 | jsonc-parser | 3.3.1 |
 | 测试 | vitest / @playwright/test | 5.0.5 / 1.64.1 |

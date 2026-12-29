@@ -33,6 +33,8 @@ export function platformRules(os: Platform) {
   return {
     os,
     envValue,
+    sshAgentSocket: (env: NodeJS.ProcessEnv) =>
+      envValue(env, 'SSH_AUTH_SOCK') || (isWindows ? '\\\\.\\pipe\\openssh-ssh-agent' : undefined),
     /** `PATH` split into directories. */
     pathDirs: (env: NodeJS.ProcessEnv): string[] =>
       (envValue(env, 'PATH') ?? '').split(paths.delimiter).filter((dir) => dir !== ''),

@@ -4,7 +4,7 @@
 
 用户在本机 AW 连接自己管理的服务器，可以直接用终端和文件面板，也可以在对话中选中服务器，让 AI 操作。AI 第一次实际操作时，**该对话的右侧工作台自动打开「服务器」标签**。用户看到账号、目录、发出的命令、连续返回的输出和传输进度。收起不停止，重新打开能接着看。
 
-首版以 Linux 目标机为主，AW 桌面端沿用 macOS、Windows、Linux。AW 是 SSH 客户端，远端只需提供对应的 SSH / SFTP 能力，无需安装 AW 服务。本文的字段、工具短名和事件是实施建议，尚未成为公开接口。
+首版以 Linux 目标机为主，AW 桌面端沿用 macOS、Windows、Linux。AW 是 SSH 客户端，远端只需提供对应的 SSH / SFTP 能力，无需安装 AW 服务。A 已实现，见[服务器契约](../11-api.md#ssh-服务器工作台62)和[实际验收](plan.md#实际验收记录)。
 
 ## 1. 用一件真实工作验收
 
@@ -65,7 +65,7 @@
 | [63 本地文件引用](../63/README.md#43-读取与传输共用一个文件来源)、[附件服务](../../packages/server/src/modules/attachments/attachments.service.ts) | 选择文件、按会话归属取可读原件、区分快照与本地引用 | SSH 只接收文件流并显示进度，不再实现本机文件登记、解析或大小限制 |
 | [会话文件](../../packages/server/src/modules/assistant/assistant.output-files.ts)、[卡片](../60-conversation-cards.md)、[文件树](../../apps/web/src/features/assistant/file-tree.tsx) | 选择附件、显示文件、预览、引用、Diff 组件 | 远程路径单独标识。下载完成时登记一次，AI 拿到文件引用。远程变更不进本地 Git Diff |
 
-**技术选择。** 候选 [ssh2 客户端](https://github.com/mscdex/ssh2#client-methods) 提供 exec、shell、sftp 和主机校验回调。按 [RFC 4254 §6](https://www.rfc-editor.org/rfc/rfc4254.html#section-6) 在同一连接开独立通道。实现时在服务端锁版本、登记依赖，核实桌面打包与三平台认证。无需常驻远端程序、第二套 MCP 进程或轮询守护服务。
+**技术选择。** 采用 [ssh2 客户端](https://github.com/mscdex/ssh2#client-methods) 提供 exec、shell、sftp 和主机校验回调。按 [RFC 4254 §6](https://www.rfc-editor.org/rfc/rfc4254.html#section-6) 在同一连接开独立通道。实现时在服务端锁版本、登记依赖，核实桌面打包与三平台认证。无需常驻远端程序、第二套 MCP 进程或轮询守护服务。
 
 ## 4. 数据和运行状态
 

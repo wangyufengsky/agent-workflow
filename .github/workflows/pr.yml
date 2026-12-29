@@ -53,6 +53,7 @@ jobs:
       - run: node scripts/prepare-oracle-jdbc.mjs
       - name: 数据库镜像与集成测试
         run: |
+          docker build -t aw-test-sshd:3.23 packages/server/test/fixtures/ssh
           docker pull mysql:8.4
           docker pull postgres:17.6
           docker pull opengauss/opengauss-server:7.0.0-RC3.B025

@@ -1,3 +1,8 @@
 packages:
   - apps/*
   - packages/*
+
+# ssh2 走 Node 内建实现。桌面包不编译也不携带 CPU 探测和可选原生加速模块。
+overrides:
+  'ssh2>cpu-features': '-'
+  'ssh2>nan': '-'

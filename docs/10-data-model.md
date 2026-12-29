@@ -1105,3 +1105,7 @@ items 每项：`id`（后端分配，同一项跨版本保留）、`title`、`ex
 | `assistant_memory_candidates` | 任务评审、重试复盘与 Git 代码审查自动提炼的项目经验候选（零额外模型调用）。包含 `project_id`（级联删）、`source_kind`、`source_id`、`source_label`、`content`、`fingerprint`（按 `(source_kind, source_id, fingerprint)` 唯一去重）、`status`、`memory_id`（采纳后关联正式记忆）、`created_at`、`resolved_at`。 |
 | `managed_mcp_servers` | 应用自管的外部 MCP 服务器。包含唯一 `name`、`transport`（`local` / `remote`）、`command`（JSON）、`cwd`、`url`、`env_keys`、`env_credential_id`、`header_keys`、`header_credential_id`、`timeout_ms`、`enabled`、`created_at`、`updated_at`。敏感环境变量与请求头经 `credentials` 模块加密保存，不在本表明文落盘。 |
 | `assistant_search_fts` / `assistant_memories_fts` / `knowledge_turns_fts` / `design_sections_fts` | 使用 SQLite 内置 FTS5 `tokenize='trigram'` 虚表索引对话正文、助手记忆、知识问答轮次与项目设计章节；查询词不足 3 个 Unicode 字符时后端自动回退到精确大小写不敏感子串匹配。 |
+
+## SSH 配置（62，迁移 0094）
+
+`ssh_servers` 保存 `id`、名称、环境、主机、端口、账号、认证方式、私钥路径、可空的 `credential_id`、初始目录、说明、已核实的 `host_key`（算法与指纹）、创建与更新时间。私钥内容留在原处。密码或口令经用户选择后交由凭据服务加密，变更及删除与所属记录一同提交。`project_ssh_servers` 以 `(project_id,server_id)` 为主键，任一端删除均级联清除关联。连接、输入、回显和临时口令不进数据库。

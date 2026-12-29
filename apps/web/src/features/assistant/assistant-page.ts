@@ -65,6 +65,7 @@ type Unreported =
   | typeof ROUTES.workbench
   | typeof ROUTES.onboarding
   | typeof ROUTES.browser
+  | typeof ROUTES.servers
   | typeof ROUTES.teamIndex
   | typeof ROUTES.pptPlay
   | typeof ROUTES.pptPrint

@@ -19,6 +19,7 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.SettingsUpdated),
     data: z.object({ keys: z.array(settingsSchema.keyof()) }),
   }),
+  z.object({ type: z.literal(ServerEventType.SshUpdated), data: z.object({ serverId: z.string() }) }),
   z.object({ type: z.literal(ServerEventType.RuntimeUpdated), data: runtimeSchema }),
   z.object({ type: z.literal(ServerEventType.ModelSlotsUpdated), data: modelSlotsSchema }),
   z.object({ type: z.literal(ServerEventType.TaskUpdated), data: taskSummarySchema }),

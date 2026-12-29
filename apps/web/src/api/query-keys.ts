@@ -1,5 +1,7 @@
 /** TanStack Query keys: the only cache of server data in the renderer (06 §4). */
 export const queryKeys = {
+  ssh: ['ssh'],
+  sshTerminals: (id: string) => ['ssh', 'terminals', id],
   settings: ['settings'],
   externalMcp: ['assistant', 'external-mcp'],
   managedMcpServers: ['mcp-servers'],

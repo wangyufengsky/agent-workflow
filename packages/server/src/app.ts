@@ -133,6 +133,7 @@ import { createSchedulesModule, type SchedulesService } from './modules/schedule
 import { createSearchModule, type SearchService } from './modules/search/index.ts';
 import { createSettingsModule } from './modules/settings/index.ts';
 import { createSkillsModule } from './modules/skills/index.ts';
+import { createSshModule, type SshService } from './modules/ssh/index.ts';
 import { createStartupEnvironmentModule, type StartupEnvironmentService } from './modules/startup-environment/index.ts';
 import { createStorageModule } from './modules/storage/index.ts';
 import { createSystemModule } from './modules/system/index.ts';
@@ -187,6 +188,7 @@ export type App = {
   log: Logger;
   services: {
     credentials: CredentialsService;
+    ssh: SshService;
     startupEnvironment: StartupEnvironmentService;
     databaseInvestigations: DatabaseInvestigations;
     runtime: OpencodeRuntime;
@@ -384,6 +386,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   // Before the API and database close: opencode's last requests and events still reach a working backend.
   server.addHook('preClose', async () => {
     // 先停止发放名额。随后释放活动轮次时，不能把排队的来信交给正在关闭的运行时。
+    ssh.service.dispose();
     modelSlots.service.dispose();
     await nodes.service.stopRepositoryRuns();
     // 临时碎碎念会话须在运行时关闭前取消并删除。
@@ -400,6 +403,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   credentials.service.onUnlock(async () => {
     if (waitingForHeaderUnlock) await startHostedRuntime();
   });
+  const ssh = createSshModule({ env, db: database.db, credentials: credentials.service, unit, clock });
   const databases = createDatabasesModule({
     env,
     db: database.db,
@@ -1094,6 +1098,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   tasks.registerRoutes(server);
   browser.registerRoutes(server);
   attachments.registerRoutes(server);
+  ssh.registerRoutes(server);
   decks.registerRoutes(server);
   const workbench = createWorkbenchModule({
     db: database.db,
@@ -1137,6 +1142,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     ...previews.operations,
     ...browser.operations,
     ...databases.operations,
+    ...ssh.operations,
     ...roles.operations,
     ...workflows.operations,
     ...skills.operations,
@@ -1242,6 +1248,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     events,
     log,
     services: {
+      ssh: ssh.service,
       credentials: credentials.service,
       startupEnvironment: startupEnvironment.service,
       databaseInvestigations,

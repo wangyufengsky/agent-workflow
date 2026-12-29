@@ -67,6 +67,7 @@ jobs:
       - name: test:int
         if: runner.os == 'Linux'
         run: |
+          docker build -t aw-test-sshd:3.23 packages/server/test/fixtures/ssh
           docker pull mysql:8.4
           docker pull postgres:17.6
           docker pull gvenzl/oracle-free:23.26.4-slim-faststart

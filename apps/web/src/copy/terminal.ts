@@ -1,4 +1,9 @@
 export const TERMINAL_COPY = {
+  loginDirectory: '登录目录',
+  find: '查找',
+  prev: '上一个',
+  next: '下一个',
+  personal: '本人运行会直接在当前远程终端输入并回车。',
   unavailable: '此终端已关闭。',
   loading: '正在读取终端…',
   title: '终端',

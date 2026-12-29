@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { PassThrough } from 'node:stream';
 import {
   AppError,
   type AssistantTerminalDTO,
@@ -8,16 +7,15 @@ import {
   type TerminalRef,
   type TerminalUpdate,
 } from '@aw/shared';
+import { terminalOutput } from '../../core/terminal-output.ts';
 import type { OpencodeClient } from '../opencode/index.ts';
 
 type Slot = {
   info: AssistantTerminalDTO;
   port: ReturnType<OpencodeClient['createTerminal']>;
-  tail: string;
-  readers: Set<PassThrough>;
+  output: ReturnType<typeof terminalOutput>;
 };
 // 切换面板时只在内存中保留最近输出，按键与输出都不写入会话日志。
-const SCROLLBACK = 128 * 1024;
 const closed = () => new AppError(ErrorCode.AssistantTerminalClosed, 'Terminal closed');
 
 export function createTerminals(
@@ -81,23 +79,17 @@ export function createTerminals(
         running: true,
         exitCode: null,
       };
-      const readers = new Set<PassThrough>();
+      const output = terminalOutput();
       const slot: Slot = {
         info,
-        readers,
-        tail: '',
+        output,
         port: opencode.createTerminal({
           directory,
-          onData(chunk) {
-            slot.tail = (slot.tail + chunk).slice(-SCROLLBACK);
-            for (const reader of readers)
-              if (!reader.write(chunk) && reader.writableLength > SCROLLBACK) reader.destroy();
-          },
+          onData: output.write,
           onExit(code) {
             info.exitCode = code;
             info.running = false;
-            for (const reader of readers) reader.end();
-            readers.clear();
+            output.end();
           },
         }),
       };
@@ -111,16 +103,7 @@ export function createTerminals(
         throw error;
       }
     },
-    output(ref: TerminalRef) {
-      const slot = lookup(ref);
-      const reader = new PassThrough();
-      if (slot.tail) reader.write(slot.tail);
-      if (slot.info.running) {
-        slot.readers.add(reader);
-        reader.once('close', () => slot.readers.delete(reader));
-      } else reader.end();
-      return reader;
-    },
+    output: (ref: TerminalRef) => lookup(ref).output.subscribe(),
     async update(input: TerminalUpdate) {
       const slot = lookup(input);
       if (slot.info.running) await (await slot.port).update(input);
