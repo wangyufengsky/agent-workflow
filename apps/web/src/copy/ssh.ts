@@ -13,7 +13,7 @@ export const SSH_COPY = {
   back: '返回对话',
   terminal: '终端',
   ready: '已选入对话。AI 执行命令后，输入和返回内容会显示在这里。',
-  observing: '只读观察',
+  observing: 'AI 输入 · 只读观察',
   initial: '登录目录',
   stop: '停止本次操作',
   stopped: '本次操作已停止',

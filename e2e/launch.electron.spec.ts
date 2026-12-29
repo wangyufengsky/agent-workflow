@@ -40,6 +40,8 @@ test('构建后的应用启动后显示引导页并能正常退出', async () =>
   try {
     await expect(page.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
     await page.mouse.click(10, 10);
+    // 后端就绪后，启动画面才会导航到应用。界面断言从实际导航后开始。
+    await page.waitForURL((url) => url.protocol === 'http:', { waitUntil: 'domcontentloaded' });
 
     await expect(page.getByRole('heading', { name: '欢迎使用 Agent Workflow' })).toBeVisible();
     await expect(page.getByTestId('check-Git')).toContainText('已就绪');
@@ -125,6 +127,8 @@ test('退出时释放应用预连接，后端与桌面进程都能正常结束',
     const main = await app.firstWindow();
     await expect(main.getByRole('heading', { name: 'Everything is a Workflow.' })).toBeVisible();
     await main.mouse.click(10, 10);
+    // 后端就绪后，启动画面才会导航到应用。界面断言从实际导航后开始。
+    await main.waitForURL((url) => url.protocol === 'http:', { waitUntil: 'domcontentloaded' });
     await expect(main.getByRole('heading', { name: '欢迎使用 Agent Workflow' })).toBeVisible();
     backendPort = Number(new URL(main.url()).port);
     await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));

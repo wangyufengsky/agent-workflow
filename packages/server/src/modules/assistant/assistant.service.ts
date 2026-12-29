@@ -33,6 +33,7 @@ import {
   getWorkbenchActivityOp,
   DevelopmentWorkspaceKind as Kind,
   MCP_ASSISTANT_SERVER_NAME,
+  MCP_ASSISTANT_TOOL_PREFIX,
   MCP_SERVER_NAME,
   type ModelEffort,
   type OfficeLossItem,
@@ -318,7 +319,17 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     fileOf: transcriptFile,
     onAppend: (c, entries) => {
       live.get(c.id)?.specialists?.append(entries);
-      unit.publish({ type: ServerEventType.AssistantTranscript, data: { conversationId: c.id, entries } });
+      // 远端工具的参数和回执留在所属会话中。全局事件只提示该会话刷新。
+      const visible = entries.filter(
+        (entry) =>
+          (entry.kind !== TranscriptEntryKind.ToolCall && entry.kind !== TranscriptEntryKind.ToolResult) ||
+          !entry.data.tool.startsWith(MCP_ASSISTANT_TOOL_PREFIX) ||
+          !sshTools.has(entry.data.tool.slice(MCP_ASSISTANT_TOOL_PREFIX.length)),
+      );
+      unit.publish({
+        type: ServerEventType.AssistantTranscript,
+        data: { conversationId: c.id, entries: visible, refresh: visible.length !== entries.length || undefined },
+      });
     },
     clock,
   });

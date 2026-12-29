@@ -64,10 +64,10 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
         const server = qc.getQueryData<SshSelection>(key)?.items.find((s) => s.id === serverId);
         followServer(conversationId, serverId, server?.name);
       }
-      return qc.invalidateQueries({ queryKey: key });
+      return refreshServerQueries(qc, key);
     }
     case ServerEventType.SshUpdated:
-      return qc.invalidateQueries({ queryKey: queryKeys.ssh });
+      return refreshServerQueries(qc, queryKeys.ssh);
     case ServerEventType.SettingsUpdated:
       // Attempts carry no cost in the offline environment (D181), so pages already showing them follow the switch.
       if (event.data.keys.includes('network.offline')) await refreshAttempts(qc);
@@ -149,7 +149,9 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.AssistantTranscript: {
       if (event.data.entries.some((e) => e.kind === TranscriptEntryKind.UserMessage))
         updateWorkbench(event.data.conversationId, { followed: false });
-      appendTranscript(qc, conversationTranscript(event.data.conversationId), event.data.entries);
+      const source = conversationTranscript(event.data.conversationId);
+      if (event.data.entries.length) appendTranscript(qc, source, event.data.entries);
+      if (event.data.refresh) void refreshServerQueries(qc, source.key);
       if (
         event.data.entries.some(
           (e) =>
@@ -232,7 +234,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
     case ServerEventType.AssistantConfirmation:
       return 'input' in event.data
         ? updateConfirmation(qc, event.data)
-        : qc.invalidateQueries({ queryKey: queryKeys.assistantConfirmations(event.data.conversationId) });
+        : refreshServerQueries(qc, queryKeys.assistantConfirmations(event.data.conversationId));
     // Requests of the assistant to the renderer, carried out by the shell (15 §6).
     case ServerEventType.AssistantNavigate:
       return useUiStore.getState().requestFromAssistant({ kind: 'navigate', target: event.data.target });

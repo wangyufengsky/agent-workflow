@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { sshDesktop } from './ssh-live.ts';
 
+test.skip(!process.env.AW_OC_TEST_MODEL, '需显式选择已核实的免费模型 AW_OC_TEST_MODEL');
+
 test('真实免费模型经按需入口在所选 Linux 发命令，首段可见后才放行远程随机回执', async ({ request }, info) => {
   test.setTimeout(6 * 60_000);
   const { page, remote, input, dispose, id, read } = await sshDesktop(request);

@@ -228,3 +228,27 @@ it('认证连接意外关闭后保留选择，下次调用按需重连，主动�
   expect((await t.call(connectSshServerOp, { id })).raw.json().error.code).toBe(ErrorCode.SshHostUnverified);
   expect(state()).toBeUndefined();
 });
+it.each([PermissionMode.Full, PermissionMode.Ask])('%s 事件不广播命令、回执和确认正文', async (mode) => {
+  const { exec, pending } = await sshChat(t, target, mode);
+  const input = randomUUID();
+  const output = randomUUID();
+  await target.exec('sh', '-c', `echo '${output}' > /tmp/receipt`);
+  const events: string[] = [];
+  const unsubscribe = t.app.events.subscribe((e) => {
+    events.push(JSON.stringify(e));
+  });
+  try {
+    const result = await exec(`echo '${input}'; cat /tmp/receipt`);
+    if (mode === PermissionMode.Ask) {
+      const { body } = await t.call(confirmAssistantCallOp, { id: (await pending()).id });
+      expect(JSON.stringify(body.result)).toContain(output);
+      await t.fake.settled();
+    } else expect(JSON.stringify(result)).toContain(output);
+    const stream = events.join('\n');
+    expect(stream).not.toContain(input);
+    expect(stream).not.toContain(output);
+    expect(stream).toContain('"refresh":true');
+  } finally {
+    unsubscribe();
+  }
+});

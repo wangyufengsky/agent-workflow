@@ -522,6 +522,8 @@ export const INPUT_FIELD_LABEL: Readonly<Record<string, string>> = {
   perfCommand: '压测命令',
   replayCommand: '回放命令',
   preview: '页面预览设置',
+  serverId: '服务器',
+  cwd: '工作目录',
   command: '新的检查命令',
   updateProject: '同时设为项目的检查命令',
   expectedCommand: '原检查命令',

@@ -92,7 +92,11 @@ export const serverEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal(ServerEventType.BrowserTabUpdated), data: userTabStateSchema }),
   z.object({
     type: z.literal(ServerEventType.AssistantTranscript),
-    data: z.object({ conversationId: z.string(), entries: z.array(transcriptEntrySchema) }),
+    data: z.object({
+      conversationId: z.string(),
+      entries: z.array(transcriptEntrySchema),
+      refresh: z.boolean().optional(),
+    }),
   }),
   z.object({
     type: z.literal(ServerEventType.AssistantConfirmation),
