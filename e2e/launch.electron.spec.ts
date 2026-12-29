@@ -93,7 +93,7 @@ test('构建后的应用启动后显示引导页并能正常退出', async () =>
   await app.close();
 });
 
-test('退出时释放应用预连接，后端与桌面进程都能正常结束', async () => {
+test('退出时释放应用预连接，后端与桌面进程都能正常结束', async ({ request }) => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'aw-e2e-preconnect-'));
   const app = await launch(userDataDir);
   const child = app.process();
@@ -142,6 +142,10 @@ test('退出时释放应用预连接，后端与桌面进程都能正常结束',
     const direct = createConnection(backendPort, '127.0.0.1');
     sockets.add(direct);
     await once(direct, 'connect');
+    // connect 只确认本机 TCP 握手。新请求由同一监听端口在它之后接受，避免在空连接仍排队时退出。
+    const ready = await request.get(new URL('/', main.url()).href, { headers: { Connection: 'close' } });
+    await expect(ready).toBeOK();
+    expect(direct.destroyed).toBe(false);
     const directClosed = once(direct, 'close');
     closing = closeApp();
     await expect.poll(() => closed).toBe(true);
