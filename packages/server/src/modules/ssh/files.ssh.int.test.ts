@@ -374,3 +374,18 @@ it('对话侧栏中的手动传输不产生 AI 跟随事件，停止回答不打
     unsubscribe();
   }
 });
+it('初始目录留空时下载当前目录沿用远端登录目录名，重名另存', async () => {
+  remote = await startSsh();
+  const { id, run } = await sshChat(t, { ...remote, config: { ...remote.config, initialDirectory: '' } });
+  await remote.exec('sh', '-ec', 'mkdir /home/aw/logs; echo SIT > /home/aw/report.txt');
+  for (const [path, local] of [
+    ['.', 'aw'],
+    ['logs/..', 'aw (2)'],
+  ] as const) {
+    expect(await run('ssh_download', { path })).toMatchObject({
+      state: SshState.Completed,
+      file: { local, path: '/home/aw' },
+    });
+    expect(await readFile(t.app.services.assistant.fileOf(id, join(local, 'report.txt')), 'utf8')).toBe('SIT\n');
+  }
+});

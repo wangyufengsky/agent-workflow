@@ -25,6 +25,10 @@ export async function withSftp<T>(connection: SshConnection, run: (sftp: SFTPWra
 
 export const remotePath = (dir: string, path: string) => (posix.isAbsolute(path) ? path : posix.join(dir || '.', path));
 export const remoteReal = (s: SFTPWrapper, path: string) => request<string>((cb) => s.realpath(path, cb));
+// 登录目录下的相对路径也要能取到实际文件名。保留用户显式选择的软链名。
+export async function absolutePath(s: SFTPWrapper, path: string) {
+  return posix.isAbsolute(path) ? path : posix.join(await remoteReal(s, '.'), path);
+}
 export const remoteStat = (s: SFTPWrapper, path: string) => request<Stats>((cb) => s.stat(path, cb));
 export async function existing(s: SFTPWrapper, path: string) {
   try {
@@ -50,7 +54,7 @@ export async function browse(
   cursor = 0,
   signal?: AbortSignal,
 ): Promise<SshFilePage> {
-  if (!posix.isAbsolute(path)) path = posix.join(await remoteReal(s, '.'), path);
+  path = await absolutePath(s, path);
   const attrs = await remoteStat(s, path);
   const base = { path, ...info(attrs) };
   signal?.throwIfAborted();

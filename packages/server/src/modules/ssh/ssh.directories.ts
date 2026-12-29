@@ -2,7 +2,7 @@ import { readdir, realpath, stat } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { insideDir } from '../../core/output-path.ts';
 import { openLocalFile } from '../attachments/index.ts';
-import { ack, existing, fileProblem, remoteEntries, remoteReal, remoteStat } from './ssh.sftp.ts';
+import { absolutePath, ack, existing, fileProblem, remoteEntries, remoteReal, remoteStat } from './ssh.sftp.ts';
 import { type Destination, receiveFile, type SourceFile, sendFile, type Transfer } from './ssh.transfer.ts';
 
 export type UploadSource =
@@ -75,7 +75,8 @@ export async function upload(t: Transfer, source: UploadSource, allowDirect: boo
 
 export async function download(t: Transfer, folder: Destination, requested?: string) {
   const { s, progress, action } = t;
-  const path = progress.path;
+  const path = await absolutePath(s, progress.path);
+  progress.path = path;
   const info = await remoteStat(s, path);
   const name = requested ?? posix.basename(path);
   if (!safeName(name)) throw fileProblem('Specify a valid local filename');
