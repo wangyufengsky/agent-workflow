@@ -1097,3 +1097,10 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 - `GET /output` 按需订阅近期及后续原始回显。`PATCH` 修改标题或尺寸。`POST /control` 接收 `{revision,action}`，动作为 `take / return / close`。`POST /input` 接收 `{revision,data}`，只允许当前接管方写入。
 - 助手用 `ssh_terminal_open` 打开或取回当前终端。四项操作都传 `serverId`，其余三项还需返回的 `terminalId`。`ssh_terminal_write` 传原始 `data`，需换行时在输入块内提供。`ssh_terminal_close` 结束通道。三者均为 Critical。
 - `ssh_terminal_read` 为 Read。省略 `cursor` 读取最新片段，或传上次的 `next`，用 `more` 和 `truncated` 区分仍可继续和已丢弃。每次最多 12000 个 UTF-16 码元，`waitMs` 最长 15000。回执标明 `writer` 和 `running`。
+
+**编辑与多环境。** 每个目标独立查询及执行。沿用选择列表的 `items`，服务器 ID 区分同名目标。环境说明来自 `notes`。
+
+- `POST /ssh/servers/:id/files` 可传 `conversationId` 绑定对话选择。`directory:false` 且 `fullText:true` 读取至多 1 MiB 的完整文本供编辑或比较。普通读取保持分页。文本页的 `version` 是不透明标识。
+- 个人保存使用 `POST /ssh/servers/:id/files/edit`。提交 `connectionId`、同一可选 `conversationId`、`path`、`version` 和 `text`。写回后返回完整文件页。人工编辑不触发对话自动展开。
+- `ssh_read_file` 对完整小文件直接返回版本，较长文本可用 `forEdit:true` 获取版本，返回内容仍然分页。`ssh_edit_file`（Critical）提交 `serverId`、原 `path`、`version`、唯一连续 `oldText` 和 `newText`。原文需来自当前选择下实际读过的文本页。空文件允许空原文。
+- 编辑返回文件回执。`file.conflict` 表示版本或读回内容不符，`file.completed` 表示是否已提交写入。最新内容在 `page`。原始替换片段只在本次活动的订阅、工具和确认中展示。冲突时两边都有完整预览则将订阅的 `record.edit` 更新为最新远端与原提议的差异，标记 `latest:true`。

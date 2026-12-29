@@ -852,3 +852,5 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 `ssh` 分组只经应用助手的 `app_tools` 和 `app_call` 发现与调用。执行 MCP、委派任务和独立唤醒不继承选择。`ssh_list_servers` 列出当前对话选择，`ssh_exec` 发起独立命令。文件工具 `ssh_list_files`、`ssh_read_file`、`ssh_upload`、`ssh_download` 直接使用现有连接。参数与回执见 [11](11-api.md#ssh-服务器工作台62)。验证时按 [07](07-testing-standards.md#ssh-工作台验收62) 显式选择免费模型，不能依赖默认订阅。
 
 持续交互使用 `ssh_terminal_open`、`ssh_terminal_read`、`ssh_terminal_write`、`ssh_terminal_close`。`ssh_list_servers` 的可选 `shared` 提供本对话终端 ID、输入权和运行状态。用户接管时只读，交回后先读再决定后续输入。一次写入的回执表示已提交，命令结果需从实际回显核实。
+
+[远程操作方法](../packages/builtin/skills/aw-remote-operations/SKILL.md)指导助手用 `ssh_list_servers` 核对环境说明和账号。多目标分别使用各自的 `serverId` 查询，写入只指向用户点明的机器。编辑使用 `ssh_read_file` 的 `page.path` 与 `page.version`，较长文件可传 `forEdit:true`。`ssh_edit_file` 只接受在该页出现且在文件中唯一的 `oldText` 和替换值 `newText`，按 Critical 审批。发现 `file.conflict` 时核对最新文本重新形成提议。手动保存与跨机对比界面不增加模型工具。

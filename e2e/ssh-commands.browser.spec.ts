@@ -173,7 +173,7 @@ test('首次发言前从输入框选入，草稿移交给新对话，服务器�
 }) => {
   const { id, serverId, dispose } = await sshWorkbench(request, ownConversation);
   try {
-    await page.goto('/');
+    await page.goto('/?assistant=true');
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
     await input.fill('@SIT');
     await page.getByRole('option', { name: /发布验证/ }).click();

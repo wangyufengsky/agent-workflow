@@ -97,6 +97,16 @@ export function selection(ref: SshRef, { clock, unit }: ActivityDeps, personal =
     id: randomUUID(),
     shared,
     start,
+    readPage(version: string, path: string, oldText: string) {
+      return recent.findLast(
+        (r) =>
+          !r.manual &&
+          r.page?.kind === 'text' &&
+          r.page.version === version &&
+          (r.page.path === path || r.file?.path === path) &&
+          (oldText ? r.page.text.includes(oldText) : !r.page.size),
+      )?.page;
+    },
     list: () => recent.map((record) => sshActivitySchema.parse(record)),
     output: () => feed.subscribe(recent.map(snapshot).join('')),
     stop: (operationId: string) => active.get(operationId)?.abort(),

@@ -268,6 +268,11 @@ export const BUILTIN_SKILL_COPY: Readonly<
     description: '根据任务状态、验收证据和交付记录选择下一步。',
     trigger: '用户询问验收、重新核验、本地合并、PR/MR 或交付结果时。',
   },
+  'aw-remote-operations': {
+    title: '远程服务器操作',
+    description: '核对已选 SSH 目标和项目说明，比较多环境配置，操作共享终端和传输文件。',
+    trigger: '用户要求远程检查、对比配置、修改文件或交接操作时。',
+  },
   'aw-workbench': {
     title: '个人工作台',
     description: '记录与检索日常工作志、待办和专题笔记，基于真实活动整理日报、周报与自定义模板。',

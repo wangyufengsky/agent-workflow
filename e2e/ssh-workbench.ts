@@ -8,6 +8,7 @@ export async function sshWorkbench(
   ownConversation: (id: string) => void,
   permissionMode: PermissionMode = PermissionMode.Full,
   sftp: boolean | 'direct' = true,
+  environment?: string,
 ) {
   const remote = await startSsh({ sftp });
   async function post(path: string, data: unknown = {}) {
@@ -16,6 +17,7 @@ export async function sshWorkbench(
     return result;
   }
   const { config } = remote;
+  if (environment) config.environment = environment;
   const server: SshServerDTO = await (await post('/ssh/servers', { config })).json();
   const base = `/ssh/servers/${server.id}`;
   const chat = async () => {
@@ -31,7 +33,7 @@ export async function sshWorkbench(
     }
   };
   try {
-    await post(base + '/connect', {
+    const connection = await post(base + '/connect', {
       secret: remote.password,
       trustedHost: { algorithm: 'ssh-ed25519', fingerprint: await remote.fingerprint() },
     });
@@ -39,6 +41,7 @@ export async function sshWorkbench(
     return {
       remote,
       serverId: server.id,
+      connectionId: ((await connection.json()) as SshServerDTO).connectionId,
       base,
       id,
       chat,

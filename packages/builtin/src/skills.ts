@@ -39,6 +39,7 @@ export const SkillName = {
   FrontendDevelopment: 'aw-frontend-development',
   /** Personal workbench: journals, todos, notes, activity aggregation, and daily/weekly reports (58). */
   Workbench: 'aw-workbench',
+  RemoteOperations: 'aw-remote-operations',
 } as const;
 export type SkillName = (typeof SkillName)[keyof typeof SkillName];
 
@@ -49,7 +50,7 @@ export const SKILL_MAX_BYTES = 8 * 1024;
 export const SKILL_DESCRIPTION_MAX = 400;
 /** Skills one agent may be given (D212). */
 export const AGENT_SKILLS_MAX = 9;
-export const ASSISTANT_SKILLS_MAX = 12;
+export const ASSISTANT_SKILLS_MAX = 13;
 
 /**
  * 内置 Skill 的分配表，同时用于原生 Skill 白名单和管理页。
@@ -110,6 +111,7 @@ export const ASSISTANT_SKILLS: SkillName[] = [
   SkillName.TaskDelivery,
   SkillName.DesignGitReview,
   SkillName.Workbench,
+  SkillName.RemoteOperations,
 ];
 
 /** 内置 Skill 约定用单行描述，含冒号加空格的值用 JSON 双引号包裹。 */

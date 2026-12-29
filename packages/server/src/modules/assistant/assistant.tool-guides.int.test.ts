@@ -76,6 +76,7 @@ it('角色、专员和用户包的指令不混入主会话的内置方法', () =
     [SkillName.TaskDelivery, 'Task acceptance and delivery'],
     [SkillName.DesignGitReview, 'Look up potential impact'],
     [SkillName.Workbench, '先取证再归纳'],
+    [SkillName.RemoteOperations, '同名文件不能混用'],
   ]);
   expect([...excerpts.keys()].sort()).toEqual([...ASSISTANT_SKILLS].sort());
   for (const [name, excerpt] of excerpts) {

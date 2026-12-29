@@ -5,6 +5,7 @@ import {
   SshAuthKind,
   SshDisconnect,
   type SshDownload,
+  type SshEditFile,
   type SshExec,
   type SshOperationRef,
   type SshPtyRead,
@@ -16,6 +17,8 @@ import {
   SshState,
   type SshTarget,
   type SshUpload,
+  sshEditFileOp,
+  sshEditFileSchema,
   sshExecOp,
   sshExecSchema,
   sshListServersOp,
@@ -29,8 +32,10 @@ import {
 } from '@aw/shared';
 import { type ActivityDeps, type Selection, selection } from './ssh.activities.ts';
 import { disconnected, type SshConnection } from './ssh.client.ts';
+import { readAgain } from './ssh.edit.ts';
 import { runCommand } from './ssh.exec.ts';
 import { activeTransfers, runFile, type SshFileAccess } from './ssh.files.ts';
+import { remotePath } from './ssh.sftp.ts';
 
 const changedTarget = () =>
   new AppError(
@@ -145,6 +150,12 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
         source: servers.files().source(conversationId, sshUploadSchema.parse(input)),
       }),
     };
+    if (operationId === sshEditFileOp.id) {
+      const { version, path, oldText } = sshEditFileSchema.parse(input);
+      const page = selected.readPage(version, remotePath(target.directory, path), oldText);
+      if (!page) throw readAgain();
+      return { ...input, path: page.path, target };
+    }
     return { ...input, target };
   }
   function resolve(conversationId: string, { serverId, target }: { serverId: string; target?: SshTarget | undefined }) {
@@ -249,16 +260,25 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     },
     browse(
       id: string,
-      input: { serverId: string; target?: SshTarget | undefined; path: string; cursor?: number | undefined },
+      input: {
+        serverId: string;
+        target?: SshTarget | undefined;
+        path: string;
+        cursor?: number | undefined;
+        forEdit?: boolean | undefined;
+      },
       directory: boolean,
       signal?: AbortSignal,
     ) {
       return runFile(
         resolve(id, input),
         input.path,
-        { kind: directory ? Kind.List : Kind.Read, cursor: input.cursor },
+        { kind: directory ? Kind.List : Kind.Read, cursor: input.cursor, forEdit: input.forEdit },
         signal,
       );
+    },
+    edit(id: string, input: SshEditFile, signal?: AbortSignal) {
+      return runFile(resolve(id, input), input.path, { kind: Kind.Edit, edit: input }, signal);
     },
     async upload(id: string, input: SshUpload, signal?: AbortSignal) {
       const remote = resolve(id, input);

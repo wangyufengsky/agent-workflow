@@ -34,8 +34,8 @@
 .chip button:last-child {
   flex: none;
 }
-.chip button span,
-.chip[data-offline] button {
+.chip :where(button) span,
+.chip:where([data-offline]) button {
   color: var(--sub);
 }
 .chip button:hover {
@@ -148,10 +148,10 @@
   padding: var(--s-2);
   cursor: pointer;
 }
-.step summary strong {
+.step :where(summary) strong {
   flex: 1;
 }
-.step summary small {
+.step :where(summary) small {
   color: var(--sub);
 }
 .step summary:hover {
@@ -247,4 +247,81 @@
   max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  min-height: 0;
+  overflow: auto;
+}
+.editor .controls {
+  margin: 0;
+}
+.editor select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
+}
+.docTabs,
+.editorHead,
+.diffTargets {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.docTabs {
+  flex: none;
+  overflow-x: auto;
+}
+.docTabs button {
+  flex: none;
+}
+.editorHead,
+.diffTargets {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: var(--fs-xs);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.editorHead strong {
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.remoteDiff {
+  min-width: 0;
+  max-height: 22rem;
+  overflow: auto;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  background: var(--panel);
+}
+.editor .remoteDiff {
+  flex: 1;
+  min-height: 9rem;
+  max-height: none;
+}
+.diffTargets {
+  flex-wrap: nowrap;
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--line);
+}
+.diffTargets span {
+  flex: 1;
+}
+.diffTargets span:first-child {
+  color: var(--danger);
+}
+.diffTargets span:last-child {
+  color: var(--ok);
+}
+.warning {
+  color: var(--warn);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }

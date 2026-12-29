@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
-import { AppError, ATTACHMENT_READ_MAX_CHARS, ErrorCode, type SshFilePage } from '@aw/shared';
+import { AppError, ATTACHMENT_READ_MAX_CHARS, DIFF_FILE_MAX_BYTES, ErrorCode, type SshFilePage } from '@aw/shared';
 import type { Callback, FileEntryWithStats, SFTPWrapper, Stats } from 'ssh2';
 import { utf8Page } from '../attachments/index.ts';
 import { disconnected, type SshConnection } from './ssh.client.ts';
@@ -53,6 +54,7 @@ export async function browse(
   directory: boolean,
   cursor = 0,
   signal?: AbortSignal,
+  edit?: { scope: string; fullText?: boolean | undefined; forEdit?: boolean | undefined },
 ): Promise<SshFilePage> {
   path = await absolutePath(s, path);
   const attrs = await remoteStat(s, path);
@@ -82,12 +84,17 @@ export async function browse(
   }
   if (!attrs.isFile()) throw fileProblem('Expected a regular remote file');
   if (cursor > attrs.size) throw fileProblem('Invalid byte cursor. Read again from the beginning.');
-  const bytes = Buffer.alloc(Math.min(ATTACHMENT_READ_MAX_CHARS, attrs.size - cursor));
+  if (edit?.fullText && (cursor || attrs.size > DIFF_FILE_MAX_BYTES))
+    throw fileProblem('Open a complete UTF-8 file within the editor size limit.');
+  // 普通分页只读所需范围。显式编辑长文本时才为整个文件取版本。
+  const entire = !!(edit?.fullText || (edit?.forEdit && attrs.size <= DIFF_FILE_MAX_BYTES));
+  const offset = entire ? 0 : cursor;
+  const bytes = Buffer.alloc(entire ? attrs.size : Math.min(ATTACHMENT_READ_MAX_CHARS, attrs.size - cursor));
   const handle = await openRemote(s, path);
   try {
     for (let at = 0; at < bytes.length; ) {
       signal?.throwIfAborted();
-      const n = await readRemote(s, handle, bytes.subarray(at), bytes.length - at, cursor + at);
+      const n = await readRemote(s, handle, bytes.subarray(at), bytes.length - at, offset + at);
       if (!n) throw fileProblem('The file changed during the read.');
       at += n;
     }
@@ -95,8 +102,17 @@ export async function browse(
     await closeRemote(s, handle);
   }
   try {
-    const { text, next_cursor: next } = utf8Page(bytes, cursor, attrs.size);
-    return { ...base, kind: 'text', text, next };
+    const full = edit && offset === 0 && bytes.length === attrs.size;
+    const version = full
+      ? createHash('sha256')
+          .update(JSON.stringify([edit.scope, path, attrs.mtime, attrs.mode]))
+          .update(bytes)
+          .digest('hex')
+      : undefined;
+    const slice = entire && !edit?.fullText ? bytes.subarray(cursor, cursor + ATTACHMENT_READ_MAX_CHARS) : bytes;
+    if (full && slice.length < bytes.length) utf8Page(bytes, 0, attrs.size);
+    const { text, next_cursor: next } = utf8Page(slice, cursor, attrs.size);
+    return { ...base, kind: 'text', text, next, ...(version && { version }) };
   } catch (e) {
     if (e instanceof AppError && e.code === ErrorCode.AttachmentInvalidType)
       return { ...base, kind: 'binary', next: null };

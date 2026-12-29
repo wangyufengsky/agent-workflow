@@ -382,7 +382,7 @@ export function ConnectionDialog({ server, loginOnly = false, failure, close, do
               </fieldset>
             )}
             {projects.error && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
-            {input('notes')}
+            {input('notes', C.notesHint)}
             {server?.connectionId && <small>{C.changeNotice}</small>}
           </>
         )}

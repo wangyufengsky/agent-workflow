@@ -9,7 +9,7 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { draftServers, showServer, updateWorkbench, useWorkbench } from '../assistant/workspace-state.ts';
+import { closeTab, draftServers, showServer, updateWorkbench, useWorkbench } from '../assistant/workspace-state.ts';
 import s from './command.module.css';
 import { ConnectionDialog, useServerLogin } from './connection-dialog.tsx';
 import { ServerIdentity } from './identity.tsx';
@@ -53,6 +53,7 @@ export function useServerChoice(
       if (c) {
         const result = await setSelected(c.id, item, select);
         qc.setQueryData(selectionQuery(c.id).queryKey, result);
+        if (!select) closeTab(c.id, `server:${item.id}`);
       } else {
         const pending = draftServers(draftId).filter((s) => s.id !== item.id);
         if (select && item.connectionId) pending.push({ id: item.id, connectionId: item.connectionId });

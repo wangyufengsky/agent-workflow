@@ -9,6 +9,7 @@ import {
   SshState,
   sshActive,
   sshDownloadOp,
+  sshEditFileOp,
   sshExecOp,
   sshListFilesOp,
   sshReadFileOp,
@@ -31,6 +32,7 @@ import { Icon } from '../../components/icon.tsx';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
 import { serverPanel, showServer } from '../assistant/workspace-state.ts';
 import s from './command.module.css';
+import { RemoteDiff } from './remote-diff.tsx';
 import { selectionQuery } from './servers.queries.ts';
 import { FileSummary } from './transfer.tsx';
 
@@ -106,7 +108,25 @@ export function CommandProposal({ confirmation }: { confirmation: AssistantConfi
       )}
       {typeof input.path === 'string' && (
         <div className={s.summary}>
-          {target.source ? (
+          {kind === Kind.Edit && typeof input.oldText === 'string' && typeof input.newText === 'string' ? (
+            <>
+              <span className="mono">{input.path}</span>
+              <strong>{target.safeReplace === false ? C.direct : C.verifyBefore}</strong>
+              <RemoteDiff
+                path={input.path}
+                before={input.oldText}
+                after={input.newText}
+                from={C.original}
+                to={
+                  confirmation.status === 'pending'
+                    ? C.proposed
+                    : receipt?.state === SshState.Completed
+                      ? C.diffChange
+                      : C.proposal
+                }
+              />
+            </>
+          ) : target.source ? (
             <>
               <span>{target.source.localFile ? C.sourceNow : input.workspace ? C.fromWorkspace : C.sourceSaved}</span>
               <span className="mono">
@@ -146,6 +166,7 @@ const operations = new Map<string, Kind>([
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshTerminalCloseOp.id), Kind.Close],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshListFilesOp.id), Kind.List],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshReadFileOp.id), Kind.Read],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshEditFileOp.id), Kind.Edit],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshUploadOp.id), Kind.Upload],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshDownloadOp.id), Kind.Download],
 ]);
@@ -208,7 +229,10 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
       <summary>
         <Icon name="server" size="sm" />
         <strong>
-          {r?.server.name ?? server?.name ?? C.title} · {C.action[latest.kind]}
+          {[r?.server.environment ?? server?.environment, r?.server.name ?? server?.name ?? C.title]
+            .filter(Boolean)
+            .join(' · ')}{' '}
+          · {C.action[latest.kind]}
           {steps.length > 1 && C.steps(steps.length)}
         </strong>
         <small className={s.result}>{r ? C.receipt(r) : state ? C.state[state] : C.sending}</small>
@@ -223,7 +247,7 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
         )}
       </summary>
       {steps.map(({ call, result, receipt }) => {
-        const { command, cwd, path } = call.data.input;
+        const { command, cwd, path, oldText, newText } = call.data.input;
         const target =
           receipt?.server ??
           (server && { ...server, directory: typeof cwd === 'string' ? cwd : server.initialDirectory });
@@ -240,6 +264,15 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
             ) : typeof path === 'string' ? (
               <div className="mono">{path}</div>
             ) : null}
+            {typeof path === 'string' && typeof oldText === 'string' && typeof newText === 'string' && (
+              <RemoteDiff
+                path={path}
+                before={oldText}
+                after={newText}
+                from={C.original}
+                to={receipt?.state === SshState.Completed ? C.diffChange : C.proposal}
+              />
+            )}
             {receipt && 'truncated' in receipt && receipt.truncated && <small>{C.recent}</small>}
             <pre className={s.output}>
               {receipt
