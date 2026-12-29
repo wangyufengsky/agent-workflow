@@ -5,16 +5,20 @@ import {
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   type SshReceipt,
+  type SshResult,
   SshState,
   sshActive,
   sshDownloadOp,
   sshExecOp,
-  sshExecResultSchema,
-  sshFileResultSchema,
   sshListFilesOp,
   sshReadFileOp,
   sshReceiptSchema,
+  sshResultSchema,
   sshTargetSchema,
+  sshTerminalCloseOp,
+  sshTerminalOpenOp,
+  sshTerminalReadOp,
+  sshTerminalWriteOp,
   sshUploadOp,
   type TranscriptEntry,
   TranscriptEntryKind,
@@ -77,11 +81,29 @@ export function CommandProposal({ confirmation }: { confirmation: AssistantConfi
   const { data } = useQuery(selectionQuery(id));
   const server = data?.items.find((item) => item.id === input.serverId);
   const target = sshTargetSchema.parse(input.target);
+  const terminal = data?.terminals.find((t) => t.id === input.terminalId);
   const kind = operations.get(MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(confirmation.operationId));
   const receipt = confirmation.result?.ok ? sshReceiptSchema.safeParse(confirmation.result.output).data : undefined;
   return (
     <>
       <Target target={target} command={input.command} />
+      {target.terminalTitle && (
+        <div className={s.summary}>
+          <strong>
+            {C.panels.shared} · {target.terminalTitle}
+          </strong>
+          <span className="mono">{String(input.terminalId)}</span>
+          {confirmation.status === 'pending' && typeof input.data === 'string' && (
+            <>
+              <small>{C.terminalInput}</small>
+              <pre className={s.output}>{JSON.stringify(input.data)}</pre>
+            </>
+          )}
+          {confirmation.status === 'pending' && data && target.revision !== terminal?.revision && (
+            <span role="status">{C.terminalStale}</span>
+          )}
+        </div>
+      )}
       {typeof input.path === 'string' && (
         <div className={s.summary}>
           {target.source ? (
@@ -114,10 +136,14 @@ type Step = {
   call: CommandCall;
   result: ToolResult | undefined;
   kind: Kind;
-  receipt: ReturnType<typeof sshExecResultSchema.parse> | ReturnType<typeof sshFileResultSchema.parse> | undefined;
+  receipt: SshResult | undefined;
 };
 const operations = new Map<string, Kind>([
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshExecOp.id), Kind.Exec],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshTerminalOpenOp.id), Kind.Open],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshTerminalReadOp.id), Kind.ReadTerminal],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshTerminalWriteOp.id), Kind.Write],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshTerminalCloseOp.id), Kind.Close],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshListFilesOp.id), Kind.List],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshReadFileOp.id), Kind.Read],
   [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshUploadOp.id), Kind.Upload],
@@ -153,7 +179,7 @@ export function commandGroups(entries: readonly TranscriptEntry[], results: Read
       kind,
       call: entry,
       result,
-      receipt: (kind === Kind.Exec ? sshExecResultSchema : sshFileResultSchema).safeParse(output).data,
+      receipt: sshResultSchema.safeParse(output).data,
     };
     if (last && last[0]?.call.data.input.serverId === entry.data.input.serverId) {
       last.push(step);
@@ -219,7 +245,9 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
               {receipt
                 ? 'file' in receipt
                   ? (receipt.error ?? (receipt.page?.kind === 'text' ? receipt.page.text : null))
-                  : [receipt.stdout, receipt.stderr].filter(Boolean).join('\n')
+                  : 'terminalId' in receipt
+                    ? receipt.output
+                    : [receipt.stdout, receipt.stderr].filter(Boolean).join('\n')
                 : result?.data.status === 'error'
                   ? result.data.error
                   : result?.data.output}

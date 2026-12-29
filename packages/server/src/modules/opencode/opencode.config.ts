@@ -47,6 +47,7 @@ import {
   sshListFilesOp,
   sshListServersOp,
   sshReadFileOp,
+  sshTerminalReadOp,
 } from '@aw/shared';
 
 export const OPENCODE_CONTEXT_PATH = '/internal/context';
@@ -232,6 +233,7 @@ const developmentReadMcp = [
   assistantToolName(sshListServersOp.id),
   assistantToolName(sshListFilesOp.id),
   assistantToolName(sshReadFileOp.id),
+  assistantToolName(sshTerminalReadOp.id),
   assistantToolName(sshDownloadOp.id),
   MCP_APP_TOOLS,
   MCP_APP_CALL,

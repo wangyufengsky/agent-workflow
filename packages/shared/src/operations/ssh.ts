@@ -5,6 +5,7 @@ import {
   saveSshServerSchema,
   sshBrowseSchema,
   sshCapabilitiesSchema,
+  sshControlSchema,
   sshDownloadSchema,
   sshExecResultSchema,
   sshExecSchema,
@@ -14,10 +15,18 @@ import {
   sshModelServerSchema,
   sshOperationRefSchema,
   sshPersonalTransferSchema,
+  sshPtyReadSchema,
+  sshPtyResultSchema,
+  sshPtySchema,
+  sshPtyWriteSchema,
   sshReadFileSchema,
   sshRefSchema,
+  sshRemoteSchema,
   sshSelectionSchema,
   sshServerSchema,
+  sshSharedSchema,
+  sshSharedUpdateSchema,
+  sshSharedWriteSchema,
   sshTerminalSchema,
   sshUploadSchema,
   testSshServerSchema,
@@ -300,6 +309,101 @@ export const cancelSshTransferOp = defineOperationContract({
   http: { method: 'POST', path: '/ssh/servers/:id/transfers/:operationId/stop', status: 204 },
 });
 
+export const sshTerminalOpenOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.terminal_open',
+  title: 'op.ssh.terminal_open',
+  description: 'Open or return the shared PTY in this conversation. Use ssh_exec for single commands.',
+  input: sshRemoteSchema,
+  output: sshPtyResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/terminal/open' },
+});
+
+export const sshTerminalReadOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.terminal_read',
+  title: 'op.ssh.terminal_read',
+  description: 'Read actual PTY output including human handoff. Continue with next as cursor.',
+  input: sshPtyReadSchema,
+  output: sshPtyResultSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/ssh/actions/terminal/read' },
+});
+
+export const sshTerminalWriteOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.terminal_write',
+  title: 'op.ssh.terminal_write',
+  description:
+    'Send one exact input block to this shared PTY only when writer is assistant. Read output with ssh_terminal_read. Do not replay rejected input.',
+  input: sshPtyWriteSchema,
+  output: sshPtyResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/terminal/write' },
+});
+
+export const sshTerminalCloseOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.terminal_close',
+  title: 'op.ssh.terminal_close',
+  description: 'Close the shared interactive PTY and end its process. Do not close while the user is in control.',
+  input: sshPtySchema,
+  output: sshPtyResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/terminal/close' },
+});
+
+export const controlSharedSshOp = defineOperationContract({
+  ...common,
+  id: 'ssh.controlShared',
+  title: 'op.ssh.controlShared',
+  description: 'Take control, return or close a shared PTY',
+  input: sshControlSchema,
+  output: z.void(),
+  risk: OperationRisk.Critical,
+  http: {
+    method: 'POST',
+    path: '/ssh/conversations/:conversationId/servers/:serverId/terminals/:terminalId/control',
+    status: 204,
+  },
+});
+
+export const updateSharedSshOp = defineOperationContract({
+  ...common,
+  id: 'ssh.updateShared',
+  title: 'op.ssh.updateShared',
+  description: 'Resize or rename a shared PTY',
+  input: sshSharedUpdateSchema,
+  output: sshSharedSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'PATCH', path: '/ssh/conversations/:conversationId/servers/:serverId/terminals/:terminalId' },
+});
+
+export const inputSharedSshOp = defineOperationContract({
+  ...common,
+  credentialFields: ['data'],
+  id: 'ssh.inputShared',
+  title: 'op.ssh.inputShared',
+  description: 'Write user input while in control of a shared PTY',
+  input: sshSharedWriteSchema,
+  output: z.void(),
+  risk: OperationRisk.Critical,
+  http: {
+    method: 'POST',
+    path: '/ssh/conversations/:conversationId/servers/:serverId/terminals/:terminalId/input',
+    status: 204,
+  },
+});
+
 export const sshAssistantContracts = [
   sshListServersOp,
   sshExecOp,
@@ -307,10 +411,17 @@ export const sshAssistantContracts = [
   sshReadFileOp,
   sshUploadOp,
   sshDownloadOp,
+  sshTerminalOpenOp,
+  sshTerminalReadOp,
+  sshTerminalWriteOp,
+  sshTerminalCloseOp,
 ] as const;
 export const isSshOperation = (id: string) => sshAssistantContracts.some((op) => op.id === id);
 export const sshOperationsContracts = [
   ...sshAssistantContracts,
+  controlSharedSshOp,
+  updateSharedSshOp,
+  inputSharedSshOp,
   browseSshOp,
   transferSshOp,
   cancelSshTransferOp,

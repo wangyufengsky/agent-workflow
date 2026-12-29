@@ -52,7 +52,10 @@ export async function sshChat(
     return t.fake.toolCalls.slice(index);
   };
   const run = async (name: string, input: Record<string, unknown>, conversationId = id) => {
-    const calls = await ask(script().callDeferredTool(name, { serverId, ...input }), conversationId);
+    const calls = await ask(
+      script().callDeferredTool(name, name === 'ssh_list_servers' ? input : { serverId, ...input }),
+      conversationId,
+    );
     expect(calls).toHaveLength(1);
     return calls[0]?.result;
   };

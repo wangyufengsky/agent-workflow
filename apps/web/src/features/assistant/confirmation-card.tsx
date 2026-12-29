@@ -11,9 +11,7 @@ import {
   OperationRisk,
   SshState,
   saveWorkbenchReportDraftOp,
-  sshExecOp,
-  sshExecResultSchema,
-  sshFileResultSchema,
+  sshResultSchema,
   startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -94,9 +92,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   if (result === null) return <MissingReceipt confirmation={confirmation} />;
   if (result.ok) {
     if (isSshOperation(confirmation.operationId)) {
-      const receipt = (confirmation.operationId === sshExecOp.id ? sshExecResultSchema : sshFileResultSchema).parse(
-        result.output,
-      );
+      const receipt = sshResultSchema.parse(result.output);
       return (
         <div className={styles.outcome} data-tone={receipt.state === SshState.Completed ? 'ok' : 'danger'}>
           {SSH_COPY.receipt(receipt)}
@@ -106,7 +102,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
               {receipt.error && <pre>{receipt.error}</pre>}
             </>
           ) : (
-            receipt.stderr && <pre>{receipt.stderr}</pre>
+            'stderr' in receipt && receipt.stderr && <pre>{receipt.stderr}</pre>
           )}
         </div>
       );

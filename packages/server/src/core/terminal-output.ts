@@ -4,13 +4,19 @@ import { PassThrough } from 'node:stream';
 export const TERMINAL_SCROLLBACK = 128 * 1024;
 export function terminalOutput() {
   let tail = '';
+  let length = 0;
   const feed = outputFeed();
   return {
+    get length() {
+      return length;
+    },
     get tail() {
       return tail;
     },
     write(chunk: string) {
+      length += chunk.length;
       tail = (tail + chunk).slice(-TERMINAL_SCROLLBACK);
+      if (/^[\uDC00-\uDFFF]/u.test(tail)) tail = tail.slice(1);
       feed.write(chunk);
     },
     end: feed.end,

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { SshActivityKind, SshAuthKind, SshDisconnect, SshState, SshWriteMode } from '../../enums/ssh.ts';
-import { assistantTerminalSchema } from './assistant-terminals.ts';
+import { SshActivityKind, SshAuthKind, SshDisconnect, SshState, SshWriteMode, SshWriter } from '../../enums/ssh.ts';
+import { assistantTerminalSchema, terminalUpdateSchema } from './assistant-terminals.ts';
 
 export const sshHostKeySchema = z.object({ algorithm: z.string().min(1), fingerprint: z.string().min(1) });
 export type SshHostKey = z.infer<typeof sshHostKeySchema>;
@@ -68,15 +68,38 @@ export const sshActivitySchema = sshOperationRefSchema.extend({
   exitSignal: z.string().nullable(),
 });
 export type SshActivity = z.infer<typeof sshActivitySchema>;
+export const sshSharedSchema = sshTerminalSchema.extend({
+  writer: z.enum(SshWriter),
+  revision: z.int().nonnegative(),
+  truncated: z.boolean(),
+});
+export type SshShared = z.infer<typeof sshSharedSchema>;
+export const sshSharedRefSchema = sshRefSchema.extend({ terminalId: z.string().min(1) });
+export const sshControlSchema = sshSharedRefSchema.extend({
+  revision: z.int().nonnegative(),
+  action: z.enum(['take', 'return', 'close']),
+});
+export type SshControl = z.infer<typeof sshControlSchema>;
+export const sshSharedWriteSchema = sshSharedRefSchema.extend({
+  revision: z.int().nonnegative(),
+  data: z.string().min(1),
+});
+export type SshSharedWrite = z.infer<typeof sshSharedWriteSchema>;
+export const sshSharedUpdateSchema = sshSharedRefSchema.extend(
+  terminalUpdateSchema.pick({ size: true, title: true }).shape,
+);
+export type SshSharedUpdate = z.infer<typeof sshSharedUpdateSchema>;
 export const sshSelectionSchema = z.object({
   items: z.array(sshServerSchema),
   activities: z.array(sshActivitySchema),
+  terminals: z.array(sshSharedSchema),
 });
 export type SshSelection = z.infer<typeof sshSelectionSchema>;
 const sshIdentity = z
   .object(sshServerSchema.shape)
   .pick({ name: true, environment: true, host: true, port: true, username: true });
 export const sshModelServerSchema = sshIdentity.extend({
+  shared: z.object({ terminalId: z.string(), writer: z.enum(SshWriter), running: z.boolean() }).optional(),
   serverId: z.string(),
   connected: z.boolean(),
   sftp: z.boolean().nullable(),
@@ -88,6 +111,8 @@ export type SshModelServer = z.infer<typeof sshModelServerSchema>;
 export const sshTargetSchema = sshIdentity.extend({
   connectionId: z.string(),
   selectionId: z.string(),
+  revision: z.int().nonnegative().optional(),
+  terminalTitle: z.string().optional(),
   directory: sshDirectorySchema,
   safeReplace: z.boolean().optional(),
   source: z.object({ name: z.string(), localFile: z.boolean() }).optional(),
@@ -123,6 +148,42 @@ const remotePath = z
   .describe('Linux path, absolute or relative to the selected initial directory.');
 const cursor = z.int().nonnegative().optional().describe('Pass back the next cursor unchanged.');
 export const sshRemoteSchema = sshExecSchema.pick({ serverId: true, target: true });
+export const sshPtySchema = sshRemoteSchema.extend({
+  terminalId: z.string().min(1).describe('Use the terminalId returned by ssh_terminal_open in this conversation.'),
+});
+export const sshPtyReadSchema = sshPtySchema.extend({
+  cursor: z
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('Use next from the last terminal read. Omit to see the latest output.'),
+  waitMs: z
+    .int()
+    .min(0)
+    .max(15000)
+    .optional()
+    .describe('If no new output is available, wait up to this many milliseconds for the next block.'),
+});
+export const sshPtyWriteSchema = sshPtySchema.extend({
+  data: z
+    .string()
+    .min(1)
+    .describe(
+      'Exact input block for the shared PTY, including a newline to submit a command. Never enter a password or key.',
+    ),
+});
+export const sshPtyResultSchema = sshReceiptSchema.extend({
+  terminalId: z.string(),
+  writer: z.enum(SshWriter),
+  running: z.boolean(),
+  output: z.string().optional(),
+  next: z.int().nonnegative().optional(),
+  more: z.boolean().optional(),
+  truncated: z.boolean().optional(),
+});
+export type SshPtyResult = z.infer<typeof sshPtyResultSchema>;
+export type SshPtyRead = z.infer<typeof sshPtyReadSchema>;
+export type SshPtyWrite = z.infer<typeof sshPtyWriteSchema>;
 export const sshListFilesSchema = sshRemoteSchema.extend({ path: remotePath.default('.'), cursor });
 export const sshReadFileSchema = sshRemoteSchema.extend({ path: remotePath, cursor });
 export const sshUploadSchema = sshRemoteSchema
@@ -183,6 +244,8 @@ export type SshFileProgress = z.infer<typeof sshFileProgressSchema>;
 const files = { file: sshFileProgressSchema, page: sshFilePageSchema.optional(), error: z.string().optional() };
 export const sshFileResultSchema = sshReceiptSchema.extend(files);
 export type SshFileResult = z.infer<typeof sshFileResultSchema>;
+export const sshResultSchema = z.union([sshExecResultSchema, sshFileResultSchema, sshPtyResultSchema]);
+export type SshResult = z.infer<typeof sshResultSchema>;
 const personal = z.object({ id: z.string().min(1), connectionId: z.string().min(1), path: remotePath });
 export const sshBrowseSchema = personal.extend({ cursor, directory: z.boolean() });
 export const sshPersonalTransferSchema = personal.extend({

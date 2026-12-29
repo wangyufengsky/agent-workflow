@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { OperationRisk } from '../enums/system.ts';
 import {
   createManagedMcpServerOp,
+  inputSharedSshOp,
   isSshOperation,
   OPERATION_CONTRACTS,
   setOpencodeHeadersOp,
@@ -23,7 +24,10 @@ describe('操作清单的标注（M5-10）', () => {
         .filter(
           (field) =>
             SECRET_FIELD.test(field) ||
-            ((op.id === writeAssistantTerminalOp.id || op.id === writeSshTerminalOp.id) && field === 'data') ||
+            ((op.id === writeAssistantTerminalOp.id ||
+              op.id === writeSshTerminalOp.id ||
+              op.id === inputSharedSshOp.id) &&
+              field === 'data') ||
             ((op.id === setStartupEnvironmentOp.id || op.id === setOpencodeHeadersOp.id) && field === 'items') ||
             ((op.id === createManagedMcpServerOp.id || op.id === updateManagedMcpServerOp.id) &&
               (field === 'env' || field === 'headers')),
@@ -78,6 +82,11 @@ describe('操作清单的标注（M5-10）', () => {
         'skills.delete',
         'ssh.exec',
         'ssh.upload',
+        'ssh.terminal_open',
+        'ssh.terminal_write',
+        'ssh.terminal_close',
+        'ssh.controlShared',
+        'ssh.inputShared',
         'ssh.transfer',
         'ssh.stop',
         'ssh.connect',

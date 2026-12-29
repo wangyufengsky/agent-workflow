@@ -22,8 +22,12 @@ export const SSH_COPY = {
   back: '返回对话',
 
   terminal: '终端',
-  panels: { terminal: '终端', files: '文件', transfers: '传输' },
+  panels: { terminal: '终端', shared: '共享终端', files: '文件', transfers: '传输' },
   action: {
+    [Kind.Open]: '打开共享终端',
+    [Kind.ReadTerminal]: '读取共享输出',
+    [Kind.Write]: '写入共享终端',
+    [Kind.Close]: '关闭共享终端',
     [Kind.Exec]: '远程命令',
     [Kind.List]: '浏览目录',
     [Kind.Read]: '读取文件',
@@ -77,6 +81,12 @@ export const SSH_COPY = {
   previewName: (filename: string) => `${filename} · 远程引用.txt`,
 
   ready: '已选入对话。AI 执行命令后，输入和返回内容会显示在这里。',
+  take: '我来接管',
+  handBack: '交回 AI',
+  controlling: '你在输入 · 共享输出对 AI 可见',
+  terminalMissing: '当前没有可用的共享终端',
+  terminalStale: '写入权已变化，旧操作无法继续。请让 AI 读取当前输出后再决定下一步。',
+  terminalInput: '将原样发送以下输入（显示换行和控制字符）',
   observing: 'AI 输入 · 只读观察',
   initial: '登录目录',
   stop: '停止本次操作',
@@ -103,7 +113,7 @@ export const SSH_COPY = {
   },
   receipt: (r: Omit<SshActivity, 'conversationId'>) =>
     [
-      SSH_COPY.state[r.state],
+      r.kind === Kind.Write && r.state === SshState.Completed ? '输入已发送' : SSH_COPY.state[r.state],
       r.exitCode !== null ? `退出码 ${r.exitCode}` : r.exitSignal,
       r.finishedAt !== null ? `${((r.finishedAt - r.startedAt) / 1000).toFixed(2)} 秒` : null,
     ]

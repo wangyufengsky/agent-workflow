@@ -9,6 +9,7 @@ import {
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
   SshActivityKind,
+  sshInteractive,
   sshTransfer,
   type WorkReference,
   type WorkspaceDiffSide,
@@ -22,7 +23,7 @@ import { callOperation } from '../../api/client.ts';
 import type { NodeTab } from '../task-detail/node-tab.ts';
 import { type FileRoot, parents, type RepositoryRoot, rootKey, treeKey } from './file-scope.ts';
 
-export type ServerPanel = 'terminal' | 'files' | 'transfers';
+export type ServerPanel = 'terminal' | 'shared' | 'files' | 'transfers';
 type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools' | 'terminal' | 'tasks' | 'inbox' | 'collaboration';
 type Position = { line: number; column: number };
 type Location = { left: number; top: number; selection?: [number, number] };
@@ -252,6 +253,7 @@ export function draftServers(id: string) {
 }
 
 export function serverPanel(kind: SshActivityKind): ServerPanel {
+  if (sshInteractive(kind)) return 'shared';
   if (sshTransfer(kind)) return 'transfers';
   if (kind === SshActivityKind.List || kind === SshActivityKind.Read) return 'files';
   return 'terminal';

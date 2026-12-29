@@ -237,3 +237,14 @@
   max-height: 34%;
   overflow: auto;
 }
+
+.shared {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.shared strong {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

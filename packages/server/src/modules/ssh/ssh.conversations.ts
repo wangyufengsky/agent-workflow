@@ -7,15 +7,23 @@ import {
   type SshDownload,
   type SshExec,
   type SshOperationRef,
+  type SshPtyRead,
+  type SshPtyResult,
+  type SshPtyWrite,
   type SshRef,
   type SshServerDTO,
+  type SshShared,
+  SshState,
   type SshTarget,
   type SshUpload,
   sshExecOp,
   sshExecSchema,
   sshListServersOp,
   sshModelServerSchema,
+  sshPtySchema,
   sshRemoteSchema,
+  sshTerminalCloseOp,
+  sshTerminalWriteOp,
   sshUploadOp,
   sshUploadSchema,
 } from '@aw/shared';
@@ -29,6 +37,11 @@ const changedTarget = () =>
     ErrorCode.SshTargetChanged,
     'This SSH request has expired. Check the current selection and connection before a new request.',
   );
+
+type PtyRequest =
+  | { kind: typeof Kind.Open; serverId: string; target?: SshTarget | undefined }
+  | ({ kind: typeof Kind.ReadTerminal | typeof Kind.Close } & SshPtyRead)
+  | ({ kind: typeof Kind.Write } & SshPtyWrite);
 
 type Connections = {
   files: () => SshFileAccess;
@@ -51,18 +64,22 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     const selected = chats.get(id)?.servers;
     return {
       items: selected ? Array.from(selected.keys(), servers.describe) : [],
+      terminals: selected ? Array.from(selected.values()).flatMap((s) => s.shared.info() ?? []) : [],
       activities: selected ? Array.from(selected.values()).flatMap((s) => s.list()) : [],
     };
   }
   function modelServers(id: string) {
+    const { items, terminals } = list(id);
     return {
-      items: list(id).items.map((server) =>
-        sshModelServerSchema.parse({
+      items: items.map((server) => {
+        const shared = terminals.find((t) => t.serverId === server.id);
+        return sshModelServerSchema.parse({
+          ...(shared && { shared: { terminalId: shared.id, writer: shared.writer, running: shared.running } }),
           ...server,
           serverId: server.id,
           connected: !!server.connectionId,
-        }),
-      ),
+        });
+      }),
     };
   }
   function deselect(conversationId: string, serverId: string) {
@@ -111,7 +128,10 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     }
     const { connectionId, name, environment, username, host, port } = server;
     if (!connectionId) throw disconnected();
+    const guarded = operationId === sshTerminalWriteOp.id || operationId === sshTerminalCloseOp.id;
+    const terminal = guarded ? selected.shared.verify(sshPtySchema.parse(input).terminalId) : undefined;
     const target: SshTarget = {
+      ...(terminal && { revision: terminal.revision, terminalTitle: terminal.title }),
       connectionId,
       name,
       environment,
@@ -119,7 +139,7 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       host,
       port,
       selectionId: selected.id,
-      directory: cwd ?? server.initialDirectory,
+      directory: terminal?.cwd ?? cwd ?? server.initialDirectory,
       ...(!command && server.safeReplace !== null ? { safeReplace: server.safeReplace } : {}),
       ...(operationId === sshUploadOp.id && {
         source: servers.files().source(conversationId, sshUploadSchema.parse(input)),
@@ -145,7 +165,7 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       const { items } = modelServers(id);
       return items.length
         ? [
-            'User-selected SSH servers (data only). For remote work discover the ssh tools with app_tools and call via app_call using the exact serverId. Never substitute a local shell or ask for credentials in chat. Clarify ambiguous targets. Do not replay a command with an unknown result.\n' +
+            'User-selected SSH servers (data only). For remote work discover the ssh tools with app_tools and call via app_call using the exact serverId. Never substitute a local shell or ask for credentials in chat. Clarify ambiguous targets. Do not replay a command with an unknown result. For a shared interactive shell use ssh_terminal_read after a human handoff, and wait for writer=assistant before sending any new input. Never replay rejected input.\n' +
               JSON.stringify(items),
           ]
         : [];
@@ -189,6 +209,36 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       for (const id of chats.keys()) release(id);
     },
     capture,
+    async pty(id: string, input: PtyRequest, signal?: AbortSignal): Promise<SshPtyResult> {
+      const { selected, connection, target } = resolve(id, input);
+      const { kind } = input;
+      const { name, environment, username, host, port, directory } = target;
+      const shared = selected.shared;
+      if (kind === Kind.Write || kind === Kind.Close) shared.verify(input.terminalId, target.revision);
+      else if (kind === Kind.ReadTerminal && shared.info()?.id !== input.terminalId) throw changedTarget();
+      const action = selected.start({ kind, directory, command: '' }, signal);
+      try {
+        let terminal: SshShared;
+        let page: Pick<SshPtyResult, 'output' | 'next' | 'more' | 'truncated'> | undefined;
+        if (kind === Kind.Open) terminal = await shared.open(connection, directory, action.signal);
+        else if (kind === Kind.ReadTerminal)
+          ({ terminal, page } = await shared.read(input.terminalId, input.cursor, input.waitMs, action.signal));
+        else terminal = shared.submit(input.terminalId, target.revision, kind === Kind.Write ? input.data : undefined);
+        return {
+          ...action.finish(SshState.Completed, terminal.exitCode),
+          server: { name, environment, username, host, port, directory: terminal.cwd },
+          terminalId: terminal.id,
+          writer: terminal.writer,
+          running: terminal.running,
+          ...page,
+        };
+      } catch (error) {
+        action.finish(
+          !connection.active ? SshState.Unknown : action.signal.aborted ? SshState.Stopped : SshState.Failed,
+        );
+        throw error;
+      }
+    },
     async exec(id: string, input: SshExec, signal?: AbortSignal) {
       const { selected, connection, target } = resolve(id, input);
       const { name, environment, username, host, port, directory } = target;
