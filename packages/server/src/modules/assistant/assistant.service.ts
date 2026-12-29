@@ -16,6 +16,7 @@ import {
   type AssistantUsageDTO,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  AttachmentSource,
   assistantToolName,
   type ChartSpec,
   createTaskOp,
@@ -2309,7 +2310,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
                 ...(selectedWork && { workRefs }),
                 ...(preparedAttachments.length === 0
                   ? {}
-                  : { attachments: preparedAttachments.map((a) => ({ id: a.id, name: a.name })) }),
+                  : {
+                      attachments: preparedAttachments.map(({ id, name, source, sizeBytes, format }) =>
+                        source === AttachmentSource.LocalFile ? { id, name, source, sizeBytes, format } : { id, name },
+                      ),
+                    }),
                 ...(skills.length === 0
                   ? {}
                   : { skills: skills.map(({ id, name, version }) => ({ id, name, version })) }),

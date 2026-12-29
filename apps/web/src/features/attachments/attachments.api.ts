@@ -3,6 +3,7 @@ import {
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
   AttachmentLimit,
+  addLocalFileOp,
   attachmentSchema,
   ErrorCode,
   type ExcelVisibility,
@@ -40,6 +41,8 @@ export async function uploadAttachment(file: File): Promise<AttachmentDTO> {
 
 export const setExcelVisibility = (id: string, visibility: ExcelVisibility) =>
   callOperation(setExcelVisibilityOp, { id, visibility });
+
+export const addLocalFile = (path: string) => callOperation(addLocalFileOp, { path });
 
 export const removeAttachment = (id: string) => callOperation(removeAttachmentOp, { id });
 

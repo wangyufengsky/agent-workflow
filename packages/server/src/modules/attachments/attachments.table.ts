@@ -1,7 +1,7 @@
 import type { AttachmentFormat, AttachmentOwnerKind, AttachmentSource } from '@aw/shared';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-/** 10 §6.1 attachments: an immutable original at `attachments/<id>/original`; a row exists only once it is valid. */
+/** 10 §6.1 快照保存原件，本地引用只登记位置。 */
 export const attachmentsTable = sqliteTable(
   'attachments',
   {
@@ -9,7 +9,7 @@ export const attachmentsTable = sqliteTable(
     source: text('source').$type<AttachmentSource>().notNull(),
     name: text('name').notNull(),
     sizeBytes: integer('size_bytes').notNull(),
-    /** JSON `AttachmentOrigin`; project file snapshots only. */
+    /** 快照来源或本地文件位置，仅附件模块解析。 */
     origin: text('origin'),
     /** What the original is (39 §4); Word and Excel attachments keep the text read out of them next to it. */
     format: text('format').$type<AttachmentFormat>().notNull().default('text'),

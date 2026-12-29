@@ -75,6 +75,7 @@ export interface AwBridge {
   companion: CompanionBridge;
   apiToken: string;
   appVersion: string;
+  getPathForFile(file: File): string;
   selectDirectory(defaultPath?: string): Promise<string | null>;
   openExternal(url: string): Promise<void>;
   revealInFinder(path: string): Promise<void>;

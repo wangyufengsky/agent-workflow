@@ -61,6 +61,7 @@ import {
   readWorkspaceFileOp,
 } from './assistant-workbench.ts';
 import {
+  addLocalFileOp,
   getAttachmentOp,
   previewAttachmentSheetOp,
   removeAttachmentOp,
@@ -580,6 +581,7 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   abortAttemptOp,
   getAttemptContextOp,
   getAssistantContextOp,
+  addLocalFileOp,
   getAttachmentOp,
   previewAttachmentSheetOp,
   setExcelVisibilityOp,

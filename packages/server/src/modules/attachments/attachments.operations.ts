@@ -1,4 +1,5 @@
 import {
+  addLocalFileOp,
   getAttachmentOp,
   previewAttachmentSheetOp,
   removeAttachmentOp,
@@ -11,7 +12,8 @@ import type { AttachmentsService } from './attachments.service.ts';
 export function attachmentOperations(attachments: AttachmentsService) {
   return [
     implement(setExcelVisibilityOp, ({ id, visibility }) => attachments.setExcelVisibility(id, visibility)),
-    implement(getAttachmentOp, ({ id }) => attachments.get(id)),
+    implement(addLocalFileOp, ({ path }) => attachments.addLocalFile(path)),
+    implement(getAttachmentOp, ({ id }) => attachments.detail(id)),
     implement(removeAttachmentOp, ({ id }) => attachments.remove(id)),
     implement(previewAttachmentSheetOp, ({ id, sheet }) => attachments.previewSheet(id, sheet)),
     implement(snapshotProjectFileOp, (input) => attachments.snapshotProjectFile(input)),

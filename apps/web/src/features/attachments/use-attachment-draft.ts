@@ -3,8 +3,10 @@ import {
   ATTACHMENTS_PER_INPUT_MAX,
   type AttachmentDTO,
   type AttachmentFormat,
+  AttachmentSource,
   type ExcelVisibility,
   imageMimeByFormat,
+  looksLikeOffice,
   OFFICE_ATTACHMENT_BYTES_MAX,
   type SnapshotProjectFileRequest,
 } from '@aw/shared';
@@ -14,6 +16,7 @@ import { queryKeys } from '../../api/query-keys.ts';
 import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
 import { createDraftList } from '../../state/use-text-draft.ts';
 import {
+  addLocalFile,
   removeAttachment,
   setExcelVisibility,
   snapshotProjectFile,
@@ -22,12 +25,6 @@ import {
 } from './attachments.api.ts';
 
 const IMAGE_NAME_RE = /\.(png|jpe?g|webp|gif)$/i;
-
-/**
- * Names the backend may read as Word or Excel (39 §4). Only for the size checked before uploading and the
- * card's「正在读取…」: the backend decides by content.
- */
-export const looksLikeOffice = (name: string) => /\.(docx|docm|xlsx|xlsm)$/i.test(name);
 
 /** Whether an attachment should render as an image preview; prefers the backend format when known. */
 export function isImageAttachment(attachment: { name: string; format?: AttachmentFormat | undefined }): boolean {
@@ -54,7 +51,7 @@ function readImageDataUrl(file: File): Promise<string | undefined> {
 type Snapshot = AttachmentDTO | { attachment: AttachmentDTO; quote: string };
 
 /** One attachment of the input being written: uploading, ready to send, or failed with the backend's error. */
-export type DraftAttachment = { quote?: string } & (
+export type DraftAttachment = { quote?: string; localPath?: string } & (
   | { key: string; name: string; state: 'uploading'; image?: boolean | undefined; previewUrl?: string | undefined }
   | { key: string; name: string; state: 'ready'; attachment: AttachmentDTO; previewUrl?: string | undefined }
   | { key: string; name: string; state: 'failed'; error: unknown }
@@ -105,15 +102,30 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     {
       onReady,
       imageFile,
+      localPath,
+      replace,
       quote,
-    }: { onReady?: (attachment: AttachmentDTO) => void; imageFile?: File; quote?: string } = {},
+    }: {
+      onReady?: (attachment: AttachmentDTO) => void;
+      imageFile?: File;
+      localPath?: string;
+      replace?: string;
+      quote?: string;
+    } = {},
   ): void {
     const key = crypto.randomUUID();
     pending.current.add(key);
-    setItems((list) => [
-      ...list,
-      { key, name, state: 'uploading', ...(imageFile === undefined ? {} : { image: true }), ...(quote && { quote }) },
-    ]);
+    const adding: DraftAttachment = {
+      key,
+      name,
+      state: 'uploading',
+      ...(imageFile && { image: true }),
+      ...(localPath && { localPath }),
+      ...(quote && { quote }),
+    };
+    setItems((list) =>
+      replace === undefined ? [...list, adding] : list.map((item) => (item.key === replace ? adding : item)),
+    );
     if (imageFile !== undefined) {
       void readImageDataUrl(imageFile).then((previewUrl) => {
         if (previewUrl === undefined) return;
@@ -137,6 +149,7 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
             name: attachment.name,
             state: 'ready',
             attachment,
+            ...(attachment.source === AttachmentSource.LocalFile && localPath && { localPath }),
             ...(excerpt && { quote: excerpt }),
             ...(previewUrl === undefined ? {} : { previewUrl }),
           };
@@ -149,21 +162,29 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     );
   }
 
-  /** 选择、拖放和粘贴使用同一条上传链路。 */
+  function addFile(file: File, replace?: string) {
+    const localPath = window.aw?.getPathForFile(file);
+    const options = replace === undefined ? {} : { replace };
+    if (localPath) {
+      track(file.name, () => addLocalFile(localPath), { ...options, localPath });
+      return;
+    }
+    const limit = looksLikeOffice(file.name) ? OFFICE_ATTACHMENT_BYTES_MAX : ATTACHMENT_BYTES_MAX;
+    if (file.size > limit) {
+      track(file.name, () => Promise.reject(tooLargeError(limit)), options);
+      return;
+    }
+    track(file.name, () => uploadAttachment(file), {
+      ...options,
+      ...(looksLikeImageFile(file) && { imageFile: file }),
+    });
+  }
+
+  /** 选择、拖放和粘贴先取桌面路径，剪贴板截图与浏览器仍上传内容。 */
   function addFiles(files: readonly File[]): void {
     const room = availableSlots - items.length;
     setNotice(files.length > room ? C.tooMany : undefined);
-    for (const file of files.slice(0, Math.max(room, 0))) {
-      const limit = looksLikeOffice(file.name) ? OFFICE_ATTACHMENT_BYTES_MAX : ATTACHMENT_BYTES_MAX;
-      if (file.size > limit) {
-        setItems((list) => [
-          ...list,
-          { key: crypto.randomUUID(), name: file.name, state: 'failed', error: tooLargeError(limit) },
-        ]);
-      } else {
-        track(file.name, () => uploadAttachment(file), looksLikeImageFile(file) ? { imageFile: file } : {});
-      }
-    }
+    for (const file of files.slice(0, Math.max(room, 0))) addFile(file);
   }
 
   function addProjectFile(input: SnapshotProjectFileRequest): void {
@@ -182,6 +203,12 @@ export function useAttachmentDraft(reservedSlots = 0, conversationId?: string) {
     submitting,
     notice,
     addFiles,
+    replaceFile(id: string, file: File) {
+      const item = items.find((i) => i.state === 'ready' && i.attachment.id === id);
+      if (!item || inUse(id)) return;
+      addFile(file, item.key);
+      removeAttachment(id).catch(() => setNotice(C.removeFailed));
+    },
     addProjectFile,
     isSubmitted,
     setVisibility(item: Extract<DraftAttachment, { state: 'ready' }>, visibility: ExcelVisibility) {

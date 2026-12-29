@@ -1,4 +1,4 @@
-import { AttachmentFormat, ExcelVisibility } from '@aw/shared';
+import { AttachmentFormat, AttachmentSource, ExcelVisibility, looksLikeOffice } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type ClipboardEvent, type DragEvent, useRef, useState } from 'react';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -10,12 +10,7 @@ import { attachmentContentQuery, failureMessage } from './attachments.api.ts';
 import styles from './attachments.module.css';
 import { FileName } from './file-name.tsx';
 import { ProjectFileDialog, type ProjectFileSource } from './project-file-dialog.tsx';
-import {
-  type AttachmentDraft,
-  type DraftAttachment,
-  isImageAttachment,
-  looksLikeOffice,
-} from './use-attachment-draft.ts';
+import { type AttachmentDraft, type DraftAttachment, isImageAttachment } from './use-attachment-draft.ts';
 
 /** Drop targets of an input with attachments: files dropped anywhere on it are attached (30 §2). */
 export function dropFilesInto(draft: AttachmentDraft) {
@@ -98,7 +93,14 @@ export function AttachmentList({ draft }: { draft: AttachmentDraft }) {
           {draft.notice}
         </span>
       )}
-      {open !== undefined && <AttachmentPreview id={open.id} name={open.name} onClose={() => setOpen(undefined)} />}
+      {open !== undefined && (
+        <AttachmentPreview
+          id={open.id}
+          name={open.name}
+          onReselect={(file) => draft.replaceFile(open.id, file)}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
     </div>
   );
 }
@@ -133,9 +135,11 @@ export function AttachmentBar({
 }
 
 function metaOf(item: DraftAttachment): string {
-  if (item.state === 'uploading') return looksLikeOffice(item.name) ? C.reading : C.uploading;
+  if (item.state === 'uploading')
+    return item.localPath ? C.adding : looksLikeOffice(item.name) ? C.reading : C.uploading;
   if (item.state === 'failed') return '';
   const { meta, sizeBytes } = item.attachment;
+  if (item.attachment.source === AttachmentSource.LocalFile) return [C.size(sizeBytes), C.localFile].join(' · ');
   return meta === null ? C.size(sizeBytes) : C.summary(meta);
 }
 
@@ -187,15 +191,19 @@ function DraftCard({
             type="button"
             className={styles.open}
             aria-label={C.open(item.name)}
-            aria-description={item.quote}
+            aria-description={item.quote ?? item.localPath}
             onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
           >
-            {item.quote ? <span className={styles.quote}>{item.quote}</span> : <FileName name={item.name} />}
+            {item.quote ? (
+              <span className={styles.quote}>{item.quote}</span>
+            ) : (
+              <FileName name={item.name} path={item.localPath} />
+            )}
           </button>
         ) : item.quote ? (
           <span className={styles.quote}>{item.quote}</span>
         ) : (
-          <FileName name={item.name} />
+          <FileName name={item.name} path={item.localPath} />
         )}
         {(!item.quote || submitted) && (
           <span className={styles.meta} role={submitted ? 'status' : undefined}>
@@ -273,7 +281,7 @@ function DraftImageCard({
             aria-label={C.open(item.name)}
             onClick={() => onOpen({ id: item.attachment.id, name: item.name })}
           >
-            <FileName name={item.name} />
+            <FileName name={item.name} path={item.localPath} />
           </button>
           <span className={styles.meta} role={submitted ? 'status' : undefined}>
             {submitted ? C.submitting : metaOf(item)}

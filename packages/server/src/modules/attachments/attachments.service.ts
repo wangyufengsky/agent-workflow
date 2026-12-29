@@ -54,6 +54,7 @@ import {
 import type { ProjectsService } from '../projects/index.ts';
 import type { WorktreesService } from '../worktrees/index.ts';
 import { isJfr, JFR_TEXT_FILE, printJfr } from './attachments.jfr.ts';
+import { openLocalFile, selectedFile } from './attachments.local.ts';
 import { createAttachmentsRepo, type Owner } from './attachments.repo.ts';
 
 export type AttachmentsServiceDeps = {
@@ -106,6 +107,23 @@ export function asText(bytes: Uint8Array, name: string): string {
     throw new AppError(ErrorCode.AttachmentInvalidType, 'Not text', { reason: AttachmentRejection.NotText });
   }
   return text;
+}
+
+type SnapshotContent =
+  | { format: typeof AttachmentFormat.Text; text: string }
+  | { format: OfficeFormat | typeof AttachmentFormat.Jfr | typeof AttachmentFormat.Png | typeof AttachmentFormat.Jpeg };
+
+/** 共用识别结果。无路径上传要解释拒绝原因，桌面选择可保留未解析的原件。 */
+function identify(name: string, bytes: Buffer): SnapshotContent | AppError {
+  try {
+    const format = isJfr(bytes) ? AttachmentFormat.Jfr : (imageFormat(bytes) ?? detectFormat(bytes));
+    if (format === AttachmentFormat.Docx || format === AttachmentFormat.Xlsx) return { format };
+    if (bytes.length > ATTACHMENT_BYTES_MAX) return tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
+    return format === AttachmentFormat.Text ? { format, text: asText(bytes, name) } : { format };
+  } catch (error) {
+    if (error instanceof AppError && error.code === ErrorCode.AttachmentInvalidType) return error;
+    throw error;
+  }
 }
 
 /** Saves, references and cleans up attachments (30). Owners scope who may see them; this module only checks ids. */
@@ -229,6 +247,7 @@ export function createAttachmentsService({
     const path =
       attachment.origin !== null && 'path' in attachment.origin ? ` path="${attr(attachment.origin.path)}"` : '';
     const head = `<attachment attachment_id="${attachment.id}" name="${attr(attachment.name)}" source="${attachment.source}"${path}`;
+    if (attachment.source === AttachmentSource.LocalFile) return `${head} size_bytes="${attachment.sizeBytes}" />`;
     if (attachment.meta?.format === AttachmentFormat.Xlsx) {
       const sheets =
         ` format="xlsx" sheets="${attachment.meta.sheets.length}"` +
@@ -266,6 +285,25 @@ export function createAttachmentsService({
       throw new AppError(ErrorCode.ValidationFailed, message, { issues: [{ path: ['attachment_id'], message }] });
     }
     return join(dirOf(id), WORKBOOK_FILE);
+  }
+
+  function saveSnapshot(name: string, bytes: Buffer, content: SnapshotContent) {
+    const { format } = content;
+    if (format === AttachmentFormat.Jfr) return saveJfr(name, bytes);
+    if (format === AttachmentFormat.Docx || format === AttachmentFormat.Xlsx) return saveOffice(name, format, bytes);
+    return save(
+      {
+        id: randomUUID(),
+        source: AttachmentSource.Upload,
+        name,
+        sizeBytes: bytes.length,
+        origin: null,
+        format,
+        meta: null,
+        createdAt: clock.now(),
+      },
+      content.format === AttachmentFormat.Text ? content.text : bytes,
+    );
   }
 
   /** The worktree of `taskId` when given, else the project's main working tree (30 §2.1). */
@@ -346,6 +384,45 @@ export function createAttachmentsService({
     cleanup,
 
     get: require,
+    async detail(id: string) {
+      const attachment = require(id);
+      if (attachment.source !== AttachmentSource.LocalFile) return attachment;
+      const { file, localPath } = await openLocalFile(repo.localPath(id));
+      await file.close();
+      return { ...attachment, localPath };
+    },
+    async addLocalFile(path: string) {
+      const { name, localPath, sizeBytes, bytes } = await selectedFile(path);
+      if (bytes !== undefined) {
+        const identified = identify(name, bytes);
+        if (!(identified instanceof AppError)) {
+          try {
+            return await saveSnapshot(name, bytes, identified);
+          } catch (error) {
+            if (
+              !(
+                error instanceof AppError &&
+                error.code === ErrorCode.AttachmentTooLarge &&
+                (error.details?.reason === AttachmentLimit.Cells || error.details?.reason === AttachmentLimit.Unzipped)
+              )
+            )
+              throw error;
+          }
+        }
+      }
+      const attachment: AttachmentDTO = {
+        id: randomUUID(),
+        name,
+        sizeBytes,
+        source: AttachmentSource.LocalFile,
+        format: AttachmentFormat.Raw,
+        origin: null,
+        meta: null,
+        createdAt: clock.now(),
+      };
+      repo.insert(attachment, localPath);
+      return attachment;
+    },
     async setExcelVisibility(id: string, visibility: ExcelVisibility) {
       const attachment = require(id);
       if (attachment.meta?.format !== AttachmentFormat.Xlsx || repo.isReferenced(id))
@@ -372,6 +449,8 @@ export function createAttachmentsService({
     /** 附件预览读取文字或图片原件，路径不进入 DTO。 */
     content(id: string) {
       const attachment = require(id);
+      if (attachment.source === AttachmentSource.LocalFile)
+        throw new AppError(ErrorCode.AttachmentInvalidType, 'A local reference is not a snapshot');
       return {
         path: contentPath(attachment),
         mime: imageMimeByFormat[attachment.format] ?? 'text/plain; charset=utf-8',
@@ -421,29 +500,9 @@ export function createAttachmentsService({
         chunks.push(chunk);
       }
       const bytes = Buffer.concat(chunks);
-      if (isJfr(bytes)) {
-        if (size > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
-        return saveJfr(name, bytes);
-      }
-      const image = imageFormat(bytes);
-      if (image === undefined) {
-        const format = detectFormat(bytes);
-        if (format !== AttachmentFormat.Text) return saveOffice(name, format, bytes);
-      }
-      if (size > ATTACHMENT_BYTES_MAX) throw tooLarge(AttachmentLimit.Bytes, ATTACHMENT_BYTES_MAX);
-      return save(
-        {
-          id: randomUUID(),
-          source: AttachmentSource.Upload,
-          name,
-          sizeBytes: size,
-          origin: null,
-          format: image ?? AttachmentFormat.Text,
-          meta: null,
-          createdAt: clock.now(),
-        },
-        image === undefined ? asText(bytes, name) : bytes,
-      );
+      const identified = identify(name, bytes);
+      if (identified instanceof AppError) throw identified;
+      return saveSnapshot(name, bytes, identified);
     },
 
     saveConventionEvidence(origin: ConventionEvidenceOrigin, text: string): Promise<AttachmentDTO> {
@@ -626,7 +685,13 @@ export function createAttachmentsService({
       }
       if (
         projectId !== null &&
-        attachments.some(({ origin }) => origin !== null && 'kind' in origin && origin.projectId !== projectId)
+        attachments.some(
+          ({ origin }) =>
+            origin !== null &&
+            'kind' in origin &&
+            origin.kind === AttachmentSource.KnowledgeAnswer &&
+            origin.projectId !== projectId,
+        )
       ) {
         throw new AppError(ErrorCode.AttachmentSourceInvalid, 'Knowledge answer belongs to a different project');
       }
@@ -684,7 +749,7 @@ export function createAttachmentsService({
                 ? (attachment.meta.modelStructure ?? '')
                 : ''
               : readFileSync(join(dirOf(attachment.id), OVERVIEW_FILE), 'utf8')
-            : imageMimeByFormat[attachment.format] === undefined
+            : attachment.source !== AttachmentSource.LocalFile && imageMimeByFormat[attachment.format] === undefined
               ? textOf(attachment)
               : '',
       }));
@@ -692,7 +757,9 @@ export function createAttachmentsService({
       const budget =
         total <= ATTACHMENT_PROMPT_MAX_CHARS
           ? Number.POSITIVE_INFINITY
-          : Math.floor(ATTACHMENT_PROMPT_MAX_CHARS / attachments.length);
+          : Math.floor(
+              ATTACHMENT_PROMPT_MAX_CHARS / attachments.filter((a) => a.source !== AttachmentSource.LocalFile).length,
+            );
       const items = withText.map(({ attachment, text }) => promptItem(attachment, text, budget)).join('\n\n');
       const assistant = toolPrefix === MCP_ASSISTANT_TOOL_PREFIX;
       const tool = (name: string) => (assistant ? `app_call for \`${name}\`` : `\`${toolPrefix}${name}\``);
@@ -706,7 +773,12 @@ export function createAttachmentsService({
       const hasImages = attachments.some((a) => imageMimeByFormat[a.format] !== undefined);
       return renderTemplate(prompts[PromptName.Attachments], {
         readTool: `${toolPrefix}${McpToolName.ReadAttachment}`,
-        sheets: restricted + sheets,
+        sheets:
+          (attachments.some((a) => a.source === AttachmentSource.LocalFile)
+            ? 'Local files are references to the current version on this computer. Only their metadata is included.\n\n'
+            : '') +
+          restricted +
+          sheets,
         images: !hasImages
           ? ''
           : directImages
@@ -721,7 +793,10 @@ export function createAttachmentsService({
       office.readSheet(workbookOf(attachment_id), request).then((page) => ({ attachment_id, ...page })),
     /** Where an attachment's original is, for a Word or Excel file written from it (39 §7.2). */
     originalPath(id: string): string {
-      return modelReadable(id).format === AttachmentFormat.Jfr ? join(dirOf(id), JFR_ORIGINAL) : originalPath(id);
+      const attachment = modelReadable(id);
+      if (attachment.source === AttachmentSource.LocalFile)
+        throw new AppError(ErrorCode.AttachmentInvalidType, 'A local reference is not a snapshot');
+      return attachment.format === AttachmentFormat.Jfr ? join(dirOf(id), JFR_ORIGINAL) : originalPath(id);
     },
     /** Where an Excel attachment's cells are, for work the office worker does on them (39 §7.2 `rows_from`). */
     workbookPath: workbookOf,
@@ -735,6 +810,8 @@ export function createAttachmentsService({
     /** One page of an attachment's text; the caller has checked the attachment is visible to its reader. */
     read(id: string, cursor: number): ReadAttachmentOutput {
       const attachment = modelReadable(id);
+      if (attachment.source === AttachmentSource.LocalFile)
+        throw new AppError(ErrorCode.AttachmentInvalidType, 'A local reference is not a snapshot');
       if (imageMimeByFormat[attachment.format] !== undefined) {
         throw new AppError(ErrorCode.AttachmentInvalidType, 'Use analyze_image to read a PNG or JPEG attachment', {
           id,

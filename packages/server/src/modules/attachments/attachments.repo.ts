@@ -1,15 +1,27 @@
-import { type AttachmentDTO, type AttachmentOwnerKind, attachmentOriginSchema, officeMetaSchema } from '@aw/shared';
+import {
+  type AttachmentDTO,
+  type AttachmentOwnerKind,
+  AttachmentSource,
+  attachmentOriginSchema,
+  officeMetaSchema,
+} from '@aw/shared';
 import { and, asc, eq, inArray, lt, notExists } from 'drizzle-orm';
+import { z } from 'zod';
 import type { DbExecutor } from '../../core/db/database.ts';
 import { attachmentRefsTable, attachmentsTable } from './attachments.table.ts';
 
 type AttachmentRow = typeof attachmentsTable.$inferSelect;
 export type Owner = { kind: AttachmentOwnerKind; id: string };
 
-// JSON columns are parsed at the boundary (06 §9).
+const localOriginSchema = z.object({ localPath: z.string().min(1) });
+
+// 本机位置只按 ID 取详情时返回，所有列表和工具共用不含路径的摘要。
 const toAttachment = ({ origin, meta, ...row }: AttachmentRow): AttachmentDTO => ({
   ...row,
-  origin: origin === null ? null : attachmentOriginSchema.parse(JSON.parse(origin)),
+  origin:
+    origin === null || row.source === AttachmentSource.LocalFile
+      ? null
+      : attachmentOriginSchema.parse(JSON.parse(origin)),
   meta: meta === null ? null : officeMetaSchema.parse(JSON.parse(meta)),
 });
 
@@ -19,12 +31,13 @@ export function createAttachmentsRepo(db: DbExecutor) {
   const unreferenced = notExists(db.select().from(r).where(eq(r.attachmentId, a.id)));
 
   return {
-    insert(attachment: AttachmentDTO): void {
+    insert(attachment: AttachmentDTO, localPath?: string): void {
       const { origin, meta, ...row } = attachment;
       db.insert(a)
         .values({
           ...row,
-          origin: origin === null ? null : JSON.stringify(origin),
+          origin:
+            localPath !== undefined ? JSON.stringify({ localPath }) : origin === null ? null : JSON.stringify(origin),
           meta: meta === null ? null : JSON.stringify(meta),
         })
         .run();
@@ -32,6 +45,10 @@ export function createAttachmentsRepo(db: DbExecutor) {
     find(id: string): AttachmentDTO | undefined {
       const row = db.select().from(a).where(eq(a.id, id)).get();
       return row === undefined ? undefined : toAttachment(row);
+    },
+    localPath(id: string): string {
+      const row = db.select({ origin: a.origin }).from(a).where(eq(a.id, id)).get();
+      return localOriginSchema.parse(JSON.parse(row?.origin ?? 'null')).localPath;
     },
     findMany(ids: readonly string[]): AttachmentDTO[] {
       return db

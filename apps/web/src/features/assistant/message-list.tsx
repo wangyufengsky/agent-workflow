@@ -58,7 +58,7 @@ import { ConfirmationCard } from './confirmation-card.tsx';
 import { ContinuationSource } from './continuation-source.tsx';
 import { useContinueConversation } from './conversation-continuation.tsx';
 import { ConversationLinks } from './conversation-links.tsx';
-import { QuoteButton } from './conversation-references.tsx';
+import { QuoteButton, useReferenceTarget } from './conversation-references.tsx';
 import { DelegationSource } from './delegations.tsx';
 import { ProposalSummary } from './direct-development.tsx';
 import { ElapsedSeconds } from './elapsed-seconds.tsx';
@@ -298,6 +298,22 @@ type Rendered = {
 
 const keyOf = (entry: TranscriptEntry) => ('partId' in entry ? entry.partId : entry.seq);
 
+function MessageAttachments({
+  attachments,
+}: {
+  attachments: NonNullable<
+    Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.UserMessage }>['data']['attachments']
+  >;
+}) {
+  const target = useReferenceTarget();
+  return (
+    <SentAttachments
+      attachments={attachments}
+      onReselect={target ? (file, source) => target.current?.({ kind: 'attachment', file }, source) : undefined}
+    />
+  );
+}
+
 function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fresh: boolean }): ReactNode {
   switch (entry.kind) {
     case TranscriptEntryKind.UserMessage:
@@ -307,7 +323,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
             <MessageText text={entry.data.text} />
           </div>
           {entry.data.workRefs && <WorkLinks refs={entry.data.workRefs} />}
-          {entry.data.attachments !== undefined && <SentAttachments attachments={entry.data.attachments} />}
+          {entry.data.attachments !== undefined && <MessageAttachments attachments={entry.data.attachments} />}
           {entry.data.skills !== undefined && <UsedSkills skills={entry.data.skills} />}
           {(!ctx.conversation.busy || entry.seq < ctx.turnStart) && (
             <MessageActions conversation={ctx.conversation} seq={entry.seq} text={entry.data.text} />

@@ -370,17 +370,17 @@ preload 通过主进程提供的窗口标记区分 `main`、`companion` 和辅�
 
 `features/companion` 集中提供极光 WebGL 流动／CSS 状态动画／静态降级和鲸鱼 WebM 适配，语义动作与素材解耦；设置默认光球。无新增运行时依赖。临时鲸鱼素材的来源／哈希／使用限制放在 `public/companion/whale`，后续原创替换不改变助手 API。碎碎念通过既有 opencode 客户端新建无工具临时会话，单次超时与取消后清理；不混入持久助手历史。
 
-## 11. 待实施架构增量：附件与需求验收清单
+## 11. 附件与需求验收清单
 
 [30](30-attachments.md) / [31](31-requirements-checklist.md) 的设计约束（精简版）。`attachments` 已在 U-01 加入源码，其余尚未实现。
 
-- `attachments`（U-01 已实现）：保存、校验、正文分页读取（U-02）、引用、清理。只接收所有者（kind + id），读项目文件时依赖 `projects`、`worktrees` 取根目录，不依赖 `tasks`、`assistant`。记录存在即可用，没有上传／处理状态机。
+- `attachments`（U-01 已实现）：保存、校验、正文分页读取（U-02）、引用、清理。只接收所有者（kind + id），读项目文件时依赖 `projects`、`worktrees` 取根目录，不依赖 `tasks`、`assistant`。快照的记录在内容就绪时写入。本地引用在使用时检查文件，无需上传状态机。
 - `requirements`：清单版本、逐项结论记录、显示状态纯函数；只依赖底层设施，不依赖 `tasks`、`nodes`、`acceptance`。
 - `tasks` 组合二者：绑定附件、编辑时机守卫、物化时追加核验节点（`NodeKind.Verify`）、节点完成时写结论、交付时的清单摘要。`assistant` 在自己的事务里绑定附件。`attempts` 只接收所有者准备好的附件，不反查所有者。
 - `nodes`：只有 `NodeKind.Verify` 的检查「只记录不拦截」；其他节点不变。
-- 首版只有文本附件，`opencode` 适配层不变。
+- 桌面选择、拖放和粘贴的 `File` 由 preload 的 `webUtils.getPathForFile` 取位置。仅桌面界面调用 `attachments.addLocalFile`，无路径时走字节上传。文件管理器使用 `revealInFinder`，不扩大 `openPath` 的范围。
 - 不新增 `AttemptKind`、`AcceptanceCheckKind`、`TaskStatus`、调度队列或通用文件服务层。
-- 数据目录新增 `attachments/<id>/original`；附件不写进 Git worktree。
+- 快照使用 `attachments/<id>/original`，本地引用不复制；附件不写进 Git worktree。
 - 上传与原件读取是认证的二进制非清单路由（与 `attempts.routes.ts` 的会话记录路由同类）；其余为操作清单中的 JSON 操作。
 
 ## 内置 agent 派发与会话复用
