@@ -14,7 +14,7 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题无需�
     route.request().method() === 'GET' ? route.fulfill({ json: { items: [] } }) : route.fallback(),
   );
 
-  // 首次访问主页进入引导。没有仓库也能从这里使用助手、Skill 与个人浏览器。
+  // 首次访问主页进入引导。没有仓库也能从这里使用助手、Skill、服务器与个人浏览器。
   await page.goto('/');
   await expect(page).toHaveURL(/\/onboarding$/);
   await expect(page.getByTestId('check-Git')).toContainText('已就绪');
@@ -23,6 +23,9 @@ test('首次启动：环境检测通过 → 添加项目 → 切换主题无需�
   await page.getByRole('link', { name: '先用助手' }).click();
   await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Agent Workflow' });
+  await nav.getByRole('link', { name: '服务器', exact: true }).click();
+  await expect(page).toHaveURL(/\/servers$/);
+  await expect(page.getByRole('button', { name: '添加服务器', exact: true }).first()).toBeVisible();
   await nav.getByRole('button', { name: '浏览器', exact: true }).click();
   await expect(page).toHaveURL(/\/browser$/);
   await nav.getByRole('button', { name: '更多', exact: true }).click();

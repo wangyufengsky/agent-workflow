@@ -897,6 +897,9 @@ class AppError extends Error {
 | `SSH_TERMINAL_FAILED` | 409 | 检查服务器能否分配交互终端 |
 | `SSH_SFTP_UNAVAILABLE` | 409 | SFTP 不可用，可独立使用终端 |
 | `SSH_FILE_FAILED` | 422 | 核对文件路径、类型和权限，执行中的传输在回执报告原始原因 |
+| `SSH_FILE_VERSION` | 409 | 缺少本次选择下同路径、同版本的已读原文，重新读取并核对差异 |
 | `SSH_TERMINAL_TAKEN` | 409 | 输入权已变化。读取最新输出后再决定下一步，旧输入不重放 |
 
 共享终端写入方 `SshWriter` 为 `assistant` 或 `user`。`SshActivityKind` 增加 `terminal_open`、`terminal_read`、`terminal_write` 和 `terminal_close`。
+
+远程编辑活动为 `SshActivityKind.Edit`（`edit`）。执行中发现版本变化时返回 `failed` 和 `file.conflict`，按回执的最新 `page` 核对。

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DIFF_FILE_MAX_BYTES } from '../constants/limits.ts';
 import { terminalRefSchema, terminalUpdateSchema } from '../contracts/api/assistant-terminals.ts';
 import {
   connectSshServerSchema,
@@ -7,6 +8,7 @@ import {
   sshCapabilitiesSchema,
   sshControlSchema,
   sshDownloadSchema,
+  sshEditFileSchema,
   sshExecResultSchema,
   sshExecSchema,
   sshFilePageSchema,
@@ -22,6 +24,7 @@ import {
   sshReadFileSchema,
   sshRefSchema,
   sshRemoteSchema,
+  sshSaveTextSchema,
   sshSelectionSchema,
   sshServerSchema,
   sshSharedSchema,
@@ -241,11 +244,37 @@ export const sshReadFileOp = defineOperationContract({
   assistantOmit: ['target'],
   id: 'ssh.read_file',
   title: 'op.ssh.read_file',
-  description: 'Read a UTF-8 page over SFTP. Binary files return metadata. Continue at page.next.',
+  description:
+    'Read a UTF-8 page over SFTP. Binary files return metadata. Continue at page.next. Request forEdit for a version on longer text.',
   input: sshReadFileSchema,
   output: sshFileResultSchema,
   risk: OperationRisk.Read,
   http: { method: 'POST', path: '/ssh/actions/read-file' },
+});
+
+export const sshEditFileOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.edit_file',
+  title: 'op.ssh.edit_file',
+  description:
+    'Edit one exact block of a previously read remote text file. Use page.path and page.version. If changed, review the new page before proposing another edit.',
+  input: sshEditFileSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/edit-file' },
+});
+
+export const saveSshTextOp = defineOperationContract({
+  ...common,
+  id: 'ssh.saveText',
+  title: 'op.ssh.saveText',
+  description: 'Save an edited text file to its original server and path',
+  input: sshSaveTextSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/servers/:id/files/edit', bodyLimit: DIFF_FILE_MAX_BYTES * 3 },
 });
 
 export const sshUploadOp = defineOperationContract({
@@ -409,6 +438,7 @@ export const sshAssistantContracts = [
   sshExecOp,
   sshListFilesOp,
   sshReadFileOp,
+  sshEditFileOp,
   sshUploadOp,
   sshDownloadOp,
   sshTerminalOpenOp,
@@ -423,6 +453,7 @@ export const sshOperationsContracts = [
   updateSharedSshOp,
   inputSharedSshOp,
   browseSshOp,
+  saveSshTextOp,
   transferSshOp,
   cancelSshTransferOp,
   listSelectedSshOp,

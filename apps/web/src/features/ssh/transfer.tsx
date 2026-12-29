@@ -58,6 +58,7 @@ export function FileSummary({ file, kind }: { file: SshFileProgress; kind: Kind 
           {file.current} · {C.total(file.completed)}
         </span>
       )}
+      {file.conflict && <span role="status">{file.completed ? C.changedAfter : C.conflict}</span>}
       {file.incomplete && <span role="status">{C.incomplete}</span>}
       {file.cleanupPath && <span role="status">{C.cleanup(file.cleanupPath)}</span>}
       {file.skipped?.length ? (

@@ -24,10 +24,12 @@ const CHUNK = 128 * 1024;
 export async function sendFile(
   { s, action, progress }: Transfer,
   path: string,
-  source: SourceFile,
+  source: SourceFile | Buffer,
   allowDirect: boolean,
+  verify?: () => Promise<void>,
 ) {
   const old = await existing(s, path);
+  if (verify && !old) throw fileProblem('The remote file was removed. Read it again.');
   if (old && !old.isFile()) throw fileProblem('Expected a regular destination file');
   const mode = !old ? SshWriteMode.Create : canReplace(s) ? SshWriteMode.Replace : SshWriteMode.Overwrite;
   if (mode === SshWriteMode.Overwrite && !allowDirect)
@@ -36,20 +38,19 @@ export async function sendFile(
   action.progress(true);
   const target = mode === SshWriteMode.Replace ? posix.join(posix.dirname(path), `.aw-${randomUUID()}.part`) : path;
   const direct = mode === SshWriteMode.Overwrite;
+  if (direct) await verify?.();
   action.signal.throwIfAborted();
   // 只有成功独占创建的文件才归本次操作清理。
   const h = await request<Buffer>((cb) => s.open(target, direct ? 'w' : 'wx', old ? old.mode & 0o777 : 0o644, cb));
   try {
     try {
-      const bytes = Buffer.alloc(Math.min(CHUNK, source.sizeBytes));
-      for (let offset = 0; offset < source.sizeBytes; ) {
+      const size = Buffer.isBuffer(source) ? source.length : source.sizeBytes;
+      const buffer = Buffer.alloc(Math.min(CHUNK, size));
+      for (let offset = 0; offset < size; ) {
         action.signal.throwIfAborted();
-        const { bytesRead: n } = await source.file.read(
-          bytes,
-          0,
-          Math.min(bytes.length, source.sizeBytes - offset),
-          offset,
-        );
+        const len = Math.min(buffer.length, size - offset);
+        const bytes = Buffer.isBuffer(source) ? source.subarray(offset, offset + len) : buffer;
+        const n = Buffer.isBuffer(source) ? len : (await source.file.read(bytes, 0, len, offset)).bytesRead;
         if (!n) throw fileProblem('The local file changed during upload');
         action.signal.throwIfAborted();
         await ack((cb) => s.write(h, bytes, 0, n, offset, cb));
@@ -57,11 +58,17 @@ export async function sendFile(
         offset += n;
         action.progress();
       }
+      // 同目录暂存的编辑稿也会受远端 umask 影响，替换前还原普通权限位。
+      if (old && !direct && verify) await ack((cb) => s.fchmod(h, old.mode & 0o777, cb));
     } finally {
       await closeRemote(s, h);
     }
     action.signal.throwIfAborted();
-    if (mode === SshWriteMode.Replace) await ack((cb) => s.ext_openssh_rename(target, path, cb));
+    if (mode === SshWriteMode.Replace) {
+      await verify?.();
+      action.signal.throwIfAborted();
+      await ack((cb) => s.ext_openssh_rename(target, path, cb));
+    }
     progress.completed++;
   } catch (error) {
     if (direct) progress.incomplete = true;

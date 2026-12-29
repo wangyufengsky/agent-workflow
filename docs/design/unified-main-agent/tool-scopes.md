@@ -4,7 +4,7 @@
 
 基线为 `6f13a979`。在临时应用上调用助手 MCP 的 `tools/list`，得到 254 个不同的短名、185,025 字节。下表逐名列出，按主目标归类，每项只列一次。省略 `agent-workflow-app_` 前缀。链接是核查入口，同组工具可能还会调用其他模块。表格按[工作区语义](workspaces.md)列出业务目标。注册核对覆盖全部，真实模型只抽取了代表任务。专业执行 MCP、原生工具、外部连接和两个通用入口均不占这 254 项。
 
-**迁移核对。** 加上 [#334](https://github.com/wangyufengsky/agent-workflow/pull/334) 的个人工作台 17 项和 [56](../../56-session-collaboration.md) 的关联工作查询、[61](../../61-main-conversation-continuity.md) 的一次性条件接续和 [62](../../62/README.md) 的远程操作，共 283 个业务短名。[工具目录](../../../packages/server/src/modules/assistant/assistant.tool-guides.ts)保留 12 项直连，270 项通过 `app_call` 调用，旧 `delegate_work` 只供在途请求兼容。另有 `app_tools` 和 `app_call` 两个通用入口。物理请求还要按角色和环境裁剪。逐名验证见[注册表对照](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)，授权分类见[委派范围对照](../../../packages/server/src/modules/assistant/assistant.delegated-catalog.int.test.ts)。
+**迁移核对。** 加上 [#334](https://github.com/wangyufengsky/agent-workflow/pull/334) 的个人工作台 17 项和 [56](../../56-session-collaboration.md) 的关联工作查询、[61](../../61-main-conversation-continuity.md) 的一次性条件接续和 [62](../../62/README.md) 的远程操作，共 284 个业务短名。[工具目录](../../../packages/server/src/modules/assistant/assistant.tool-guides.ts)保留 12 项直连，271 项通过 `app_call` 调用，旧 `delegate_work` 只供在途请求兼容。另有 `app_tools` 和 `app_call` 两个通用入口。物理请求还要按角色和环境裁剪。逐名验证见[注册表对照](../../../packages/server/src/modules/assistant/assistant.inventory.int.test.ts)，授权分类见[委派范围对照](../../../packages/server/src/modules/assistant/assistant.delegated-catalog.int.test.ts)。
 
 工具有多个影响范围时全部生效。例如在指定工作树暂存又提交会改变局部索引和共享分支。影响范围与直连或按需两种传输方式彼此独立。注册定义关联策略和业务服务，不能靠名字前缀、表格顺序或模型推断授权。
 
@@ -28,7 +28,7 @@
 
 | 注册工具短名 | 目标 | 调用约束 | 核查入口 |
 | --- | --- | --- | --- |
-| `ssh_list_servers`、`ssh_exec`、`ssh_list_files`、`ssh_read_file`、`ssh_upload`、`ssh_download`、`ssh_terminal_open`、`ssh_terminal_read`、`ssh_terminal_write`、`ssh_terminal_close` | 主会话选择的远程服务器 | 目标只由用户选入，按对话和实际连接校验。委派、定时和条件唤醒不继承。只读角色可浏览、读取和下载到新会话文件。命令、上传、共享终端开启、输入和关闭走 Critical，指定工作区下载还要写入授权。 | [SSH](../../../packages/server/src/modules/ssh/index.ts) |
+| `ssh_list_servers`、`ssh_exec`、`ssh_list_files`、`ssh_read_file`、`ssh_edit_file`、`ssh_upload`、`ssh_download`、`ssh_terminal_open`、`ssh_terminal_read`、`ssh_terminal_write`、`ssh_terminal_close` | 主会话选择的远程服务器 | 目标只由用户选入，按对话和实际连接校验。委派、定时和条件唤醒不继承。只读角色可浏览、读取和下载到新会话文件。命令、上传、远程编辑、共享终端开启、输入和关闭走 Critical，指定工作区下载还要写入授权。 | [SSH](../../../packages/server/src/modules/ssh/index.ts) |
 | `projects_list`、`projects_get`、`projects_update`、`projects_setDbConnections`、`projects_removeAllowedBash`、`projects_clearHosting`、`projects_delete` | 项目 | 配置、关联、删除均用项目记录。删除前复查活跃工作区、后台任务及既有阻断条件。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
 | `projects_create`、`projects_previewGitInit`、`projects_initGit` | 用户指定目录 | 委派不可发现或执行。其他会话保留明确的项目导入和 Git 初始化路径契约、预览与确认。不能把会话产物目录自动用作初始化路径。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
 | `projects_modules`、`projects_rediscoverModules`、`projects_defaultModuleConfiguration` | 项目默认基线 | 项目模块清单按默认分支的提交发现，配置挂在项目。若新增当前工作树发现，另标来源并分隔缓存。 | [project-modules](../../../packages/server/src/modules/project-modules/index.ts) |

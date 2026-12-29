@@ -23,7 +23,7 @@ import { callOperation } from '../../api/client.ts';
 import type { NodeTab } from '../task-detail/node-tab.ts';
 import { type FileRoot, parents, type RepositoryRoot, rootKey, treeKey } from './file-scope.ts';
 
-export type ServerPanel = 'terminal' | 'shared' | 'files' | 'transfers';
+export type ServerPanel = 'terminal' | 'shared' | 'files' | 'editor' | 'transfers';
 type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools' | 'terminal' | 'tasks' | 'inbox' | 'collaboration';
 type Position = { line: number; column: number };
 type Location = { left: number; top: number; selection?: [number, number] };
@@ -255,7 +255,7 @@ export function draftServers(id: string) {
 export function serverPanel(kind: SshActivityKind): ServerPanel {
   if (sshInteractive(kind)) return 'shared';
   if (sshTransfer(kind)) return 'transfers';
-  if (kind === SshActivityKind.List || kind === SshActivityKind.Read) return 'files';
+  if (kind === SshActivityKind.List || kind === SshActivityKind.Read || kind === SshActivityKind.Edit) return 'files';
   return 'terminal';
 }
 export function showServer(id: string, serverId: string, title?: string, panel?: ServerPanel, operationId?: string) {

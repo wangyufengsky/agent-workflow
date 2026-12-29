@@ -17,6 +17,7 @@ import { isOverlayOpen } from '../../components/overlay.ts';
 import { toast } from '../../components/toast.tsx';
 import { ASSISTANT_BROWSER_COPY } from '../../copy/assistant.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
+import { SSH_COPY } from '../../copy/ssh.ts';
 import { TABS_COPY } from '../../copy/workspace-tabs.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
@@ -148,7 +149,17 @@ export function WorkspaceRail({ conversation: c }: Props) {
   );
   const names = new Map(list.data?.map((t) => [t.id, t.title]));
   const chosen = useQuery({ ...selectionQuery(c.id), enabled: view.tabs.some((t) => t.kind === 'server') });
-  for (const server of chosen.data?.items ?? []) names.set('server:' + server.id, server.name);
+  const targets = chosen.data?.items ?? [];
+  for (const server of targets) {
+    const same = targets.filter((item) => item.name === server.name);
+    const title =
+      same.length === 1
+        ? server.name
+        : same.filter((item) => item.environment === server.environment).length > 1
+          ? SSH_COPY.location(server)
+          : [server.environment, server.name].filter(Boolean).join(' · ');
+    names.set('server:' + server.id, title);
+  }
   const work = useQuery(collaborationsQuery(c.id));
   for (const item of work.data?.items ?? []) names.set(kindOf(item) + ':' + item.id, item.title);
   const tasks = useQuery({ ...tasksQuery(), enabled: view.tabs.some((t) => 'taskId' in t) });

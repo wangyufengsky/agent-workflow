@@ -181,6 +181,7 @@ describe('我的 Skill', () => {
       'aw-offline-network',
       'aw-page-check',
       'aw-recurring-work',
+      'aw-remote-operations',
       'aw-submit-result',
       'aw-task-delivery',
       'aw-task-diagnosis',

@@ -104,6 +104,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.SshSftpUnavailable]: '服务器未启用 SFTP，仍可使用终端。',
   [ErrorCode.SshFileFailed]: '无法操作远程文件，请检查文件路径和读写权限。',
   [ErrorCode.SshTerminalTaken]: '共享终端的输入权已变更，请查看当前输出后再操作。',
+  [ErrorCode.SshFileVersion]: '请重新读取同一台服务器上的原文件，核对版本和要替换的原文。',
   [ErrorCode.SshHostUnverified]: '请核对服务器主机指纹后再连接。',
   [ErrorCode.SshAuthenticationFailed]: '认证失败，请核对账号、密码或私钥口令。',
   [ErrorCode.SshAgentUnavailable]: '本机 SSH Agent 不可用或没有可用密钥。请启动 Agent 或改用其他认证方式。',

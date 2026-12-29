@@ -30,6 +30,8 @@ import { ConnectServer } from './connection-dialog.tsx';
 import { FilePanel } from './file-panel.tsx';
 import { ServerIdentity } from './identity.tsx';
 import { PersonalTerminal } from './personal-terminal.tsx';
+import { RemoteEditor } from './remote-editor.tsx';
+import { useRemoteFiles } from './remote-files.ts';
 import { selectionQuery } from './servers.queries.ts';
 import { SharedTerminal } from './shared-terminal.tsx';
 import { StopSsh, Transfer } from './transfer.tsx';
@@ -232,12 +234,20 @@ function Output({
 type Panel = { panel: ServerPanel; operationId?: string | undefined };
 function ServerTools({
   server,
+  servers = [],
   shared,
   conversationId,
   panel,
   operationId,
   change,
-}: { server: SshServerDTO; shared?: SshShared | undefined; conversationId?: string; change: Change } & Panel) {
+}: {
+  server: SshServerDTO;
+  servers?: readonly SshServerDTO[] | undefined;
+  shared?: SshShared | undefined;
+  conversationId?: string;
+  change: Change;
+} & Panel) {
+  const files = useRemoteFiles(server, conversationId);
   const { records, lost, reconnect } = useOutput(server.id, conversationId);
   const transfers = records.filter((r) => sshTransfer(r.kind)).reverse();
   const count = transfers.filter((r) => sshActive(r.state)).length;
@@ -252,15 +262,20 @@ function ServerTools({
     onMutate: () => change('transfers'),
   });
   const other =
-    latest && conversationId && serverPanel(latest.kind) !== panel && panel !== 'terminal' && !latest.manual
+    latest &&
+    conversationId &&
+    serverPanel(latest.kind) !== panel &&
+    panel !== 'terminal' &&
+    (panel !== 'editor' || sshActive(latest.state)) &&
+    !latest.manual
       ? latest
       : null;
   return (
     <>
       <section className={s.bar} aria-label={C.operations}>
         <div className={s.controls}>
-          {(['terminal', 'shared', 'files', 'transfers'] as const).map((key) =>
-            key === 'shared' && !shared && panel !== 'shared' ? null : (
+          {(['terminal', 'shared', 'files', 'editor', 'transfers'] as const).map((key) =>
+            (key === 'shared' && !shared && panel !== 'shared') || (key === 'editor' && !files.docs.length) ? null : (
               <Button
                 size="sm"
                 variant={panel === key ? 'secondary' : 'ghost'}
@@ -290,13 +305,25 @@ function ServerTools({
             {latest?.kind === Kind.Open && sshActive(latest.state) ? T.loading : C.terminalMissing}
           </p>
         )
-      ) : panel === 'files' ? (
+      ) : panel === 'editor' && files.docs.length ? (
+        <RemoteEditor
+          files={files}
+          server={server}
+          servers={servers}
+          conversationId={conversationId}
+          back={() => change('files')}
+        />
+      ) : panel === 'files' || panel === 'editor' ? (
         <FilePanel
           key={(server.connectionId ?? '') + (operationId ?? '')}
           server={server}
           conversationId={conversationId}
           active={operationId}
           record={picked}
+          edit={(page) => {
+            files.open(page);
+            change('editor');
+          }}
           transfer={manual.mutate}
         />
       ) : (
@@ -356,6 +383,7 @@ export function CommandPanel({
       </div>
       <ServerTools
         key={server.id}
+        servers={selected.data?.items}
         shared={selected.data?.terminals.find((t) => t.serverId === serverId)}
         server={server}
         panel={panel}

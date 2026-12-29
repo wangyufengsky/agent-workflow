@@ -4,11 +4,13 @@ import {
   AppError,
   ErrorCode,
   SshActivityKind as Kind,
+  type SshBrowse,
   type SshDownload,
   type SshFilePage,
   type SshFileProgress,
   type SshFileResult,
   type SshPersonalTransfer,
+  type SshSaveText,
   type SshServerDTO,
   SshState,
   type SshTarget,
@@ -21,6 +23,7 @@ import { openLocalFile } from '../attachments/index.ts';
 import { type ActivityDeps, type Selection, selection } from './ssh.activities.ts';
 import type { SshConnection } from './ssh.client.ts';
 import { download, type UploadSource, upload } from './ssh.directories.ts';
+import { conflictDiff, type Edit, editText, firstPage } from './ssh.edit.ts';
 import { browse, fileProblem, remotePath, sftpUnavailable, withSftp } from './ssh.sftp.ts';
 import type { Destination } from './ssh.transfer.ts';
 
@@ -37,7 +40,8 @@ type Remote = {
   target: SshFileResult['server'] & { safeReplace?: boolean | undefined };
 };
 type Work =
-  | { kind: typeof Kind.List | typeof Kind.Read; cursor?: number | undefined }
+  | { kind: typeof Kind.List | typeof Kind.Read; cursor?: number | undefined; forEdit?: boolean | undefined }
+  | { kind: typeof Kind.Edit; edit: Edit }
   | { kind: typeof Kind.Upload; source: UploadSource; attachment_id?: string | undefined; local: string }
   | { kind: typeof Kind.Download; folder: Destination; name?: string | undefined; local?: string | undefined };
 
@@ -63,6 +67,8 @@ export async function runFile(
       ...(work.kind === Kind.Upload && work.attachment_id ? { attachment_id: work.attachment_id } : {}),
     };
     const action = selected.start({ kind: work.kind, directory, command: '', file, ...(manual && { manual }) }, signal);
+    const scope = connection.id + selected.id;
+    let fullPage: SshFilePage | undefined;
     try {
       await withSftp(connection, async (s) => {
         action.signal.throwIfAborted();
@@ -71,8 +77,26 @@ export async function runFile(
         else if (work.kind === Kind.Download) {
           await download(task, work.folder, work.name);
           if (manual && work.local && file.local) file.local = join(work.local, file.local);
+        } else if (work.kind === Kind.Edit) {
+          if ('oldText' in work.edit) {
+            action.record.edit = { oldText: work.edit.oldText, newText: work.edit.newText };
+            action.progress(true);
+          }
+          const actual = await editText(task, scope, work.edit, target.safeReplace === false);
+          if (manual) fullPage = actual;
+          else action.record.page = firstPage(actual);
+          if (file.conflict) {
+            if ('oldText' in work.edit && action.record.page) {
+              const original = selected.readPage(work.edit.version, file.path, work.edit.oldText);
+              action.record.edit = conflictDiff(original, action.record.page, work.edit) ?? action.record.edit;
+            }
+            throw fileProblem('The remote text changed. Review the latest file and diff before another edit.');
+          }
         } else {
-          const page = await browse(s, file.path, work.kind === Kind.List, work.cursor, action.signal);
+          const page = await browse(s, file.path, work.kind === Kind.List, work.cursor, action.signal, {
+            scope,
+            forEdit: work.forEdit,
+          });
           action.signal.throwIfAborted();
           action.record.page = page;
           file.completed = 1;
@@ -82,13 +106,13 @@ export async function runFile(
         ...action.finish(SshState.Completed),
         server,
         file,
-        ...(action.record.page && { page: action.record.page }),
+        page: fullPage ?? action.record.page,
       };
     } catch (e) {
       const state = !connection.active ? SshState.Unknown : action.signal.aborted ? SshState.Stopped : SshState.Failed;
       const error = e instanceof Error ? e.message : String(e);
       action.record.error = error;
-      return { ...action.finish(state), server, file, error };
+      return { ...action.finish(state), server, file, error, page: fullPage ?? action.record.page };
     }
   } finally {
     if (work.kind === Kind.Upload && 'file' in work.source) await work.source.file.close();
@@ -119,38 +143,43 @@ export function personalFiles(
     transfers.get(id)?.remove();
     transfers.delete(id);
   }
+  function manual(id: string, connectionId: string, conversationId?: string) {
+    const current = check(id, connectionId);
+    const server = describe(id);
+    return {
+      selected: conversationId ? selected({ conversationId, serverId: id }) : recent(id),
+      manual: true,
+      connection: current,
+      target: { ...server, directory: server.initialDirectory, safeReplace: server.safeReplace ?? undefined },
+    };
+  }
   return {
+    saveText({ id, connectionId, conversationId, path, version, text }: SshSaveText) {
+      return runFile(manual(id, connectionId, conversationId), path, { kind: Kind.Edit, edit: { version, text } });
+    },
     async browse({
       id,
       connectionId,
       path,
       directory,
       cursor,
-    }: {
-      id: string;
-      connectionId: string;
-      path: string;
-      directory: boolean;
-      cursor?: number | undefined;
-    }): Promise<SshFilePage> {
-      const current = check(id, connectionId);
+      fullText,
+      conversationId,
+    }: SshBrowse): Promise<SshFilePage> {
+      const context = manual(id, connectionId, conversationId);
+      const scope = context.connection.id + context.selected.id;
       const location = remotePath(describe(id).initialDirectory, path);
       try {
-        return await withSftp(current, (s) => browse(s, location, directory, cursor));
+        return await withSftp(context.connection, (s) =>
+          browse(s, location, directory, cursor, undefined, { scope, fullText }),
+        );
       } catch (e) {
         if (e instanceof AppError) throw e;
         throw fileProblem(e instanceof Error ? e.message : String(e));
       }
     },
     async transfer({ id, connectionId, conversationId, localPath, path, kind }: SshPersonalTransfer) {
-      const current = check(id, connectionId);
-      const server = describe(id);
-      const remote = {
-        selected: conversationId ? selected({ conversationId, serverId: id }) : recent(id),
-        manual: true,
-        connection: current,
-        target: { ...server, directory: server.initialDirectory, safeReplace: server.safeReplace ?? undefined },
-      };
+      const remote = manual(id, connectionId, conversationId);
       if (!isAbsolute(localPath)) throw fileProblem('Choose a local file or folder');
       const absolute = await realpath(localPath).catch(() => {
         throw fileProblem('Reselect a local file or folder');

@@ -39,7 +39,7 @@ test('命令面板与左栏共用服务器页，配置可独立于对话增删�
     await button('清除筛选').click();
     await expect(page.getByRole('button', { name: /UAT/ })).toBeVisible();
     await button('编辑').click();
-    await input('说明').fill('发布前检查');
+    await input('环境说明').fill('发布前检查');
     await button('保存配置').click();
     await expect(page.getByText('发布前检查')).toBeVisible();
     await button('删除服务器').click();

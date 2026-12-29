@@ -15,7 +15,9 @@ import {
   openSshTerminalOp,
   removeSshServerOp,
   saveSshServerOp,
+  saveSshTextOp,
   sshDownloadOp,
+  sshEditFileOp,
   sshExecOp,
   sshListFilesOp,
   sshListServersOp,
@@ -59,6 +61,8 @@ export function createSshModule(deps: SshDeps) {
       ),
       implement(sshListFilesOp, (input, exec) => service.conversations.browse(owner(exec), input, true, exec?.signal)),
       implement(sshReadFileOp, (input, exec) => service.conversations.browse(owner(exec), input, false, exec?.signal)),
+      implement(sshEditFileOp, (input, exec) => service.conversations.edit(owner(exec), input, exec?.signal)),
+      implement(saveSshTextOp, service.personal.saveText),
       implement(sshUploadOp, (input, exec) => service.conversations.upload(owner(exec), input, exec?.signal)),
       implement(sshDownloadOp, (input, exec) => service.conversations.download(owner(exec), input, exec?.signal)),
       implement(sshTerminalOpenOp, (input, exec) =>

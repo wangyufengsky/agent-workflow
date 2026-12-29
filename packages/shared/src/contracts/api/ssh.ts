@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DIFF_FILE_MAX_BYTES } from '../../constants/limits.ts';
 import { SshActivityKind, SshAuthKind, SshDisconnect, SshState, SshWriteMode, SshWriter } from '../../enums/ssh.ts';
 import { assistantTerminalSchema, terminalUpdateSchema } from './assistant-terminals.ts';
 
@@ -185,7 +186,30 @@ export type SshPtyResult = z.infer<typeof sshPtyResultSchema>;
 export type SshPtyRead = z.infer<typeof sshPtyReadSchema>;
 export type SshPtyWrite = z.infer<typeof sshPtyWriteSchema>;
 export const sshListFilesSchema = sshRemoteSchema.extend({ path: remotePath.default('.'), cursor });
-export const sshReadFileSchema = sshRemoteSchema.extend({ path: remotePath, cursor });
+export const sshReadFileSchema = sshRemoteSchema.extend({
+  path: remotePath,
+  cursor,
+  forEdit: z
+    .boolean()
+    .optional()
+    .describe('For multi-page text, request a version for editing. The returned page remains bounded.'),
+});
+const editing = {
+  path: remotePath,
+  version: z.string().min(1).describe('Copy page.version from ssh_read_file for this server and path.'),
+};
+const content = z
+  .string()
+  .max(DIFF_FILE_MAX_BYTES)
+  .refine((s) => !s.includes('\0') && s.isWellFormed());
+export const sshEditFileSchema = sshRemoteSchema.extend({
+  ...editing,
+  oldText: content.describe(
+    'Exact unique text from the returned page. Include context to disambiguate. Empty only for an empty file.',
+  ),
+  newText: content.describe('Replace that one occurrence with this text. Keep surrounding text and line endings.'),
+});
+export type SshEditFile = z.infer<typeof sshEditFileSchema>;
 export const sshUploadSchema = sshRemoteSchema
   .extend({
     path: remotePath.describe('Remote destination including the filename, or destination folder for a directory.'),
@@ -223,7 +247,7 @@ export type SshEntry = z.infer<typeof sshEntrySchema>;
 const page = remoteInfo.extend({ path: z.string(), next: z.int().nonnegative().nullable() });
 export const sshFilePageSchema = z.discriminatedUnion('kind', [
   page.extend({ kind: z.literal('directory'), items: z.array(sshEntrySchema) }),
-  page.extend({ kind: z.literal('text'), text: z.string() }),
+  page.extend({ kind: z.literal('text'), text: z.string(), version: z.string().optional() }),
   page.extend({ kind: z.literal('binary') }),
 ]);
 export type SshFilePage = z.infer<typeof sshFilePageSchema>;
@@ -239,6 +263,7 @@ export const sshFileProgressSchema = z.object({
   skipped: z.array(z.string()).optional(),
   cleanupPath: z.string().optional(),
   incomplete: z.boolean().optional(),
+  conflict: z.boolean().optional(),
 });
 export type SshFileProgress = z.infer<typeof sshFileProgressSchema>;
 const files = { file: sshFileProgressSchema, page: sshFilePageSchema.optional(), error: z.string().optional() };
@@ -247,7 +272,16 @@ export type SshFileResult = z.infer<typeof sshFileResultSchema>;
 export const sshResultSchema = z.union([sshExecResultSchema, sshFileResultSchema, sshPtyResultSchema]);
 export type SshResult = z.infer<typeof sshResultSchema>;
 const personal = z.object({ id: z.string().min(1), connectionId: z.string().min(1), path: remotePath });
-export const sshBrowseSchema = personal.extend({ cursor, directory: z.boolean() });
+const caller = { conversationId: z.string().min(1).optional() };
+export const sshBrowseSchema = personal.extend({
+  ...caller,
+  cursor,
+  directory: z.boolean(),
+  fullText: z.boolean().optional(),
+});
+export type SshBrowse = z.infer<typeof sshBrowseSchema>;
+export const sshSaveTextSchema = personal.extend({ ...caller, ...editing, text: content });
+export type SshSaveText = z.infer<typeof sshSaveTextSchema>;
 export const sshPersonalTransferSchema = personal.extend({
   conversationId: z.string().min(1).optional(),
   kind: z.enum([SshActivityKind.Upload, SshActivityKind.Download]),
@@ -256,6 +290,7 @@ export const sshPersonalTransferSchema = personal.extend({
 export type SshPersonalTransfer = z.infer<typeof sshPersonalTransferSchema>;
 export const SSH_RECENT_CHARS = 128 * 1024;
 export const sshRecordSchema = sshActivitySchema.extend({
+  edit: z.object({ oldText: z.string(), newText: z.string(), latest: z.boolean().optional() }).optional(),
   ...files,
   file: sshFileProgressSchema.optional(),
   command: z.string(),

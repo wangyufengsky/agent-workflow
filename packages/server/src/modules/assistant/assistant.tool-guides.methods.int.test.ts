@@ -37,6 +37,7 @@ it.each([
   ['核实附件里这一段的出处', 'attachments'],
   ['把数据导出成 Excel 再对账', 'excel-script'],
   ['create a reusable skill', 'navigation'],
+  ['SSH 比较多台服务器的配置', 'ssh'],
 ])('按实际业务找到方法 %s', (query, group) => {
   expect(guides.search(query, mixed).items[0]?.name).toBe(group);
 });

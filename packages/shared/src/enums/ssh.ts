@@ -11,6 +11,7 @@ export const SshActivityKind = {
   Close: 'terminal_close',
   List: 'list',
   Read: 'read',
+  Edit: 'edit',
   Upload: 'upload',
   Download: 'download',
 } as const;

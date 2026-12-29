@@ -53,9 +53,9 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 ## 功能一览
 
-### 连接服务器与观察远程操作
+### 连接服务器与观察远程操作（v2.1.0）
 
-从左栏或命令面板打开 **服务器**，填写主机、端口和账号，选择密码、私钥或本机 SSH Agent。点 **测试连接**，通过可信渠道核对主机指纹，确认 Shell 和 SFTP 是否可用。口令默认仅本次使用。
+首次使用时可以点 **先用助手**，无需添加本地项目。从左栏或命令面板打开 **服务器**，填写主机、端口和账号，选择密码、私钥或本机 SSH Agent。点 **测试连接**，通过可信渠道核对主机指纹，确认 Shell 和 SFTP 是否可用。口令默认仅本次使用。
 
 点 **仅自己连接 → 打开终端**。可同时开多个终端，切页时进程继续。要让助手查看某段输出，请选中后点 **添加选区**，检查内容再加入对话草稿。
 
@@ -69,7 +69,11 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 在 **服务器 → 文件** 也可自己浏览目录、预览和引用文本、上传文件或目录、下载到选定的本机目录。个人操作无需发送给助手。
 
-### 在对话里引用文件、文字和卡片（v2.0.21）
+在 **文件 → 编辑远程文件** 打开不超过 1 MiB 的 UTF-8 配置。可引用选中的行、查看差异或保存到原服务器。保存前如果别人改过文件，编辑器会保留你的草稿，并显示它与最新远端内容的差异。核对后再保存。
+
+要比较环境，在同一对话选入两台服务器，打开其中一台的配置，选择另一台并点 **对比同路径**。左右两栏显示两台机器刚读到的内容。回到 **编辑** 后，保存只写当前页签所示的账号和路径。让助手改动时，在要求中点明要写入的环境。
+
+### 在对话里引用文件、文字和卡片
 
 - **从右栏拖入文件。** 把文件树、搜索结果、已打开的文件标签或变更列表里的文件拖到输入框。文件树也提供引用按钮。PDF 等无法解析的文件会标注「仅引用位置」，只附上相对路径。
 - **选一段话接着问。** 选中对话中的文字，点浮出的「引用」，或按 `Alt + Enter`（Mac 用 `Option + Enter`）。可以继续写问题，也可以直接发送，请助手解读所引内容。
@@ -413,16 +417,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.0.21** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.1.0** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.0.21-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.0.21_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.0.21_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.0.21-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.0.21-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.0.21-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.1.0-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.1.0_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.1.0_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.1.0-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.1.0-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.1.0-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -471,7 +475,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.0.21_amd64.deb
+sudo apt install ./agent-workflow_2.1.0_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -479,8 +483,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.0.21-x86_64.AppImage
-./agent-workflow-2.0.21-x86_64.AppImage
+chmod +x agent-workflow-2.1.0-x86_64.AppImage
+./agent-workflow-2.1.0-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。

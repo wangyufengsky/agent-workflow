@@ -1,9 +1,11 @@
 import {
   browseSshOp,
+  DIFF_FILE_MAX_BYTES,
   SshActivityKind as Kind,
   type SshPersonalTransfer,
   type SshRecord,
   type SshServerDTO,
+  SshState,
   sshActive,
 } from '@aw/shared';
 import { useMutation } from '@tanstack/react-query';
@@ -19,23 +21,36 @@ import { useComposerFiles } from '../assistant/conversation-references.tsx';
 import s from './command.module.css';
 import { AttachSnippet } from './personal-terminal.tsx';
 
-type Location = { path: string; directory: boolean; cursor?: number };
+import { RemoteDiff } from './remote-diff.tsx';
+import {
+  fileScope,
+  fullPage,
+  type Location,
+  remoteCitation,
+  remoteFile,
+  type TextPage,
+  useLocations,
+} from './remote-files.ts';
+
 type Props = {
   server: SshServerDTO;
   conversationId: string | undefined;
   active: string | undefined;
   record: SshRecord | undefined;
+  edit: (page: TextPage) => void;
   transfer: (input: SshPersonalTransfer) => void;
 };
 const child = (dir: string, name: string) => dir.replace(/\/$/, '') + '/' + name;
 const parent = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
 
 /** 自动跟随只用正在执行的读取结果。用户点击后才发独立的浏览请求。 */
-export function FilePanel({ server, conversationId, active, record, transfer }: Props) {
+export function FilePanel({ server, conversationId, active, record, transfer, edit }: Props) {
   const { id, connectionId } = server;
   const draft = useComposerFiles(conversationId);
   const [citation, attach] = useState<File>();
-  const [previous, pages] = useState<number[]>([]);
+  const [locations, remember] = useLocations(fileScope(server, conversationId));
+  const [startAt] = useState(() => locations.find((l) => l.operation === active));
+  const [previous, pages] = useState<number[]>(startAt?.previous ?? []);
   const preview = useRef<HTMLPreElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const pathInput = useRef<HTMLInputElement>(null);
@@ -48,23 +63,41 @@ export function FilePanel({ server, conversationId, active, record, transfer }: 
     isPending,
   } = useMutation({
     mutationFn: (location: Location) =>
-      callOperation(browseSshOp, { id, connectionId: connectionId ?? '', ...location }),
+      callOperation(browseSshOp, {
+        id,
+        connectionId: connectionId ?? '',
+        conversationId,
+        path: location.path,
+        directory: location.directory,
+        cursor: location.cursor,
+      }),
+    onSuccess: (_, location) => remember([{ ...location, operation: active }]),
   });
   const enabled = !!connectionId && !!server.sftp;
   useEffect(() => {
-    if (!active && enabled) read({ path: '.', directory: true });
-  }, [active, enabled, read]);
+    if (enabled && (startAt || !active)) read(startAt ?? { path: '.', directory: true });
+  }, [active, enabled, read, startAt]);
   const page = variables ? data : record?.page;
   const path = page?.path ?? variables?.path ?? record?.file?.path ?? '.';
   const dir = page?.kind === 'directory';
+  const editor = useMutation({
+    mutationFn: async () => (fullPage(page) ? page : remoteFile(server, conversationId, path)),
+    onSuccess: (actual) => {
+      if (fullPage(actual)) {
+        remember([{ path: actual.path, directory: false }]);
+        edit(actual);
+      }
+    },
+  });
   function open(path: string, directory: boolean) {
     pages([]);
     copy.reset();
+    editor.reset();
     read({ path, directory });
   }
   function turn(cursor: number, stack: number[]) {
     pages(stack);
-    read({ path, directory: dir, cursor });
+    read({ path, directory: dir, cursor, previous: stack });
   }
   function start(localPath: string, kind: SshPersonalTransfer['kind']) {
     if (!connectionId || !localPath) return;
@@ -106,7 +139,27 @@ export function FilePanel({ server, conversationId, active, record, transfer }: 
         </Button>
       </form>
       {error && <ErrorState error={error} />}
-      {!variables && record?.error && <pre className={s.output}>{record.error}</pre>}
+      {!variables && record?.file?.conflict ? (
+        <div role="status" className={s.warning}>
+          {record.file.completed ? C.changedAfter : C.conflict}
+        </div>
+      ) : (
+        !variables && record?.error && <pre className={s.output}>{record.error}</pre>
+      )}
+      {!variables && record?.edit && (
+        <>
+          <strong>{record.state === SshState.Completed ? C.editedRemote : C.diffChange}</strong>
+          <RemoteDiff
+            path={path}
+            before={record.edit.oldText}
+            after={record.edit.newText}
+            from={record.edit.latest ? C.current : C.original}
+            to={record.state === SshState.Completed ? C.diffChange : C.proposal}
+          />
+        </>
+      )}
+      {editor.error && <ErrorState error={editor.error} />}
+      {editor.data && !fullPage(editor.data) && <p className="hint">{C.badPage}</p>}
       {isPending || (!variables && record && sshActive(record.state)) ? (
         <span role="status">{C.loading}</span>
       ) : !page ? (
@@ -120,6 +173,14 @@ export function FilePanel({ server, conversationId, active, record, transfer }: 
               {dir ? C.fileCount(page.items.length) : C.bytes(page.size)} · {new Date(page.modifiedAt).toLocaleString()}
             </span>
             <div className={s.controls}>
+              {page.kind === 'text' &&
+                (page.size > DIFF_FILE_MAX_BYTES ? (
+                  <small>{C.editLimit}</small>
+                ) : (
+                  <Button size="sm" pending={editor.isPending} onClick={() => editor.mutate()}>
+                    {C.editRemote}
+                  </Button>
+                ))}
               <Button size="sm" variant="ghost" onClick={() => open(path, dir)}>
                 {C.reload}
               </Button>
@@ -189,11 +250,7 @@ export function FilePanel({ server, conversationId, active, record, transfer }: 
                     preview.current.contains(selected.focusNode)
                       ? selected.toString()
                       : '';
-                  const file = new File(
-                    [C.fileCitation(server.name, path), '\n', text || page.text],
-                    C.previewName(path.split('/').at(-1) ?? server.name),
-                    { type: 'text/plain' },
-                  );
+                  const file = remoteCitation(server, path, text || page.text);
                   if (conversationId) draft.addFiles([file]);
                   else attach(file);
                 }}
