@@ -348,6 +348,8 @@ describe('助手生成 Word 与 Excel（39 §7.2）', () => {
       .body;
     expect(edited.format === 'xlsx' && edited.sheet.rows[0]?.cells.at(-1)).toEqual({ c: 7, v: '备注' });
     // The attachment itself is untouched.
-    expect((await readFile(t.app.services.attachments.originalPath(sales.id))).equals(await salesXlsx())).toBe(true);
+    expect((await readFile(t.app.services.attachments.officeOriginalPath(sales.id))).equals(await salesXlsx())).toBe(
+      true,
+    );
   });
 });

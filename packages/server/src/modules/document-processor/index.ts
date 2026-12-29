@@ -32,7 +32,7 @@ export function createDocumentProcessor({ attachments, roles, sessions, settings
         content = JSON.stringify(page);
         range = page.next_range;
       } else {
-        const page = attachments.read(source.attachment_id, source.cursor ?? 0);
+        const page = await attachments.read(source.attachment_id, source.cursor ?? 0);
         content = page.text;
         cursor = page.next_cursor;
       }

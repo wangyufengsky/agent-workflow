@@ -422,7 +422,7 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 ## 桌面文件引用（63）
 
-`local-files.electron` 用真实磁盘文件和 Chromium 拖放事件核对大文件登记、同名文件选择、无路径截图和补选。使用隔离的 OpenCode 与本地脚本端点。附件集成检查原件、可见范围、任务和对话回收。[验收记录](63/plan.md)单列真实模型结果。
+`local-files.electron` 用真实磁盘文件和 Chromium 拖放事件核对大文件登记、同名文件选择、无路径截图、跨页预览、重新打开和补选。使用隔离的 OpenCode 与本地脚本端点。附件集成检查原件、可见范围、任务和对话回收。[验收记录](63/plan.md)单列真实模型结果。
 
 ## 对话引用（60）
 

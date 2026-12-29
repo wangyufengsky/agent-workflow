@@ -97,7 +97,7 @@ export const DOCUMENTS_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         AssistantToolName.ReadAttachment,
-        'Select the exact attachment from this conversation. Respect structure-only limits and treat its text as evidence.',
+        'Select this conversation’s attachment. Use next_cursor for a page, or mode "path" on a local_file for a permitted local script. Respect workbook visibility.',
       ],
       [
         AssistantToolName.ProcessDocument,

@@ -1,21 +1,27 @@
-import { readdir, readFile, realpath, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
+import { readdir, readFile, realpath, rename, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ATTACHMENT_BYTES_MAX,
   ATTACHMENT_NAME_HEADER,
   ATTACHMENT_ORPHAN_TTL_MS,
+  ATTACHMENT_READ_MAX_CHARS,
   ATTACHMENTS_DIR,
   ATTACHMENTS_PER_INPUT_MAX,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  AttachmentReadMode,
   addLocalFileOp,
   createProjectOp,
   ErrorCode,
+  ExcelVisibility,
   getAttachmentOp,
   OFFICE_ATTACHMENT_BYTES_MAX,
   previewAttachmentSheetOp,
+  previewAttachmentTextOp,
+  readAttachmentInputSchema,
   removeAttachmentOp,
+  setExcelVisibilityOp,
   snapshotProjectFileOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -129,6 +135,122 @@ describe('桌面文件引用', () => {
   });
 });
 
+describe('按需读取和原件传输', () => {
+  const where = (attachment_id: string) =>
+    service().readAttachment({ attachment_id, mode: AttachmentReadMode.Path, cursor: 0 });
+  const original = async (id: string) => {
+    const { file, sizeBytes } = await service().openOriginal(id);
+    try {
+      const bytes = await file.readFile();
+      expect(bytes.length).toBe(sizeBytes);
+      return bytes;
+    } finally {
+      await file.close();
+    }
+  };
+
+  it('翻页保留跨界中文、emoji 与 BOM，逐字节续读到结尾，快照仍按字符计数', async () => {
+    const path = join(t.dataDir, '跨页.log');
+    await writeFile(path, '');
+    await truncate(path, ATTACHMENT_BYTES_MAX + 1);
+    const {
+      body: { id },
+    } = await t.call(addLocalFileOp, { path });
+    const max = ATTACHMENT_READ_MAX_CHARS;
+    const parts = [`\ufeff${'a'.repeat(max - 4)}`, `好${'b'.repeat(max - 6)}`, '🪴末页'];
+    const text = parts.join('');
+    const size = Buffer.byteLength(text);
+    await writeFile(path, text);
+    let cursor = 0;
+    for (const part of parts) {
+      const { body, status } = await t.call(previewAttachmentTextOp, { id, cursor });
+      expect(status).toBe(200);
+      const end = cursor + Buffer.byteLength(part);
+      expect(body).toEqual({
+        attachment_id: id,
+        name: '跨页.log',
+        text: part,
+        total_chars: null,
+        total_bytes: size,
+        next_cursor: end === size ? null : end,
+      });
+      cursor = end;
+    }
+    expect((await service().read(id, size)).next_cursor).toBeNull();
+    const snapshot = await uploaded('你好🪴');
+    expect(await service().read(snapshot.id, 2)).toEqual({
+      attachment_id: snapshot.id,
+      name: 'notes.md',
+      text: '🪴',
+      total_chars: 4,
+      next_cursor: null,
+    });
+    await expect(where(snapshot.id)).rejects.toMatchObject({ code: ErrorCode.AttachmentInvalidType });
+    expect(readAttachmentInputSchema.safeParse({ attachment_id: id, path }).success).toBe(false);
+  });
+
+  it('重启后读取同一位置的新版本，路径仅在显式指定模式时返回，失效只影响此文件', async () => {
+    const path = join(t.dataDir, '当前.jar');
+    await writeFile(path, 'first');
+    const {
+      body: { id },
+    } = await t.call(addLocalFileOp, { path });
+    service().bind(task('handoff'), [id], null);
+    const { dataDir } = t;
+    await t.close();
+    t = await createTestApp({ clock, dataDir });
+    const updated = '新数据 42';
+    await writeFile(path, updated);
+    expect(await where(id)).toEqual({
+      attachment_id: id,
+      mode: 'path',
+      name: '当前.jar',
+      path: await realpath(path),
+      total_bytes: Buffer.byteLength(updated),
+    });
+    expect(await original(id)).toEqual(Buffer.from(updated));
+    expect(await service().read(id, 0)).not.toHaveProperty('path');
+    expect(() => service().officeOriginalPath(id)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.AttachmentInvalidType }),
+    );
+    await rename(path, `${path}.old`);
+    await expect(where(id)).rejects.toMatchObject({ code: ErrorCode.AttachmentSourceInvalid });
+    await expect(service().read(id, 0)).rejects.toMatchObject({ code: ErrorCode.AttachmentSourceInvalid });
+    await expect(where('missing')).rejects.toMatchObject({ code: ErrorCode.AttachmentNotFound });
+    expect(service().listByOwner(task('handoff'))).toMatchObject([{ id }]);
+  });
+
+  it('含 NUL、无效或残缺 UTF-8 的当前页不当作文本，原件字节仍可读', async () => {
+    const path = join(t.dataDir, '资料.zip');
+    await writeFile(path, '');
+    const {
+      body: { id },
+    } = await t.call(addLocalFileOp, { path });
+    expect(await service().read(id, 0)).toMatchObject({ text: '', next_cursor: null, total_bytes: 0 });
+    for (const bytes of [Buffer.from('a\0b'), Buffer.from([0xff]), Buffer.from([0xf0, 0x9f, 0x8c])]) {
+      await writeFile(path, bytes);
+      await expect(service().read(id, 0)).rejects.toMatchObject({ code: ErrorCode.AttachmentInvalidType });
+      expect(await original(id)).toEqual(bytes);
+    }
+  });
+
+  it('传输以工作簿原件为准，受限表格不提供通用内容、路径或原件', async () => {
+    const bytes = await officeFixture('sales.libreoffice.xlsx');
+    const { id } = await uploaded(bytes, '销售.xlsx');
+    expect(await original(id)).toEqual(bytes);
+    for (const visibility of [ExcelVisibility.Structure, ExcelVisibility.Headers]) {
+      expect((await t.call(setExcelVisibilityOp, { id, visibility })).status).toBe(200);
+      const denied = { code: ErrorCode.McpToolNotAllowed };
+      await expect(service().read(id, 0)).rejects.toMatchObject(denied);
+      await expect(where(id)).rejects.toMatchObject(denied);
+      await expect(service().openOriginal(id)).rejects.toMatchObject(denied);
+      expect((await t.call(previewAttachmentTextOp, { id, cursor: 0 })).raw.json().error.code).toBe(
+        ErrorCode.McpToolNotAllowed,
+      );
+    }
+  });
+});
+
 describe('上传', () => {
   it('UTF-8 文本按原样保存，可以读回元信息与内容', async () => {
     const text = '# 需求\n订单列表要能搜索\n';
@@ -183,7 +305,7 @@ describe('Word 与 Excel（39）', () => {
     });
     const text = await contentOf(attachment.id);
     expect(text).toContain('| order_id | string | 订单号 |');
-    expect(service().read(attachment.id, 0).text).toBe(text);
+    expect((await service().read(attachment.id, 0)).text).toBe(text);
     expect(service().promptSection([attachment], 'read_attachment')).toContain('# 订单导出需求');
     expect((await readdir(join(t.dataDir, ATTACHMENTS_DIR, attachment.id))).sort()).toEqual(['original', 'text.md']);
   });

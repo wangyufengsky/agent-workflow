@@ -374,14 +374,14 @@ preload 通过主进程提供的窗口标记区分 `main`、`companion` 和辅�
 
 [30](30-attachments.md) / [31](31-requirements-checklist.md) 的设计约束（精简版）。`attachments` 已在 U-01 加入源码，其余尚未实现。
 
-- `attachments`（U-01 已实现）：保存、校验、正文分页读取（U-02）、引用、清理。只接收所有者（kind + id），读项目文件时依赖 `projects`、`worktrees` 取根目录，不依赖 `tasks`、`assistant`。快照的记录在内容就绪时写入。本地引用在使用时检查文件，无需上传状态机。
+- `attachments`（U-01 已实现）：保存、校验、正文分页读取（U-02）、引用、清理。只接收所有者（kind + id），读项目文件时依赖 `projects`、`worktrees` 取根目录，不依赖 `tasks`、`assistant`。快照的记录在内容就绪时写入。本地引用在使用时检查文件。`read` 供预览、工具与文档处理员共用，`openOriginal` 按来源打开原件并沿用受限表格检查，消费方在完成或取消后关闭句柄。
 - `requirements`：清单版本、逐项结论记录、显示状态纯函数；只依赖底层设施，不依赖 `tasks`、`nodes`、`acceptance`。
 - `tasks` 组合二者：绑定附件、编辑时机守卫、物化时追加核验节点（`NodeKind.Verify`）、节点完成时写结论、交付时的清单摘要。`assistant` 在自己的事务里绑定附件。`attempts` 只接收所有者准备好的附件，不反查所有者。
 - `nodes`：只有 `NodeKind.Verify` 的检查「只记录不拦截」；其他节点不变。
 - 桌面选择、拖放和粘贴的 `File` 由 preload 的 `webUtils.getPathForFile` 取位置。仅桌面界面调用 `attachments.addLocalFile`，无路径时走字节上传。文件管理器使用 `revealInFinder`，不扩大 `openPath` 的范围。
 - 不新增 `AttemptKind`、`AcceptanceCheckKind`、`TaskStatus`、调度队列或通用文件服务层。
 - 快照使用 `attachments/<id>/original`，本地引用不复制；附件不写进 Git worktree。
-- 上传与原件读取是认证的二进制非清单路由（与 `attempts.routes.ts` 的会话记录路由同类）；其余为操作清单中的 JSON 操作。
+- 上传与快照内容读取是认证的二进制非清单路由（与 `attempts.routes.ts` 的会话记录路由同类）；其余为操作清单中的 JSON 操作。
 
 ## 内置 agent 派发与会话复用
 

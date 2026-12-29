@@ -33,6 +33,14 @@ export const ATTACHMENTS_COPY = {
   localFile: '本地文件',
   fromConvention: '项目约定快照',
   localInfo: '按当前位置读取，原文件改动后内容会更新。移除资料会保留磁盘上的原件。',
+  earlierPage: '上一段',
+  laterPage: '下一段',
+  byteRange: (start: number, end: number, size: number) =>
+    size === 0
+      ? '文件为空'
+      : start >= size
+        ? '已到达文件末尾'
+        : `第 ${(start + 1).toLocaleString('zh-CN')}–${end.toLocaleString('zh-CN')} 字节，共 ${size.toLocaleString('zh-CN')} 字节`,
   raw: '本地原件，可用本机工具处理。',
   reveal: '在文件管理器中显示',
   chooseAgain: '重新选择',

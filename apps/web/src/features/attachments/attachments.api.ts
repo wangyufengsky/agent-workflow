@@ -10,6 +10,7 @@ import {
   errorResponseSchema,
   getAttachmentOp,
   previewAttachmentSheetOp,
+  previewAttachmentTextOp,
   removeAttachmentOp,
   type SnapshotProjectFileRequest,
   setExcelVisibilityOp,
@@ -61,6 +62,16 @@ export function failureMessage(error: unknown): string | undefined {
   const reason = error instanceof ApiError ? error.details?.reason : undefined;
   return typeof reason === 'string' ? C.failure[reason] : undefined;
 }
+
+export const attachmentTextQuery = (id: string, cursor: number) =>
+  queryOptions({
+    queryKey: queryKeys.attachmentText(id, cursor),
+    queryFn: () => callOperation(previewAttachmentTextOp, { id, cursor }),
+    // 文件随时可能变化，离开当前页后不留存原文。
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
 export const attachmentSheetQuery = (id: string, sheet: string) =>
   queryOptions({

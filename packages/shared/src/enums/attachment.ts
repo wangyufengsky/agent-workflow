@@ -13,6 +13,10 @@ export const AttachmentSource = {
 export type AttachmentSource = (typeof AttachmentSource)[keyof typeof AttachmentSource];
 export const attachmentSourceSchema = z.enum(AttachmentSource);
 
+/** 63 §5.2。路径只可从用户已绑定的本地文件引用显式取得。 */
+export const AttachmentReadMode = { Text: 'text', Path: 'path' } as const;
+export type AttachmentReadMode = (typeof AttachmentReadMode)[keyof typeof AttachmentReadMode];
+
 /** What an attachment's original is (39 §4), told by its content; the model always reads text. */
 export const AttachmentFormat = {
   /** UTF-8 text (30 §3.1), or GB18030 text named `.csv` / `.tsv` / `.txt` stored as UTF-8. */

@@ -10,7 +10,7 @@ import {
   type SheetPreviewDTO,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
@@ -18,7 +18,12 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { Tabs } from '../../components/tabs.tsx';
 import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
-import { attachmentContentQuery, attachmentQuery, attachmentSheetQuery } from './attachments.api.ts';
+import {
+  attachmentContentQuery,
+  attachmentQuery,
+  attachmentSheetQuery,
+  attachmentTextQuery,
+} from './attachments.api.ts';
 import styles from './attachments.module.css';
 
 const describe = ({ source: kind, origin, sizeBytes, meta }: AttachmentDTO) => {
@@ -52,12 +57,12 @@ export function AttachmentPreview({
   onReselect?: ((file: File, source: HTMLElement) => void) | undefined;
 }) {
   const picker = useRef<HTMLInputElement>(null);
-  const meta = useQuery({
-    ...attachmentQuery(id),
-    refetchOnMount: (query) => (query.state.data?.source === AttachmentSource.LocalFile ? 'always' : true),
-  });
+  const meta = useQuery(attachmentQuery(id));
   const path = meta.data?.localPath;
-  const unavailable = meta.error instanceof ApiError && meta.error.code === ErrorCode.AttachmentSourceInvalid;
+  const [positions, setPositions] = useState<number[]>([]);
+  const cursor = positions.at(-1) ?? 0;
+  const page = useQuery({ ...attachmentTextQuery(id, cursor), enabled: path !== undefined });
+  const binary = page.error instanceof ApiError && page.error.code === ErrorCode.AttachmentInvalidType;
   const bridge = window.aw;
   const workbook = meta.data?.meta?.format === AttachmentFormat.Xlsx ? meta.data.meta : undefined;
   const image = meta.data !== undefined && imageMimeByFormat[meta.data.format] !== undefined;
@@ -66,13 +71,15 @@ export function AttachmentPreview({
     ...attachmentContentQuery(id, image),
     enabled: meta.data !== undefined && workbook === undefined && path === undefined,
   });
-  const error = meta.error ?? content.error;
+  const error = meta.error ?? content.error ?? (binary ? null : page.error);
+  const unavailable = error instanceof ApiError && error.code === ErrorCode.AttachmentSourceInvalid;
+  const next = page.data?.next_cursor;
   return (
     <Dialog
       open
       onOpenChange={(open) => !open && onClose()}
       title={name}
-      wide={workbook !== undefined}
+      wide={workbook !== undefined || path !== undefined}
       {...(meta.data === undefined ? {} : { description: describe(meta.data) })}
       footer={
         <>
@@ -110,7 +117,27 @@ export function AttachmentPreview({
         <div className="col">
           <code className={styles.preview}>{path}</code>
           <p>{C.localInfo}</p>
-          <p className="hint">{C.raw}</p>
+
+          {page.isFetching && <p className="hint">{C.loading}</p>}
+          {binary && <p className="hint">{C.raw}</p>}
+          {page.data?.total_chars === null && (
+            <pre key={cursor} className={`${styles.preview} ${styles.plain} mono`}>
+              {page.data.text}
+            </pre>
+          )}
+          {(page.data?.total_chars === null || positions.length > 0) && (
+            <div className="row">
+              {page.data?.total_chars === null && (
+                <span className="hint" aria-live="polite">
+                  {C.byteRange(cursor, next ?? page.data.total_bytes, page.data.total_bytes)}
+                </span>
+              )}
+              {positions.length > 0 && (
+                <Button onClick={() => setPositions(positions.slice(0, -1))}>{C.earlierPage}</Button>
+              )}
+              {next != null && <Button onClick={() => setPositions([...positions, next])}>{C.laterPage}</Button>}
+            </div>
+          )}
         </div>
       ) : workbook !== undefined ? (
         <Tabs

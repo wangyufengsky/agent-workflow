@@ -6,6 +6,7 @@ import {
   sheetPreviewSchema,
   snapshotProjectFileSchema,
 } from '../contracts/api/attachments.ts';
+import { attachmentTextPageSchema } from '../contracts/mcp/read-attachment.ts';
 import { OperationRisk } from '../enums/system.ts';
 import { defineOperationContract } from './define.ts';
 
@@ -55,6 +56,17 @@ export const snapshotProjectFileOp = defineOperationContract({
   output: attachmentSchema,
   risk: OperationRisk.Write,
   http: { method: 'POST', path: '/attachments/project-file', status: 201 },
+});
+
+export const previewAttachmentTextOp = defineOperationContract({
+  ...common,
+  id: 'attachments.previewText',
+  title: 'op.attachments.previewText',
+  description: 'Read one text page of the selected attachment',
+  input: byId.extend({ cursor: z.coerce.number().int().nonnegative().default(0) }),
+  output: attachmentTextPageSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/attachments/:id/text' },
 });
 
 export const previewAttachmentSheetOp = defineOperationContract({

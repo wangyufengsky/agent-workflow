@@ -7,6 +7,7 @@ import {
   ATTACHMENT_NAME_HEADER,
   type AttachmentDTO,
   AttemptKind,
+  addLocalFileOp,
   cancelAssistantCallOp,
   confirmAssistantCallOp,
   createConversationOp,
@@ -658,13 +659,16 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
           payload: `${name}\n`,
         })
       ).json<AttachmentDTO>();
+    const path = join(t.dataDir, '交接材料.zip');
+    writeFileSync(path, 'original bytes');
+    const { body: local } = await t.call(addLocalFileOp, { path });
     const [own, elsewhere] = [await upload('own.md'), await upload('elsewhere.md')];
     const idle = becomesIdle();
     await t.call(sendAssistantMessageOp, {
       id: conversationId,
       text: '需求说明在附件里',
       context: { page: 'home', params: {} },
-      attachmentIds: [own.id],
+      attachmentIds: [own.id, local.id],
     });
     await idle;
     const task = {
@@ -678,9 +682,18 @@ describe('助手 MCP（/mcp/assistant，A-04）', () => {
     expect(refused).toMatchObject({ isError: true, body: { code: ErrorCode.AttachmentNotFound } });
     expect((await t.call(listConfirmationsOp, { id: conversationId })).body.items).toEqual([]);
 
-    const { body } = await call('tasks_create', { ...task, attachmentIds: [own.id] });
+    const { body } = await call('tasks_create', { ...task, attachmentIds: [own.id, local.id] });
     const res = await decide(String(body.confirmation_id), 'confirm');
-    expect(res.body.result).toMatchObject({ ok: true, output: { attachments: [{ id: own.id, name: 'own.md' }] } });
+    expect(JSON.stringify(res.body.result)).not.toContain(realpathSync(path));
+    expect(res.body.result).toMatchObject({
+      ok: true,
+      output: {
+        attachments: [
+          { id: own.id, name: 'own.md' },
+          { id: local.id, name: local.name },
+        ],
+      },
+    });
   });
 
   it('「拆成需求计划」：只能转交本对话里的附件；确认后需求计划已创建，消息流出现指向它的 entity_ref（34 §10）', async () => {

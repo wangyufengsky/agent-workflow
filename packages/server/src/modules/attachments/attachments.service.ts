@@ -17,8 +17,10 @@ import {
   AttachmentFormat,
   AttachmentLimit,
   type AttachmentOwnerKind,
+  AttachmentReadMode,
   AttachmentRejection,
   AttachmentSource,
+  type AttachmentTextPage,
   type ConventionEvidenceOrigin,
   ErrorCode,
   ExcelVisibility,
@@ -31,6 +33,7 @@ import {
   type OfficeMeta,
   type QuerySheetInput,
   type QuerySheetOutput,
+  type ReadAttachmentInput,
   type ReadAttachmentOutput,
   type ReadSheetInput,
   type ReadSheetOutput,
@@ -54,7 +57,7 @@ import {
 import type { ProjectsService } from '../projects/index.ts';
 import type { WorktreesService } from '../worktrees/index.ts';
 import { isJfr, JFR_TEXT_FILE, printJfr } from './attachments.jfr.ts';
-import { openLocalFile, selectedFile } from './attachments.local.ts';
+import { openLocalFile, readLocalPage, selectedFile } from './attachments.local.ts';
 import { createAttachmentsRepo, type Owner } from './attachments.repo.ts';
 
 export type AttachmentsServiceDeps = {
@@ -161,13 +164,19 @@ export function createAttachmentsService({
     return attachment;
   }
 
-  const originalPath = (id: string) => join(dirOf(id), ORIGINAL);
+  const snapshotPath = (id: string) => join(dirOf(id), ORIGINAL);
+  function originalPath(attachment: AttachmentDTO) {
+    if (attachment.source === AttachmentSource.LocalFile) return repo.localPath(attachment.id);
+    return attachment.format === AttachmentFormat.Jfr
+      ? join(dirOf(attachment.id), JFR_ORIGINAL)
+      : snapshotPath(attachment.id);
+  }
   /** 图片原件通过与文本相同的受认证附件路由读取。 */
   const contentPath = (attachment: AttachmentDTO) =>
     attachment.format === AttachmentFormat.Jfr
       ? join(dirOf(attachment.id), JFR_TEXT_FILE)
       : attachment.meta === null
-        ? originalPath(attachment.id)
+        ? snapshotPath(attachment.id)
         : join(dirOf(attachment.id), OFFICE_TEXT_FILE);
 
   async function saveJfr(name: string, bytes: Buffer): Promise<AttachmentDTO> {
@@ -278,6 +287,37 @@ export function createAttachmentsService({
       );
     return attachment;
   }
+  async function openOriginal(attachment: AttachmentDTO) {
+    const original = await openLocalFile(originalPath(attachment), attachment.source !== AttachmentSource.LocalFile);
+    return { ...original, name: attachment.name };
+  }
+
+  async function read(id: string, cursor: number): Promise<AttachmentTextPage> {
+    const attachment = modelReadable(id);
+    if (attachment.source === AttachmentSource.LocalFile) {
+      const { file, sizeBytes, name } = await openOriginal(attachment);
+      try {
+        return { attachment_id: id, name, ...(await readLocalPage(file, sizeBytes, cursor)) };
+      } finally {
+        await file.close();
+      }
+    }
+    if (imageMimeByFormat[attachment.format] !== undefined) {
+      throw new AppError(ErrorCode.AttachmentInvalidType, 'Use analyze_image to read a PNG or JPEG attachment', {
+        id,
+      });
+    }
+    const text = textOf(attachment);
+    const end = cursor + ATTACHMENT_READ_MAX_CHARS;
+    return {
+      attachment_id: id,
+      name: attachment.name,
+      text: text.slice(cursor, end),
+      total_chars: text.length,
+      next_cursor: end < text.length ? end : null,
+    };
+  }
+
   function workbookOf(id: string, local = false): string {
     const attachment = local ? require(id) : modelReadable(id);
     if (attachment.format !== AttachmentFormat.Xlsx) {
@@ -384,12 +424,11 @@ export function createAttachmentsService({
     cleanup,
 
     get: require,
-    async detail(id: string) {
+    detail(id: string) {
       const attachment = require(id);
-      if (attachment.source !== AttachmentSource.LocalFile) return attachment;
-      const { file, localPath } = await openLocalFile(repo.localPath(id));
-      await file.close();
-      return { ...attachment, localPath };
+      return attachment.source === AttachmentSource.LocalFile
+        ? { ...attachment, localPath: originalPath(attachment) }
+        : attachment;
     },
     async addLocalFile(path: string) {
       const { name, localPath, sizeBytes, bytes } = await selectedFile(path);
@@ -444,7 +483,7 @@ export function createAttachmentsService({
       const attachment = require(id);
       if (attachment.format !== AttachmentFormat.Xlsx)
         throw new AppError(ErrorCode.ValidationFailed, 'Expected an Excel attachment');
-      return { name: attachment.name, path: originalPath(id), structureOnly: privateExcel(attachment) };
+      return { name: attachment.name, path: snapshotPath(id), structureOnly: privateExcel(attachment) };
     },
     /** 附件预览读取文字或图片原件，路径不进入 DTO。 */
     content(id: string) {
@@ -463,13 +502,13 @@ export function createAttachmentsService({
       if (mime === undefined) {
         throw new AppError(ErrorCode.AttachmentInvalidType, 'The attachment is not a PNG or JPEG image', { id });
       }
-      return { name: attachment.name, mime, path: originalPath(id) };
+      return { name: attachment.name, mime, path: snapshotPath(id) };
     },
     /** 列出附件中的 PNG / JPEG 原图元数据，供支持图片输入的主会话直接发送（30 §3.2）。 */
     imageSources(attachments: readonly AttachmentDTO[]) {
       return attachments.flatMap((attachment) => {
         const mime = imageMimeByFormat[attachment.format];
-        return mime === undefined ? [] : [{ mime, filename: attachment.name, path: originalPath(attachment.id) }];
+        return mime === undefined ? [] : [{ mime, filename: attachment.name, path: snapshotPath(attachment.id) }];
       });
     },
     /** 读取附件中的 PNG / JPEG 原图字节，供支持图片输入的主会话直接发送（30 §3.2）。 */
@@ -773,12 +812,10 @@ export function createAttachmentsService({
       const hasImages = attachments.some((a) => imageMimeByFormat[a.format] !== undefined);
       return renderTemplate(prompts[PromptName.Attachments], {
         readTool: `${toolPrefix}${McpToolName.ReadAttachment}`,
-        sheets:
-          (attachments.some((a) => a.source === AttachmentSource.LocalFile)
-            ? 'Local files are references to the current version on this computer. Only their metadata is included.\n\n'
-            : '') +
-          restricted +
-          sheets,
+        localFiles: attachments.some((a) => a.source === AttachmentSource.LocalFile)
+          ? 'A local_file is a reference to the current file on this computer. Read a short UTF-8 page with mode "text" and continue at next_cursor (bytes). For filtering, tail or a large workbook, request mode "path" with the same attachment_id and use permitted local tools on that file only. For transfer, give ssh_upload the attachment_id directly.\n\n'
+          : '',
+        sheets: restricted + sheets,
         images: !hasImages
           ? ''
           : directImages
@@ -791,12 +828,12 @@ export function createAttachmentsService({
     /** A page of an Excel attachment's sheet; the caller has checked the attachment is visible to its reader. */
     readSheet: ({ attachment_id, ...request }: ReadSheetInput): Promise<ReadSheetOutput> =>
       office.readSheet(workbookOf(attachment_id), request).then((page) => ({ attachment_id, ...page })),
-    /** Where an attachment's original is, for a Word or Excel file written from it (39 §7.2). */
-    originalPath(id: string): string {
+    /** 只有已解析的文档可作为 Office 编辑源。 */
+    officeOriginalPath(id: string): string {
       const attachment = modelReadable(id);
-      if (attachment.source === AttachmentSource.LocalFile)
-        throw new AppError(ErrorCode.AttachmentInvalidType, 'A local reference is not a snapshot');
-      return attachment.format === AttachmentFormat.Jfr ? join(dirOf(id), JFR_ORIGINAL) : originalPath(id);
+      if (attachment.format !== AttachmentFormat.Xlsx && attachment.format !== AttachmentFormat.Docx)
+        throw new AppError(ErrorCode.AttachmentInvalidType, 'Select a parsed Word or Excel attachment');
+      return originalPath(attachment);
     },
     /** Where an Excel attachment's cells are, for work the office worker does on them (39 §7.2 `rows_from`). */
     workbookPath: workbookOf,
@@ -807,25 +844,17 @@ export function createAttachmentsService({
     querySheet: ({ attachment_id, ...query }: QuerySheetInput): Promise<QuerySheetOutput> =>
       office.querySheet(workbookOf(attachment_id), query).then((result) => ({ attachment_id, ...result })),
 
-    /** One page of an attachment's text; the caller has checked the attachment is visible to its reader. */
-    read(id: string, cursor: number): ReadAttachmentOutput {
-      const attachment = modelReadable(id);
-      if (attachment.source === AttachmentSource.LocalFile)
-        throw new AppError(ErrorCode.AttachmentInvalidType, 'A local reference is not a snapshot');
-      if (imageMimeByFormat[attachment.format] !== undefined) {
-        throw new AppError(ErrorCode.AttachmentInvalidType, 'Use analyze_image to read a PNG or JPEG attachment', {
-          id,
-        });
-      }
-      const text = textOf(attachment);
-      const end = cursor + ATTACHMENT_READ_MAX_CHARS;
-      return {
-        attachment_id: id,
-        name: attachment.name,
-        text: text.slice(cursor, end),
-        total_chars: text.length,
-        next_cursor: end < text.length ? end : null,
-      };
+    read,
+    /** 调用方先确认归属，流式消费结束或取消时负责关闭文件。 */
+    openOriginal: async (id: string) => openOriginal(modelReadable(id)),
+    async readAttachment({ attachment_id, cursor, mode }: ReadAttachmentInput): Promise<ReadAttachmentOutput> {
+      if (mode === AttachmentReadMode.Text) return read(attachment_id, cursor);
+      const attachment = modelReadable(attachment_id);
+      if (attachment.source !== AttachmentSource.LocalFile)
+        throw new AppError(ErrorCode.AttachmentInvalidType, 'Only a local_file has a selectable path');
+      const { file, name, localPath, sizeBytes } = await openOriginal(attachment);
+      await file.close();
+      return { mode, attachment_id, name, path: localPath, total_bytes: sizeBytes };
     },
     /** Drops the owners' references, in the owner's deleting transaction; the originals go with the next cleanup. */
     release(kind: AttachmentOwnerKind, ownerIds: readonly string[]): void {
