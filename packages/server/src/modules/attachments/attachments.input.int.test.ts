@@ -1,10 +1,11 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type AssistantPageRef,
   ATTACHMENT_NAME_HEADER,
   ATTACHMENT_ORPHAN_TTL_MS,
   ATTACHMENT_PROMPT_MAX_CHARS,
+  ATTACHMENT_READ_MAX_CHARS,
   type AttachmentDTO,
   addLocalFileOp,
   createConversationOp,
@@ -86,13 +87,16 @@ describe('任务的附件（30 §3.2）', () => {
     const { project } = await addProject(t);
     const notes = await uploaded('订单号是 12 位数字\n', 'notes.md');
     const log = await uploaded(`${'x'.repeat(ATTACHMENT_PROMPT_MAX_CHARS)}TAIL`, 'app.log');
+    const localPath = join(t.dataDir, '构建包.zip');
+    await writeFile(localPath, 'build-verified');
+    const { body: build } = await t.call(addLocalFileOp, { path: localPath });
     const unrelated = await uploaded('not this task\n', 'other.md');
     const { body: task } = await t.call(createTaskOp, {
       projectId: project.id,
       workflowId: await workflowId(t, 'bugfix'),
       requirement: 'Fix the order search',
       start: false,
-      attachmentIds: [notes.id, log.id],
+      attachmentIds: [notes.id, log.id, build.id],
     });
     const directory = `/${task.key}`;
     const share = Math.floor(ATTACHMENT_PROMPT_MAX_CHARS / 2);
@@ -131,6 +135,7 @@ describe('任务的附件（30 §3.2）', () => {
     t.fake.enqueue(
       script()
         .callTool('read_attachment', { attachment_id: unrelated.id })
+        .callTool('read_attachment', { attachment_id: build.id, mode: 'path' })
         .callTool('submit_result', { summary: 'Done' }),
       { title: '· 按反馈修改', directory },
     );
@@ -146,6 +151,17 @@ describe('任务的附件（30 §3.2）', () => {
 
     expect(promptTo('· 按反馈修改')).toContain('搜索框在窄窗口被挤出');
     expect(promptTo('· 按反馈修改')).toContain('订单号是 12 位数字');
+    expect(toolResult('read_attachment', 2)).toMatchObject({
+      isError: false,
+      result: {
+        attachment_id: build.id,
+        mode: 'path',
+        name: '构建包.zip',
+        path: await realpath(localPath),
+        total_bytes: 14,
+      },
+    });
+    expect(promptTo('· 按反馈修改')).not.toContain(localPath);
     expect(toolResult('read_attachment', 1)).toMatchObject({
       isError: true,
       result: { code: ErrorCode.AttachmentNotFound },
@@ -487,6 +503,52 @@ describe('助手消息的附件（30 §5）', () => {
       expect(t.fake.sessions.some((s) => s.id === reader)).toBe(false);
     }
     expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+  });
+
+  it('文档处理员续读本地字节页，追问读取改写内容，其他会话无法取路径', async () => {
+    const { body: mine } = await t.call(createConversationOp, {});
+    const { body: other } = await t.call(createConversationOp, {});
+    const path = join(t.dataDir, '分页.log');
+    const first = 'x'.repeat(ATTACHMENT_READ_MAX_CHARS - 1);
+    await writeFile(path, `${first}好🪴${'y'.repeat(6 * 1024 ** 2)}`);
+    const {
+      body: { id: attachment_id },
+    } = await t.call(addLocalFileOp, { path });
+    const api = vi.spyOn(t.fake, 'promptDocument').mockResolvedValue('阅读完成');
+    const read = (cursor: number) =>
+      script().callDeferredTool('process_document', { instruction: '读这一段', source: { attachment_id, cursor } });
+    const options = { agent: OPENCODE_ASSISTANT_AGENT };
+    t.fake.enqueue(read(0), options);
+    await say(mine.id, '阅读开头', [attachment_id]);
+    expect(deferredResult('process_document')?.result).toMatchObject({ next_cursor: first.length });
+    t.fake.enqueue(read(first.length), options);
+    await say(mine.id, '继续读');
+    const second = JSON.parse(api.mock.calls[1]?.[0].text ?? '{}').document;
+    expect(second.startsWith('好🪴')).toBe(true);
+    expect(Buffer.byteLength(second)).toEqual(ATTACHMENT_READ_MAX_CHARS);
+    await writeFile(path, '更新了');
+    t.fake.enqueue(
+      script()
+        .callAppTool('read_attachment', { attachment_id })
+        .callAppTool('read_attachment', { attachment_id, mode: 'path' }),
+      options,
+    );
+    await say(mine.id, '读取当前版本和该文件位置');
+    expect(toolResult('read_attachment')?.result).toEqual({
+      attachment_id,
+      name: '分页.log',
+      text: '更新了',
+      total_bytes: 9,
+      total_chars: null,
+      next_cursor: null,
+    });
+    expect(toolResult('read_attachment', 1)?.result).toMatchObject({ mode: 'path', path: await realpath(path) });
+    t.fake.enqueue(script().callAppTool('read_attachment', { attachment_id, mode: 'path' }), options);
+    await say(other.id, '查看附件位置');
+    expect(toolResult('read_attachment', 2)).toMatchObject({
+      isError: true,
+      result: { code: ErrorCode.AttachmentNotFound },
+    });
   });
 
   it('项目对话只发送本地引用摘要，快照的正文预算独立，删会话不影响原件', async () => {

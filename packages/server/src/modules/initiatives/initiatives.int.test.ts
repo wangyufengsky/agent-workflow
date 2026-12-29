@@ -46,7 +46,7 @@ async function background(taskId: string): Promise<string> {
   const task = (await t.call(getTaskOp, { id: taskId })).body;
   const attachment = task.attachments.find((a) => a.name === '需求计划背景.md');
   if (attachment === undefined) throw new Error(`Task ${task.key} has no background attachment`);
-  return t.app.services.attachments.read(attachment.id, 0).text;
+  return (await t.app.services.attachments.read(attachment.id, 0)).text;
 }
 /** Work started from task events runs after them; wait for it before looking (07 §4: no sleeping). */
 const settled = () => t.app.services.initiatives.settled();

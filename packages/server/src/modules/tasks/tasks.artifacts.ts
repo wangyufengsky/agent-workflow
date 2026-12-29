@@ -109,7 +109,7 @@ export function createTaskArtifacts(deps: TasksServiceDeps, state: TaskState) {
 
   function source(attempt: AttemptDTO, value: OfficeSource): string {
     const current = resolveSource(attempt, value);
-    if (current.attachment !== undefined) return deps.attachments.originalPath(current.attachment);
+    if (current.attachment !== undefined) return deps.attachments.officeOriginalPath(current.attachment);
     if (current.structureOnly) throw restricted();
     return current.path;
   }

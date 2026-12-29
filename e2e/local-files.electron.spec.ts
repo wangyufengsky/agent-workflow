@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rename, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { attachmentSchema, ThemeId } from '@aw/shared';
+import { ATTACHMENT_READ_MAX_CHARS, attachmentSchema, ThemeId } from '@aw/shared';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts';
 import { desktop } from './collaboration-desktop.ts';
@@ -34,12 +34,20 @@ test('桌面拖入大文件，选择同名原件，粘贴无路径截图，发�
   const jar = join(root, '服务.jar');
   const other = join(root, '另一份', '服务.jar');
   await mkdir(join(root, '另一份'));
+  const row = `${Array.from(
+    { length: 24 },
+    (_, i) =>
+      `08:00:${i.toString().padStart(2, '0')}  INFO   对账批次 AW-${4100 + i}  ·  已校验 ${(i + 1) * 100} 笔订单，金额一致。`,
+  ).join('\n')}\n`;
+  const prefix = row.repeat(Math.floor((ATTACHMENT_READ_MAX_CHARS - 1) / Buffer.byteLength(row)));
+  const first = prefix + ' '.repeat(ATTACHMENT_READ_MAX_CHARS - 1 - Buffer.byteLength(prefix));
+  const second = '🪴下一段开始，检查分页边界。';
   for (const [path, size] of [
     [log, 2 * 1024 ** 3],
     [jar, 86 * 1024 ** 2],
     [other, 128],
   ] as const) {
-    await writeFile(path, '');
+    await writeFile(path, path === log ? first + second + row.repeat(250) : '');
     await truncate(path, size);
   }
   const model = collaborationModel({ projectId: '', workflowId: '' }, () => '收到所选资料。');
@@ -92,6 +100,34 @@ test('桌面拖入大文件，选择同名原件，粘贴无路径截图，发�
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.screenshot({ path: info.outputPath(`local-${theme}.png`), scale: 'css', animations: 'disabled' });
     }
+    const preview = page.getByRole('dialog', { name: '应用 日志.log' });
+    const openLog = draft.getByRole('button', { name: '查看 应用 日志.log' });
+    await openLog.click();
+    await expect(preview.locator('pre')).toHaveText(first);
+    const next = page.waitForResponse((r) => r.url().includes(`/text?cursor=${ATTACHMENT_READ_MAX_CHARS - 1}`));
+    await preview.getByRole('button', { name: '下一段' }).click();
+    expect((await next).status()).toBe(200);
+    await expect(preview.locator('pre')).toContainText(second);
+    await preview.getByRole('button', { name: '上一段' }).click();
+    await expect(preview.locator('pre')).toHaveText(first);
+    for (const theme of [ThemeId.Codex, ThemeId.Default]) {
+      await patch('/settings', { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await preview.screenshot({ path: info.outputPath(`preview-${theme}.png`), scale: 'css', animations: 'disabled' });
+    }
+    await preview.getByRole('button', { name: '关闭', exact: true }).last().click();
+    await writeFile(log, '同一位置的新版本');
+    await openLog.click();
+    await expect(preview.locator('pre')).toHaveText('同一位置的新版本');
+    await expect(preview.getByRole('button', { name: '下一段' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await truncate(log, 2 * 1024 ** 3);
+    await draft.getByRole('button', { name: '查看 服务.jar' }).first().click();
+    await expect(page.getByRole('dialog')).toContainText('本地原件，可用本机工具处理');
+    await page.keyboard.press('Escape');
+    // 两份草稿预览查过详情。单独核对发送和加载历史不会逐卡取位置。
+    expect(lookups).toHaveLength(2);
+    lookups.length = 0;
     const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/messages'));
     await input.press('ControlOrMeta+Enter');
     const message = (await sent).postDataJSON();

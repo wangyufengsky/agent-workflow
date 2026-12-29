@@ -688,6 +688,7 @@ class AppError extends Error {
 
 | 枚举／类型 | 值 |
 | --- | --- |
+| AttachmentReadMode | text（默认） · path（仅本地引用） |
 | AttachmentSource | upload · local_file（桌面原件） · project_file · knowledge_answer · convention_evidence |
 | AttachmentFormat（OF-01 已实现，下同） | text · docx · xlsx · png · jpeg · jfr · raw（本地原件未解析，其余按内容判断，30 §3.1、39 §4） |
 | AttachmentRejection（`ATTACHMENT_INVALID_TYPE` 的 `details.reason`） | not_text · legacy_office（.doc / .xls）· encrypted（有打开密码）· unsupported（其他 zip） |

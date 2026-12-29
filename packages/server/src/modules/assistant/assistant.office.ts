@@ -41,7 +41,7 @@ export function officeTools({ conversations, attachments, office, excel }: Offic
       return conversations.fileOf(conversationId, source.file);
     }
     conversations.assertOwnAttachments(conversationId, [source.attachment_id]);
-    return attachments.originalPath(source.attachment_id);
+    return attachments.officeOriginalPath(source.attachment_id);
   }
 
   /** Picks the new file's name, writes it and records its card. */
