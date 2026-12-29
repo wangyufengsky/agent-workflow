@@ -101,6 +101,8 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.AssistantCommandDenied]: '当前角色不允许运行这条命令，请查看命令需要的权限。',
   [ErrorCode.SshTargetRequired]: '请先在当前对话中选择这台服务器。',
   [ErrorCode.SshTargetChanged]: '原连接或对话选择已失效，未执行。请核对当前服务器后发起新请求。',
+  [ErrorCode.SshSftpUnavailable]: '服务器未启用 SFTP，仍可使用终端。',
+  [ErrorCode.SshFileFailed]: '无法操作远程文件，请检查文件路径和读写权限。',
   [ErrorCode.SshHostUnverified]: '请核对服务器主机指纹后再连接。',
   [ErrorCode.SshAuthenticationFailed]: '认证失败，请核对账号、密码或私钥口令。',
   [ErrorCode.SshAgentUnavailable]: '本机 SSH Agent 不可用或没有可用密钥。请启动 Agent 或改用其他认证方式。',

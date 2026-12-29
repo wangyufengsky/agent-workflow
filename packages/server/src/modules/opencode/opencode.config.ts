@@ -43,7 +43,10 @@ import {
   type PermissionRule,
   readonlyBashRules,
   SessionAgent,
+  sshDownloadOp,
+  sshListFilesOp,
   sshListServersOp,
+  sshReadFileOp,
 } from '@aw/shared';
 
 export const OPENCODE_CONTEXT_PATH = '/internal/context';
@@ -227,6 +230,9 @@ const skillPermission = (skills: SkillName[]) =>
 
 const developmentReadMcp = [
   assistantToolName(sshListServersOp.id),
+  assistantToolName(sshListFilesOp.id),
+  assistantToolName(sshReadFileOp.id),
+  assistantToolName(sshDownloadOp.id),
   MCP_APP_TOOLS,
   MCP_APP_CALL,
   AssistantToolName.DelegateWork,

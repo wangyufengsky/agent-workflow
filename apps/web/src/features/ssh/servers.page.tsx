@@ -11,9 +11,10 @@ import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { PersonalTools } from './command-panel.tsx';
 import { ConnectionDialog, ConnectServer } from './connection-dialog.tsx';
 import { ServerIdentity } from './identity.tsx';
-import { AttachSnippet, PersonalTerminal } from './personal-terminal.tsx';
+import { AttachSnippet } from './personal-terminal.tsx';
 import s from './servers.module.css';
 import { serversQuery } from './servers.queries.ts';
 
@@ -112,7 +113,7 @@ function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () =
       </div>
       {item.connectionId && (
         <div className={s.work}>
-          <PersonalTerminal key={item.connectionId} id={item.id} />
+          <PersonalTools key={item.connectionId} server={item} />
         </div>
       )}
       {attach && item.connectionId && <AttachSnippet server={item} close={() => choose(false)} />}

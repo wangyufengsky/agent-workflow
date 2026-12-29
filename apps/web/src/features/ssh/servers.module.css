@@ -131,6 +131,8 @@
   margin: 0;
 }
 .work {
+  display: flex;
+  flex-direction: column;
   min-height: 295px;
   flex: 1;
   border-top: 1px solid var(--line);

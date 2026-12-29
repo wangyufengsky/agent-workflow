@@ -7,8 +7,9 @@ export async function sshWorkbench(
   request: APIRequestContext,
   ownConversation: (id: string) => void,
   permissionMode: PermissionMode = PermissionMode.Full,
+  sftp: boolean | 'direct' = true,
 ) {
-  const remote = await startSsh();
+  const remote = await startSsh({ sftp });
   async function post(path: string, data: unknown = {}) {
     const result = await request.post(API_BASE + path, { headers: AUTH, data });
     await expect(result).toBeOK();

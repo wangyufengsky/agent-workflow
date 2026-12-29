@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import {
   AppError,
   ATTACHMENT_BYTES_MAX,
@@ -20,38 +20,14 @@ import {
   type WorkspaceReference,
 } from '@aw/shared';
 import { implement } from '../../core/operations/operations.ts';
-import { linesOf, locateRepoFile } from '../../core/repo-files.ts';
+import { linesOf } from '../../core/repo-files.ts';
 import { attachmentText } from '../attachments/index.ts';
 import { diffChangeFile, limitDiff, parseNumstat, readStatus, runGit } from '../git/index.ts';
+import { ignored, invalid, locate } from './assistant.file-scope.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 
 type Dependencies = Pick<AssistantServiceDeps, 'locks' | 'projects' | 'attachments'>;
 type Scope = { id: string; workspaceId: string };
-const invalid = (path: string, reason: string) =>
-  new AppError(ErrorCode.AttachmentSourceInvalid, 'The workspace file is unavailable', { path, reason });
-
-async function ignored(cwd: string, paths: string[]) {
-  if (!paths.length) return new Set<string>();
-  const { stdout } = await runGit(['check-ignore', '--stdin', '-z'], {
-    cwd,
-    input: `${paths.join('\0')}\0`,
-    okExitCodes: [0, 1],
-  });
-  return new Set(stdout.split('\0').filter(Boolean));
-}
-
-async function locate(cwd: string, path: string, kind: 'directory' | 'file') {
-  const entry = await locateRepoFile(cwd, path, kind);
-  if (typeof entry === 'string') throw invalid(path, entry);
-  if (path !== entry.relativePath) throw invalid(path, 'outside');
-  if (path) {
-    // 链接目标也必须在可见文件范围内；先由 locateRepoFile 核对根目录。
-    const target = relative(cwd, entry.real).split(sep).join('/');
-    if ((await ignored(cwd, [...new Set([path, target])])).size) throw invalid(path, 'ignored');
-  }
-  return entry;
-}
-
 async function listFiles(cwd: string, path = '', q = '', mode?: 'paths') {
   if (mode === 'paths' || q.trim()) {
     const query = q.trim().toLowerCase();

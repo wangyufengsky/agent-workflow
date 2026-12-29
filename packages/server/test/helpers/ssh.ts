@@ -8,7 +8,7 @@ const run = promisify(execFile);
 export const SSH_IMAGE = 'aw-test-sshd:3.23';
 
 /** 每次启动一台临时 Linux，只在回环地址暴露动态端口，所有文件留在容器内。 */
-export async function startSsh(options: { sftp?: boolean; publicKey?: string } = {}) {
+export async function startSsh(options: { sftp?: boolean | 'direct'; publicKey?: string } = {}) {
   const password = randomUUID();
   const { id, port, stop } = await startContainer({
     image: SSH_IMAGE,
@@ -17,7 +17,7 @@ export async function startSsh(options: { sftp?: boolean; publicKey?: string } =
     env: {
       TEST_PASSWORD: password,
       TEST_PUBLIC_KEY: options.publicKey ?? '',
-      TEST_SFTP: options.sftp === false ? 'no' : 'yes',
+      TEST_SFTP: options.sftp === false ? 'no' : options.sftp === 'direct' ? 'direct' : 'yes',
     },
   });
   const exec = async (...args: string[]) => (await run('docker', ['exec', id, ...args])).stdout;

@@ -883,7 +883,7 @@ class AppError extends Error {
 
 ## SSH 服务器（62）
 
-`SshAuthKind` 为 `password / private_key / agent`，前两种的可选已保存秘密使用 `CredentialKind.SshSecret`（`ssh_secret`）。`SshDisconnect` 的 `user / lost / changed` 区分主动断开、失联和身份变化。`ssh.updated` 只带 `serverId`。`ssh.activity` 发送会话、目标和操作 ID、类型、阶段、时间和退出结果，不含命令与输出。`SshActivityKind` 的 `exec` 表示独立远程命令。[SshState](09-state-machines.md#ssh-运行期资源62) 区分停止中、确认中断和无回执。
+`SshAuthKind` 为 `password / private_key / agent`，前两种的可选已保存秘密使用 `CredentialKind.SshSecret`（`ssh_secret`）。`SshDisconnect` 的 `user / lost / changed` 区分主动断开、失联和身份变化。`ssh.updated` 只带 `serverId`。`ssh.activity` 发送会话、目标和操作 ID、类型、阶段、时间和退出结果，不含命令与输出。`SshActivityKind` 的 `exec` 表示独立远程命令，`list / read / upload / download` 表示文件操作。`SshWriteMode` 的 `create / replace / overwrite` 分别表示新建、安全替换和直接覆盖。[SshState](09-state-machines.md#ssh-运行期资源62) 区分停止中、确认中断和无回执。
 
 | 错误 | HTTP | 用户可采取的操作 |
 |---|---|---|
@@ -895,3 +895,5 @@ class AppError extends Error {
 | `SSH_CONNECTION_FAILED` | 502 | 核对服务器地址和网络 |
 | `SSH_DISCONNECTED` | 409 | 重新连接 |
 | `SSH_TERMINAL_FAILED` | 409 | 检查服务器能否分配交互终端 |
+| `SSH_SFTP_UNAVAILABLE` | 409 | SFTP 不可用，可独立使用终端 |
+| `SSH_FILE_FAILED` | 422 | 核对文件路径、类型和权限，执行中的传输在回执报告原始原因 |

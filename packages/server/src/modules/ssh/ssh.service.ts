@@ -28,10 +28,12 @@ import {
   type SshConnection,
 } from './ssh.client.ts';
 import { sshConversations } from './ssh.conversations.ts';
+import { personalFiles, type SshFileAccess } from './ssh.files.ts';
 import { type StoredServer, sshRepo } from './ssh.repo.ts';
 import { createSshTerminals } from './ssh.terminals.ts';
 
 export type SshDeps = {
+  files: () => SshFileAccess;
   db: Db;
   clock: Clock;
   credentials: CredentialsService;
@@ -47,7 +49,7 @@ function sameIdentity(a: StoredServer, b: Omit<SshConfig, 'projectIds'>) {
     a.keyPath === b.keyPath
   );
 }
-export function createSshService({ db, clock, credentials, unit, env }: SshDeps) {
+export function createSshService({ db, clock, credentials, unit, env, files }: SshDeps) {
   const repo = sshRepo(db);
   const connections = new Map<string, SshConnection>();
   // 用户取消、修改身份或退出时，让尚未完成的认证失效。
@@ -64,13 +66,17 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
 
   const conversations = sshConversations(
     { clock, unit },
-    { describe: (id) => describe(repo.get(id)), connection, changed, reconnect: (id) => connect({ id }) },
+    { files, describe: (id) => describe(repo.get(id)), connection, changed, reconnect: (id) => connect({ id }) },
   );
+  const personal = personalFiles({ clock, unit }, (id) => describe(repo.get(id)), connection, conversations.current);
   function disconnect(id: string, reason: SshDisconnect = SshDisconnect.User) {
     const current = connections.get(id);
     connecting.delete(id);
     disconnectedBy.set(id, reason);
-    if (reason === SshDisconnect.Changed) conversations.forget(id);
+    if (reason === SshDisconnect.Changed) {
+      conversations.forget(id);
+      personal.forget(id);
+    }
     if (current) {
       connections.delete(id);
       current.active = false;
@@ -88,9 +94,10 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
       hasCredential: !!credentialId,
       connectionId: connected?.id ?? null,
       sftp: connected?.sftp ?? null,
+      safeReplace: connected?.safeReplace ?? null,
       disconnectReason: disconnectedBy.get(id) ?? null,
       conversations: conversations.count(id),
-      transfers: 0,
+      transfers: personal.count(id) + conversations.transfers(id),
     };
   }
   function replaceCredential(
@@ -144,7 +151,7 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
         },
         () => false,
       );
-      return { shell, sftp: await checkSftp(client), hostKey };
+      return { shell, sftp: (await checkSftp(client)).sftp, hostKey };
     } finally {
       client.end();
     }
@@ -181,13 +188,13 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
     const { id } = previous;
     const config = { ...previous, projectIds: repo.projects(id) };
     const { client, hostKey } = await authenticate(config, previous, secret, trustedHost);
-    const current: SshConnection = { client, id: attempt, active: true, sftp: false };
+    const current: SshConnection = { client, id: attempt, active: true, sftp: false, safeReplace: null };
     client.once('close', () => {
       current.active = false;
       if (connections.get(id) === current) disconnect(id, SshDisconnect.Lost);
     });
     try {
-      current.sftp = await checkSftp(client);
+      Object.assign(current, await checkSftp(client));
       const prepared =
         remember && secret && previous.authKind !== SshAuthKind.Agent
           ? await credentials.prepare(CredentialKind.SshSecret, secret)
@@ -227,6 +234,7 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
       disconnect(id);
     },
     terminals,
+    personal,
     conversations,
     remove(id: string) {
       const server = repo.get(id);
@@ -235,11 +243,13 @@ export function createSshService({ db, clock, credentials, unit, env }: SshDeps)
         if (server.credentialId) credentials.remove(server.credentialId, db);
       });
       conversations.forget(id);
+      personal.forget(id);
       disconnect(id);
       disconnectedBy.delete(id);
     },
     dispose() {
       connecting.clear();
+      personal.dispose();
       conversations.dispose();
       for (const id of connections.keys()) disconnect(id);
     },

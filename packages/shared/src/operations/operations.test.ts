@@ -77,6 +77,8 @@ describe('操作清单的标注（M5-10）', () => {
         'schedules.delete',
         'skills.delete',
         'ssh.exec',
+        'ssh.upload',
+        'ssh.transfer',
         'ssh.stop',
         'ssh.connect',
         'ssh.disconnect',

@@ -2,29 +2,12 @@ import { mkdir, mkdtemp, realpath, rename, stat, truncate, writeFile } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ATTACHMENT_READ_MAX_CHARS, attachmentSchema, ThemeId } from '@aw/shared';
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { WHITE_PNG_BASE64 } from '../packages/server/test/fixtures/white-png.ts';
 import { desktop } from './collaboration-desktop.ts';
 import { collaborationModel } from './collaboration-model.ts';
+import { drop } from './drop-files.ts';
 import { addFromMenu, createRepo } from './helpers.ts';
-
-async function drop(page: Page, input: Locator, files: string[]) {
-  const client = await page.context().newCDPSession(page);
-  try {
-    const box = await input.boundingBox();
-    if (!box) throw new Error('Missing draft field');
-    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
-      await client.send('Input.dispatchDragEvent', {
-        type,
-        ...point,
-        data: { items: [], files, dragOperationsMask: 1 },
-      });
-    }
-  } finally {
-    await client.detach();
-  }
-}
 
 test('桌面拖入大文件，选择同名原件，粘贴无路径截图，发送后按需定位和补选', async ({ request }, info) => {
   test.setTimeout(150000);

@@ -91,11 +91,12 @@ export async function desktop(
     const origin = new URL(page.url()).origin;
     const api = `${origin}/api/v1`;
     const headers = { Authorization: `Bearer ${token}` };
-    const read = async (path: string) => {
+    const fetchFile = async (path: string) => {
       const response = await request.get(api + path, { headers });
       await expect(response).toBeOK();
-      return response.json();
+      return response;
     };
+    const read = async (path: string) => (await fetchFile(path)).json();
     const post = async (path: string, data: Record<string, unknown>) => {
       const response = await request.post(api + path, { headers, data });
       await expect(response).toBeOK();
@@ -156,7 +157,7 @@ export async function desktop(
       expect(removed.status()).toBe(204);
       expect((await request.get(`${api}/assistant/conversations/${id}`, { headers })).status()).toBe(404);
     };
-    return { app, page, origin, prepare, items, source, material, duplicate, remove, read, post, patch };
+    return { app, page, origin, prepare, items, source, material, duplicate, remove, read, fetchFile, post, patch };
   } catch (error) {
     await app.close();
     throw error;

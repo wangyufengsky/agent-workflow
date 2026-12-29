@@ -1,6 +1,8 @@
 import {
   API_PREFIX,
   AppError,
+  browseSshOp,
+  cancelSshTransferOp,
   closeSshTerminalOp,
   connectSshServerOp,
   disconnectSshServerOp,
@@ -10,11 +12,16 @@ import {
   openSshTerminalOp,
   removeSshServerOp,
   saveSshServerOp,
+  sshDownloadOp,
   sshExecOp,
+  sshListFilesOp,
   sshListServersOp,
+  sshReadFileOp,
   sshRefSchema,
+  sshUploadOp,
   terminalRefSchema,
   testSshServerOp,
+  transferSshOp,
   updateSshTerminalOp,
   writeSshTerminalOp,
 } from '@aw/shared';
@@ -23,6 +30,7 @@ import { parseInput } from '../../core/http/errors.ts';
 import { implement, type OperationExecution } from '../../core/operations/operations.ts';
 import { createSshService, type SshDeps } from './ssh.service.ts';
 
+export type { SshFileAccess } from './ssh.files.ts';
 export type { SshService } from './ssh.service.ts';
 
 function owner(execution?: OperationExecution) {
@@ -40,6 +48,13 @@ export function createSshModule(deps: SshDeps) {
       implement(sshExecOp, (input, execution) =>
         service.conversations.exec(owner(execution), input, execution?.signal),
       ),
+      implement(sshListFilesOp, (input, exec) => service.conversations.browse(owner(exec), input, true, exec?.signal)),
+      implement(sshReadFileOp, (input, exec) => service.conversations.browse(owner(exec), input, false, exec?.signal)),
+      implement(sshUploadOp, (input, exec) => service.conversations.upload(owner(exec), input, exec?.signal)),
+      implement(sshDownloadOp, (input, exec) => service.conversations.download(owner(exec), input, exec?.signal)),
+      implement(browseSshOp, service.personal.browse),
+      implement(transferSshOp, service.personal.transfer),
+      implement(cancelSshTransferOp, service.personal.stop),
       implement(listSshServersOp, () => service.list()),
       implement(saveSshServerOp, service.save),
       implement(testSshServerOp, service.test),
@@ -53,6 +68,10 @@ export function createSshModule(deps: SshDeps) {
       implement(closeSshTerminalOp, terminals.close),
     ],
     registerRoutes(server: FastifyInstance) {
+      server.get(`${API_PREFIX}/ssh/servers/:id/transfers/output`, async (req, reply) => {
+        const { id } = parseInput(listSshTerminalsOp.input, req.params);
+        return reply.type('application/x-ndjson').header('Cache-Control', 'no-store').send(service.personal.output(id));
+      });
       server.get(`${API_PREFIX}/ssh/conversations/:conversationId/servers/:serverId/output`, async (req, reply) => {
         const output = service.conversations.output(parseInput(sshRefSchema, req.params));
         return reply.type('application/x-ndjson').header('Cache-Control', 'no-store').send(output);

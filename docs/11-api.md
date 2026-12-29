@@ -1084,3 +1084,10 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 - `GET` 返回已选目标与近期活动摘要。`POST /servers/:serverId` 接收 `{selected,connectionId?}`，选择时校验当前连接，移除时结束本对话的使用。不会关闭个人终端。
 - `GET /servers/:serverId/output` 返回经认证的 NDJSON。`record` 恢复近期现场并更新状态，`output` 按操作 ID 追加两条流按到达顺序合并的文本。`POST /servers/:serverId/operations/:operationId/stop` 单独中止操作。`ssh.activity` 只通知状态，SSH 确认变更通过 `assistant.confirmation` 通知会话和卡片 ID，远程工具调用和结果在 `assistant.transcript` 只发 `refresh: true`，正文由所属会话原查询读取。
 - 主会话通过 `app_tools` 发现 `ssh` 组。`ssh_list_servers`（Read）只返回所选目标摘要。`ssh_exec`（Critical）接收 `{serverId,command,cwd?}`，返回实际目标、目录、操作 ID、退出码或信号、有界的 stdout 和 stderr 以及截断标记。独立通道无 PTY。操作通过 `app_call` 的会话身份执行，普通 HTTP 请求不能指定调用者。
+
+**SFTP。** 服务器摘要的 `sftp` 与 `safeReplace` 来自当前连接的能力公告。个人浏览与传输接口以 `/ssh/servers/:id` 为前缀，均使用现有客户端认证。
+
+- `POST /files` 接收 `{connectionId,path,directory,cursor?}`。返回带路径、大小、修改时间和下一页游标的目录项、UTF-8 文本或二进制元数据。相对路径以服务器初始目录为起点。
+- `POST /transfers` 接收 `{connectionId,localPath,path,kind,conversationId?}`。方向为 `upload / download`。个人页通过 `GET /transfers/output` 订阅 NDJSON，`POST /transfers/:operationId/stop` 停止。对话页手动操作复用所选目标的流和停止入口。只有 AI 操作触发首项跟随。
+- 助手工具均带 `serverId` 和远端 `path`。`ssh_list_files`、`ssh_read_file` 为 Read，按 `page.next` 传回可选 `cursor`。`ssh_upload` 为 Critical，指定 `attachment_id` 或 `workspace:{workspaceId,path}` 其一。`ssh_download` 可选 `name`，默认 Read 并创建会话文件。指定 `workspaceId` 要求开发写入权限，按 Critical 审批。模型无需本机绝对路径。
+- 文件活动的 `record.file` 记录方向对应的本地与远端路径、实际字节数、已知大小、写入方式和目录批量的完成数与跳过项。`page` 携带预览。下载只返回结果引用。失败可含 `error`、`file.incomplete` 或 `file.cleanupPath`。全局事件不传文件内容。

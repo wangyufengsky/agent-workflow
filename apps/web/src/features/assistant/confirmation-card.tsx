@@ -6,12 +6,14 @@ import {
   assistantMemoryInputSchema,
   createAssistantMemoryOp,
   delegateConversationOp,
+  isSshOperation,
   OPERATION_CONTRACTS,
   OperationRisk,
   SshState,
   saveWorkbenchReportDraftOp,
   sshExecOp,
   sshExecResultSchema,
+  sshFileResultSchema,
   startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -28,6 +30,7 @@ import { SSH_COPY } from '../../copy/ssh.ts';
 import { GitInitSummary } from '../projects/git-init-summary.tsx';
 import { gitInitPreviewQuery, projectsQuery } from '../projects/projects.queries.ts';
 import { CommandProposal } from '../ssh/command-step.tsx';
+import { FileSummary } from '../ssh/transfer.tsx';
 import { taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
 import styles from './cards.module.css';
@@ -90,12 +93,21 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   if (status === AssistantConfirmationStatus.Cancelled) return <p className={styles.note}>{C.cancelled}</p>;
   if (result === null) return <MissingReceipt confirmation={confirmation} />;
   if (result.ok) {
-    if (confirmation.operationId === sshExecOp.id) {
-      const receipt = sshExecResultSchema.parse(result.output);
+    if (isSshOperation(confirmation.operationId)) {
+      const receipt = (confirmation.operationId === sshExecOp.id ? sshExecResultSchema : sshFileResultSchema).parse(
+        result.output,
+      );
       return (
         <div className={styles.outcome} data-tone={receipt.state === SshState.Completed ? 'ok' : 'danger'}>
           {SSH_COPY.receipt(receipt)}
-          {receipt.stderr && <pre>{receipt.stderr}</pre>}
+          {'file' in receipt ? (
+            <>
+              <FileSummary file={receipt.file} kind={receipt.kind} />
+              {receipt.error && <pre>{receipt.error}</pre>}
+            </>
+          ) : (
+            receipt.stderr && <pre>{receipt.stderr}</pre>
+          )}
         </div>
       );
     }
@@ -179,7 +191,7 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
     enabled: pending && gitInitPath !== undefined,
   });
   const awaitsPreview = gitInitPath !== undefined && !gitInit.isSuccess;
-  const remote = confirmation.operationId === sshExecOp.id;
+  const remote = isSshOperation(confirmation.operationId);
   if (confirmation.executing && !remote)
     return (
       <section className={styles.outcome} role="status" data-testid="confirmation-card">

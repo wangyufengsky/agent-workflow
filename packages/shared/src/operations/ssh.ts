@@ -3,15 +3,23 @@ import { terminalRefSchema, terminalUpdateSchema } from '../contracts/api/assist
 import {
   connectSshServerSchema,
   saveSshServerSchema,
+  sshBrowseSchema,
   sshCapabilitiesSchema,
+  sshDownloadSchema,
   sshExecResultSchema,
   sshExecSchema,
+  sshFilePageSchema,
+  sshFileResultSchema,
+  sshListFilesSchema,
   sshModelServerSchema,
   sshOperationRefSchema,
+  sshPersonalTransferSchema,
+  sshReadFileSchema,
   sshRefSchema,
   sshSelectionSchema,
   sshServerSchema,
   sshTerminalSchema,
+  sshUploadSchema,
   testSshServerSchema,
 } from '../contracts/api/ssh.ts';
 import { OperationRisk } from '../enums/system.ts';
@@ -205,10 +213,107 @@ export const sshExecOp = defineOperationContract({
   http: { method: 'POST', path: '/ssh/actions/exec' },
 });
 
-export const sshAssistantContracts = [sshListServersOp, sshExecOp] as const;
+export const sshListFilesOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.list_files',
+  title: 'op.ssh.list_files',
+  description: 'List a page of an SFTP directory on a selected server. Start at . or a specific path.',
+  input: sshListFilesSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/ssh/actions/list-files' },
+});
+
+export const sshReadFileOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.read_file',
+  title: 'op.ssh.read_file',
+  description: 'Read a UTF-8 page over SFTP. Binary files return metadata. Continue at page.next.',
+  input: sshReadFileSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/ssh/actions/read-file' },
+});
+
+export const sshUploadOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.upload',
+  title: 'op.ssh.upload',
+  description:
+    'Upload directly by attachment_id or workspace reference to an exact remote path over SFTP. Replaces existing files. No local read tool required.',
+  input: sshUploadSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/upload' },
+});
+
+export const sshDownloadOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  assistantOmit: ['target'],
+  id: 'ssh.download',
+  title: 'op.ssh.download',
+  description:
+    'Download a remote file or folder via SFTP as a new conversation file. A file card is added automatically.',
+  input: sshDownloadSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/ssh/actions/download' },
+});
+
+export const browseSshOp = defineOperationContract({
+  ...common,
+  id: 'ssh.browse',
+  title: 'op.ssh.browse',
+  description: 'Browse a directory or preview a file on a personal connection',
+  input: sshBrowseSchema,
+  output: sshFilePageSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/ssh/servers/:id/files' },
+});
+
+export const transferSshOp = defineOperationContract({
+  ...common,
+  id: 'ssh.transfer',
+  title: 'op.ssh.transfer',
+  description: 'Transfer files between a selected desktop location and a personal connection',
+  input: sshPersonalTransferSchema,
+  output: sshFileResultSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/servers/:id/transfers' },
+});
+
+export const cancelSshTransferOp = defineOperationContract({
+  ...common,
+  id: 'ssh.cancelTransfer',
+  title: 'op.ssh.cancelTransfer',
+  description: 'Stop one personal file transfer',
+  input: target.extend({ operationId: z.string() }),
+  output: z.void(),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/ssh/servers/:id/transfers/:operationId/stop', status: 204 },
+});
+
+export const sshAssistantContracts = [
+  sshListServersOp,
+  sshExecOp,
+  sshListFilesOp,
+  sshReadFileOp,
+  sshUploadOp,
+  sshDownloadOp,
+] as const;
 export const isSshOperation = (id: string) => sshAssistantContracts.some((op) => op.id === id);
 export const sshOperationsContracts = [
   ...sshAssistantContracts,
+  browseSshOp,
+  transferSshOp,
+  cancelSshTransferOp,
   listSelectedSshOp,
   selectSshServerOp,
   stopSshActivityOp,

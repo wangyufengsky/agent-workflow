@@ -53,7 +53,8 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
   {
     name: 'ssh',
     description: 'Work on the remote SSH servers selected in this conversation',
-    aliases: '远程 服务器 运维 Linux 执行命令 SSH 终端 远端 登录 检查 发布 部署 工作目录 目标机',
+    aliases:
+      '远程 服务器 运维 Linux 执行命令 SSH 终端 远端 登录 检查 发布 部署 工作目录 目标机 上传 下载 安装包 传输 SFTP 目录 日志',
     tools: sshAssistantContracts,
   },
   {

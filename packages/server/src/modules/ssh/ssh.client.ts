@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { AppError, ErrorCode, SshAuthKind, type SshConfig, type SshHostKey } from '@aw/shared';
-import ssh2, { type Client, type ClientChannel, type ConnectConfig } from 'ssh2';
+import ssh2, { type Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
 
 // 由 SSH 库检测没有产生 close 的断网，避免工作台一直把失联连接显示为可用。
 const KEEPALIVE_MS = 15_000;
-export type SshConnection = { client: Client; id: string; sftp: boolean; active: boolean };
+export type SshConnection = { client: Client; id: string; sftp: boolean; safeReplace: boolean | null; active: boolean };
 export const disconnected = () => new AppError(ErrorCode.SshDisconnected, 'SSH connection is no longer active');
 const authFailed = () => new AppError(ErrorCode.SshAuthenticationFailed, 'Check SSH credentials or key file');
 const unreachable = () => new AppError(ErrorCode.SshConnectionFailed, 'Could not establish the SSH connection');
@@ -118,12 +118,17 @@ export function openPty(client: Client, directory: string) {
   });
 }
 
+/** ssh2 2.0 在 VERSION 包保留对端公告的扩展，ext_openssh_rename 本身在所有通道上都存在。 */
+export function canReplace(session: SFTPWrapper & { _extensions?: Record<string, string> }) {
+  return session._extensions?.['posix-rename@openssh.com'] === '1';
+}
 export function checkSftp(client: Client) {
-  return new Promise<boolean>((resolve) =>
+  return new Promise<Pick<SshConnection, 'sftp' | 'safeReplace'>>((resolve) =>
     client.sftp((error, session) => {
-      if (error) return resolve(false);
+      if (error) return resolve({ sftp: false, safeReplace: null });
+      const safeReplace = canReplace(session);
       session.end();
-      resolve(true);
+      resolve({ sftp: true, safeReplace });
     }),
   );
 }

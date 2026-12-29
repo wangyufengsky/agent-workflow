@@ -67,6 +67,11 @@ export async function readLocalPage(file: FileHandle, total_bytes: number, curso
   } catch {
     throw unavailable();
   }
+  return utf8Page(bytes, cursor, total_bytes);
+}
+
+export function utf8Page(bytes: Buffer, cursor: number, total_bytes: number) {
+  const length = bytes.length;
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, {

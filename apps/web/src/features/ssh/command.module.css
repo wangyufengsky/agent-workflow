@@ -169,3 +169,71 @@
   padding: var(--s-2);
   border-top: 1px solid var(--line);
 }
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  margin-block: var(--s-1);
+}
+.controls input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.tree {
+  margin-block: var(--s-3);
+}
+.tree button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  border-radius: var(--r-md);
+  overflow-wrap: anywhere;
+}
+.tree button:hover {
+  background: var(--accent-fill);
+  color: var(--accent);
+}
+.tree small {
+  margin-inline-start: auto;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.transfer {
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  margin-top: var(--s-2);
+  background: var(--panel);
+}
+.transfer progress {
+  display: block;
+  width: 100%;
+  height: 0.5rem;
+  accent-color: var(--accent);
+  margin-block: var(--s-2);
+}
+.summary {
+  display: grid;
+  gap: var(--s-1);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  margin-block: var(--s-2);
+  user-select: text;
+}
+.summary strong {
+  font-size: var(--fs-xs);
+  color: var(--accent);
+}
+.live {
+  border-top: 1px solid var(--line);
+  padding: var(--s-2);
+  max-height: 34%;
+  overflow: auto;
+}

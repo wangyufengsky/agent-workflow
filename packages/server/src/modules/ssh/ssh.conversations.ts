@@ -1,20 +1,28 @@
 import {
   AppError,
   ErrorCode,
+  SshActivityKind as Kind,
   SshAuthKind,
   SshDisconnect,
+  type SshDownload,
   type SshExec,
   type SshOperationRef,
   type SshRef,
   type SshServerDTO,
   type SshTarget,
+  type SshUpload,
+  sshExecOp,
   sshExecSchema,
   sshListServersOp,
   sshModelServerSchema,
+  sshRemoteSchema,
+  sshUploadOp,
+  sshUploadSchema,
 } from '@aw/shared';
 import { type ActivityDeps, type Selection, selection } from './ssh.activities.ts';
 import { disconnected, type SshConnection } from './ssh.client.ts';
 import { runCommand } from './ssh.exec.ts';
+import { activeTransfers, runFile, type SshFileAccess } from './ssh.files.ts';
 
 const changedTarget = () =>
   new AppError(
@@ -23,6 +31,7 @@ const changedTarget = () =>
   );
 
 type Connections = {
+  files: () => SshFileAccess;
   describe(id: string): SshServerDTO;
   connection(id: string): SshConnection;
   reconnect(id: string): Promise<SshServerDTO>;
@@ -70,7 +79,8 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     if (!chat) return;
     chat.answer.abort();
     chat.answer = new AbortController();
-    for (const target of chat.servers.values()) for (const r of target.list()) target.stop(r.operationId);
+    for (const target of chat.servers.values())
+      for (const r of target.list()) if (!r.manual) target.stop(r.operationId);
   }
   function release(id: string) {
     const chat = chats.get(id);
@@ -81,7 +91,9 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
 
   async function capture(conversationId: string, operationId: string, input: Record<string, unknown>) {
     if (operationId === sshListServersOp.id) return input;
-    const { serverId, cwd } = sshExecSchema.parse(input);
+    const { serverId } = sshRemoteSchema.parse(input);
+    const command = operationId === sshExecOp.id;
+    const cwd = command ? sshExecSchema.parse(input).cwd : undefined;
     const ref = { conversationId, serverId };
     const selected = current(ref);
     let server = servers.describe(serverId);
@@ -108,6 +120,10 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       port,
       selectionId: selected.id,
       directory: cwd ?? server.initialDirectory,
+      ...(!command && server.safeReplace !== null ? { safeReplace: server.safeReplace } : {}),
+      ...(operationId === sshUploadOp.id && {
+        source: servers.files().source(conversationId, sshUploadSchema.parse(input)),
+      }),
     };
     return { ...input, target };
   }
@@ -155,6 +171,11 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       } else deselect(conversationId, serverId);
       return list(conversationId);
     },
+    transfers(serverId: string) {
+      let n = 0;
+      for (const chat of chats.values()) n += activeTransfers(chat.servers.get(serverId));
+      return n;
+    },
     count(serverId: string) {
       let n = 0;
       for (const chat of chats.values()) if (chat.servers.has(serverId)) n++;
@@ -176,6 +197,42 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
         server: { name, environment, username, host, port, directory },
       };
     },
+    browse(
+      id: string,
+      input: { serverId: string; target?: SshTarget | undefined; path: string; cursor?: number | undefined },
+      directory: boolean,
+      signal?: AbortSignal,
+    ) {
+      return runFile(
+        resolve(id, input),
+        input.path,
+        { kind: directory ? Kind.List : Kind.Read, cursor: input.cursor },
+        signal,
+      );
+    },
+    async upload(id: string, input: SshUpload, signal?: AbortSignal) {
+      const remote = resolve(id, input);
+      const access = servers.files();
+      const local = remote.target.source?.name;
+      if (!local) throw changedTarget();
+      const source = await access.open(id, input);
+      if (remote.selected !== chats.get(id)?.servers.get(input.serverId) || !remote.connection.active) {
+        if ('file' in source) await source.file.close();
+        throw changedTarget();
+      }
+      return runFile(
+        remote,
+        input.path,
+        { kind: Kind.Upload, source, local, attachment_id: input.attachment_id },
+        signal,
+      );
+    },
+    download(id: string, input: SshDownload, signal?: AbortSignal) {
+      const remote = resolve(id, input);
+      const folder = servers.files().destination(id, input, remote.target.name);
+      return runFile(remote, input.path, { kind: Kind.Download, folder, name: input.name, local: input.name }, signal);
+    },
+    current,
     output: (ref: SshRef) => current(ref).output(),
     stop: (ref: SshOperationRef) => current(ref).stop(ref.operationId),
     answer: (id: string) => chats.get(id)?.answer.signal,

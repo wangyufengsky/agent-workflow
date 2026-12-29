@@ -3,6 +3,7 @@ import { attachmentOperations } from './attachments.operations.ts';
 import { registerAttachmentRoutes } from './attachments.routes.ts';
 import { type AttachmentsServiceDeps, createAttachmentsService } from './attachments.service.ts';
 
+export { openLocalFile, utf8Page } from './attachments.local.ts';
 export type { Owner as AttachmentOwner } from './attachments.repo.ts';
 export type { AttachmentsService } from './attachments.service.ts';
 export { asText as attachmentText } from './attachments.service.ts';

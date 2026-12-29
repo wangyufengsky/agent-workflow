@@ -212,7 +212,15 @@ export function WorkspaceRail({ conversation: c }: Props) {
           className={s.body}
           key={tabKey(tab)}
         >
-          {tab.kind === 'server' && <CommandPanel conversationId={c.id} serverId={tab.id} close={close} />}
+          {tab.kind === 'server' && (
+            <CommandPanel
+              conversationId={c.id}
+              serverId={tab.id}
+              panel={tab.panel}
+              operationId={tab.operationId}
+              close={close}
+            />
+          )}
           {tab.kind === 'start' && <WorkspaceStart c={c} tab={tab} names={names} />}
           {tab.kind === 'inbox' && <InboxPanel conversationId={c.id} />}
           {tab.kind === 'tasks' && <TaskPanel conversationId={c.id} />}

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Prompts } from '@aw/builtin';
 import {
@@ -62,7 +62,8 @@ import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import type { EventBus } from '../../core/event-bus.ts';
 import type { Logger } from '../../core/logger.ts';
-import type { AttachmentsService } from '../attachments/index.ts';
+import { localDestination } from '../../core/output-path.ts';
+import { type AttachmentsService, openLocalFile } from '../attachments/index.ts';
 import {
   createSessionView,
   createTranscriptStore,
@@ -90,6 +91,7 @@ import {
 import { decidePermission, type PermissionReviewer } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
 import { createSkillRuntime, type SkillsService } from '../skills/index.ts';
+import type { SshFileAccess } from '../ssh/index.ts';
 import type { BusinessDeps } from './assistant.business-work.ts';
 import {
   agentForScope,
@@ -114,6 +116,7 @@ import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
 import { prepareDelivery } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
+import { locate } from './assistant.file-scope.ts';
 import { createAssistantHistory } from './assistant.history.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { createConversationFiles, type OutputWatch } from './assistant.output-files.ts';
@@ -1321,6 +1324,60 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     recordFiles(id, [{ path, ...(lost.length ? { lost: [...lost] } : {}), ...(excel ? { excel } : {}) }]);
   }
 
+  const sshFiles: SshFileAccess = {
+    source(id, { attachment_id, workspace }) {
+      if (attachment_id) {
+        history.continuations.assertOwnAttachments(id, [attachment_id]);
+        const item = attachments.modelReadable(attachment_id);
+        return { name: item.name, localFile: item.source === AttachmentSource.LocalFile };
+      }
+      if (!workspace) throw new AppError(ErrorCode.ValidationFailed, 'Specify one upload source');
+      workspaceOf(id, workspace.workspaceId);
+      return { name: workspace.path, localFile: false };
+    },
+    async open(id, { attachment_id, workspace }) {
+      if (attachment_id) {
+        history.continuations.assertOwnAttachments(id, [attachment_id]);
+        return attachments.openOriginal(attachment_id);
+      }
+      if (!workspace) throw new AppError(ErrorCode.ValidationFailed, 'Specify a workspace file');
+      const cwd = workspaceOf(id, workspace.workspaceId).directory;
+      const entry = await locate(cwd, workspace.path, 'file').catch((e) => {
+        if (!(e instanceof AppError && e.code === ErrorCode.AttachmentSourceInvalid)) throw e;
+        return null;
+      });
+      if (entry) return openLocalFile(entry.real);
+      const dir = await locate(cwd, workspace.path, 'directory');
+      return {
+        directory: dir.real,
+        visible: async (path, directory) => {
+          try {
+            await locate(cwd, posix.join(workspace.path, path), directory ? 'directory' : 'file');
+            return true;
+          } catch (e) {
+            if (e instanceof AppError && e.code === ErrorCode.AttachmentSourceInvalid) return false;
+            throw e;
+          }
+        },
+      };
+    },
+    destination(id, { workspaceId, serverId }, name) {
+      if (workspaceId) {
+        const { directory } = workspaceOf(id, workspaceId);
+        if (agentOf(get(id))?.role !== DevelopmentRole.Build)
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot download to a workspace');
+        return { ...localDestination(directory), release: development.acquireWrite(directory, id) };
+      }
+      const shape = localDestination(filesDir(id));
+      return {
+        ...shape,
+        staging: deps.dataDir,
+        newFile: (path) => conversationFiles.newFile(id, path),
+        record: (path, remotePath) => recordFiles(id, [{ path, remote: { serverId, name, path: remotePath } }]),
+      };
+    },
+  };
+
   function onToolEvent(
     c: Conversation,
     state: Live,
@@ -2435,6 +2492,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       return transcripts.read(get(id), afterSeq, false);
     },
 
+    sshFiles,
     isLocalExcel: conversationFiles.isLocalExcel,
     fileOf: conversationFiles.fileOf,
     newFile: conversationFiles.newFile,

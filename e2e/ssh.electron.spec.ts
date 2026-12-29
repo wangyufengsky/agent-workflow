@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listSshServersOp, ThemeId } from '@aw/shared';
@@ -56,6 +56,29 @@ test('在真实桌面核实主机并操作独立 SSH 终端，退出释放连接
     const list = async () => listSshServersOp.output.parse(await read('/ssh/servers')).items;
     expect(await list()).toHaveLength(0);
     await button('仅自己连接').click();
+    await button('文件').click();
+    const files = page.getByTestId('ssh-files');
+    const local = join(root, '版本.txt');
+    await writeFile(local, 'SIT-2026.12\n');
+    const choose = page.waitForEvent('filechooser');
+    await button('上传文件').click();
+    await (await choose).setFiles(local);
+    await expect(page.getByTestId('ssh-transfer')).toContainText('已完成');
+    expect(await target.exec('cat', join(config.initialDirectory, '版本.txt'))).toBe('SIT-2026.12\n');
+    await button('文件').click();
+    await files.getByRole('button', { name: /版本\.txt/ }).click();
+    await expect(files.getByTestId('ssh-preview')).toContainText('SIT-2026.12');
+    const downloads = join(root, 'downloads');
+    await mkdir(downloads);
+    // 仅代选系统目录，字节走实际 Electron、AW 和 OpenSSH 通道。
+    await session.app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+    }, downloads);
+    await button('下载到本机').click();
+    await expect(page.getByTestId('ssh-transfer')).toHaveCount(2);
+    await expect(page.getByTestId('ssh-transfer').first()).toContainText('已完成');
+    expect(await readFile(join(downloads, '版本.txt'), 'utf8')).toBe('SIT-2026.12\n');
+    await button('终端').click();
     await button('打开终端').click();
     const screen = page.locator('.xterm-rows');
     const type = async (command: string) => {

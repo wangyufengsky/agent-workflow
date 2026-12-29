@@ -1,13 +1,16 @@
 import {
   API_PREFIX,
+  SshActivityKind as Kind,
   SSH_RECENT_CHARS,
-  type SshActivity,
+  type SshPersonalTransfer,
   type SshRecord,
   type SshRef,
+  type SshServerDTO,
   SshState,
   sshActive,
   sshFrameSchema,
-  stopSshActivityOp,
+  sshTransfer,
+  transferSshOp,
 } from '@aw/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -19,13 +22,17 @@ import { TERMINAL_COPY as T } from '../../copy/terminal.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { prefillTextDraft } from '../../state/use-text-draft.ts';
 import { useComposerFiles } from '../assistant/conversation-references.tsx';
+import { type ServerPanel, serverPanel, showServer } from '../assistant/workspace-state.ts';
 import s from './command.module.css';
 import { ConnectServer } from './connection-dialog.tsx';
+import { FilePanel } from './file-panel.tsx';
 import { ServerIdentity } from './identity.tsx';
+import { PersonalTerminal } from './personal-terminal.tsx';
 import { selectionQuery } from './servers.queries.ts';
+import { StopSsh, Transfer } from './transfer.tsx';
 
 /** 短命令也可从首帧恢复，切页只释放订阅。输出不进入全局状态。 */
-function useOutput({ conversationId, serverId }: SshRef) {
+function useOutput(serverId: string, conversationId?: string) {
   const [records, set] = useState<SshRecord[]>([]);
   const [lost, report] = useState(false);
   const [retry, refresh] = useState(0);
@@ -35,7 +42,10 @@ function useOutput({ conversationId, serverId }: SshRef) {
     const data = new Map<string, SshRecord>();
     let render = 0;
     const read = async () => {
-      const res = await fetch(`${API_PREFIX}/ssh/conversations/${conversationId}/servers/${serverId}/output`, {
+      const path = conversationId
+        ? `conversations/${conversationId}/servers/${serverId}`
+        : `servers/${serverId}/transfers`;
+      const res = await fetch(`${API_PREFIX}/ssh/${path}/output`, {
         headers: { Authorization: `Bearer ${apiToken()}` },
         signal,
       });
@@ -86,32 +96,18 @@ function useOutput({ conversationId, serverId }: SshRef) {
   return { records, lost, reconnect: () => refresh((n) => n + 1) };
 }
 
-export function StopSsh({ activity }: { activity: SshActivity }) {
-  const stop = useMutation({
-    mutationFn: () =>
-      callOperation(stopSshActivityOp, {
-        conversationId: activity.conversationId,
-        serverId: activity.serverId,
-        operationId: activity.operationId,
-      }),
-  });
-  return (
-    <>
-      <Button
-        size="sm"
-        disabled={activity.state === SshState.Stopping}
-        pending={stop.isPending}
-        onClick={() => stop.mutate()}
-      >
-        {C.stop}
-      </Button>
-      {stop.error && <ErrorState error={stop.error} />}
-    </>
-  );
-}
-
-function Output({ conversationId, serverId, name }: { name: string } & SshRef) {
-  const { records, lost, reconnect } = useOutput({ conversationId, serverId });
+type Change = (panel: ServerPanel, operationId?: string) => void;
+function Output({
+  conversationId,
+  records,
+  name,
+  change,
+}: {
+  name: string;
+  conversationId: string;
+  records: SshRecord[];
+  change: Change;
+}) {
   const bottom = useRef(true);
   const [paused, pause] = useState(false);
   const [selection, choose] = useState<{ text: string; directory: string }>();
@@ -138,52 +134,61 @@ function Output({ conversationId, serverId, name }: { name: string } & SshRef) {
         }}
       >
         {records.length === 0 && <p className="hint">{C.ready}</p>}
-        {records.map((record) => (
-          <section key={record.operationId} className={s.entry} data-state={record.state}>
-            <div className={s.row}>
-              <time>{new Date(record.startedAt).toLocaleTimeString()}</time>
-              <span className="mono">{record.directory || C.initial}</span>
+        {records.map((record) =>
+          record.file ? (
+            <div className={s.entry} key={record.operationId}>
+              {sshTransfer(record.kind) && <Transfer record={record} compact />}
+              <Button size="sm" variant="ghost" onClick={() => change(serverPanel(record.kind), record.operationId)}>
+                {C.action[record.kind]} · {record.file.path} · {C.view}
+              </Button>
             </div>
-            <pre className={s.input}>{record.command}</pre>
-            {record.truncated && <small>{C.recent}</small>}
-            <pre
-              className={s.output}
-              onPointerUp={(event) => {
-                const sel = window.getSelection();
-                if (
-                  sel &&
-                  event.currentTarget.contains(sel.anchorNode) &&
-                  event.currentTarget.contains(sel.focusNode) &&
-                  sel.toString()
-                )
-                  choose({ text: sel.toString(), directory: record.directory });
-                else choose(undefined);
-              }}
-            >
-              {record.output}
-            </pre>
-            <div className={s.row}>
-              <strong className={s.result}>{C.receipt(record)}</strong>
-              {sshActive(record.state) && <StopSsh activity={record} />}
-            </div>
-            {record.state === SshState.Unknown && (
+          ) : (
+            <section key={record.operationId} className={s.entry} data-state={record.state}>
               <div className={s.row}>
-                <span>{C.noResult}</span>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    prefillTextDraft(`assistant:${conversationId}`, C.checkPrompt(name), true);
-                    useUiStore.getState().focusHomeInput();
-                  }}
-                >
-                  {C.check}
-                </Button>
+                <time>{new Date(record.startedAt).toLocaleTimeString()}</time>
+                <span className="mono">{record.directory || C.initial}</span>
               </div>
-            )}
-          </section>
-        ))}
+              <pre className={s.input}>{record.command}</pre>
+              {record.truncated && <small>{C.recent}</small>}
+              <pre
+                className={s.output}
+                onPointerUp={(event) => {
+                  const sel = window.getSelection();
+                  if (
+                    sel &&
+                    event.currentTarget.contains(sel.anchorNode) &&
+                    event.currentTarget.contains(sel.focusNode) &&
+                    sel.toString()
+                  )
+                    choose({ text: sel.toString(), directory: record.directory });
+                  else choose(undefined);
+                }}
+              >
+                {record.output}
+              </pre>
+              <div className={s.row}>
+                <strong className={s.result}>{C.receipt(record)}</strong>
+                {sshActive(record.state) && <StopSsh activity={record} />}
+              </div>
+              {record.state === SshState.Unknown && (
+                <div className={s.row}>
+                  <span>{C.noResult}</span>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      prefillTextDraft(`assistant:${conversationId}`, C.checkPrompt(name), true);
+                      useUiStore.getState().focusHomeInput();
+                    }}
+                  >
+                    {C.check}
+                  </Button>
+                </div>
+              )}
+            </section>
+          ),
+        )}
       </div>
-      {lost && <Button onClick={reconnect}>{C.lostStream}</Button>}
+
       {paused && (
         <Button size="sm" onClick={latest}>
           {C.latest}
@@ -215,7 +220,105 @@ function Output({ conversationId, serverId, name }: { name: string } & SshRef) {
     </>
   );
 }
-export function CommandPanel({ conversationId, serverId, close }: SshRef & { close: () => void }) {
+type Panel = { panel: ServerPanel; operationId?: string | undefined };
+function ServerTools({
+  server,
+  conversationId,
+  panel,
+  operationId,
+  change,
+}: { server: SshServerDTO; conversationId?: string; change: Change } & Panel) {
+  const { records, lost, reconnect } = useOutput(server.id, conversationId);
+  const transfers = records.filter((r) => sshTransfer(r.kind)).reverse();
+  const count = transfers.filter((r) => sshActive(r.state)).length;
+  const picked = records.find((r) => r.operationId === operationId);
+  const ordered =
+    panel === 'transfers' && picked && sshTransfer(picked.kind)
+      ? [picked, ...transfers.filter((r) => r !== picked)]
+      : transfers;
+  const latest = records.at(-1);
+  const manual = useMutation({
+    mutationFn: (input: SshPersonalTransfer) => callOperation(transferSshOp, input),
+    onMutate: () => change('transfers'),
+  });
+  const other =
+    latest && conversationId && serverPanel(latest.kind) !== panel && panel !== 'terminal' && !latest.manual
+      ? latest
+      : null;
+  return (
+    <>
+      <section className={s.bar} aria-label={C.operations}>
+        <div className={s.controls}>
+          {(['terminal', 'files', 'transfers'] as const).map((key) => (
+            <Button
+              size="sm"
+              variant={panel === key ? 'secondary' : 'ghost'}
+              aria-pressed={panel === key}
+              key={key}
+              onClick={() => change(key)}
+            >
+              {key === 'transfers' && count ? C.moreTransfers(count) : C.panels[key]}
+            </Button>
+          ))}
+        </div>
+        {panel === 'terminal' && conversationId && <span>{C.observing}</span>}
+      </section>
+      {lost && <Button onClick={reconnect}>{C.lostStream}</Button>}
+      {panel === 'terminal' ? (
+        conversationId ? (
+          <Output conversationId={conversationId} records={records} name={server.name} change={change} />
+        ) : (
+          <PersonalTerminal id={server.id} />
+        )
+      ) : panel === 'files' ? (
+        <FilePanel
+          key={(server.connectionId ?? '') + (operationId ?? '')}
+          server={server}
+          conversationId={conversationId}
+          active={operationId}
+          record={picked}
+          transfer={manual.mutate}
+        />
+      ) : (
+        <section className={s.log} aria-label={C.transferList}>
+          {manual.error && <ErrorState error={manual.error} />}
+          {!transfers.length && <p className="hint">{C.emptyTransfers}</p>}
+          {ordered.map((r) => (
+            <Transfer key={r.operationId} record={r} />
+          ))}
+        </section>
+      )}
+      {other && (
+        <div className={s.live}>
+          <Button variant="ghost" size="sm" onClick={() => change(serverPanel(other.kind), other.operationId)}>
+            {C.live} · {C.action[other.kind]} · {C.view}
+          </Button>
+          {other.kind === Kind.Exec ? (
+            <>
+              <pre className={s.input}>{other.command}</pre>
+              <pre className={s.output}>{other.output.slice(-500)}</pre>
+            </>
+          ) : sshTransfer(other.kind) ? (
+            <Transfer record={other} compact />
+          ) : (
+            <small>{other.file?.path}</small>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+export function PersonalTools({ server }: { server: SshServerDTO }) {
+  const [panel, change] = useState<ServerPanel>('terminal');
+  return <ServerTools server={server} panel={panel} change={change} />;
+}
+export function CommandPanel({
+  conversationId,
+  serverId,
+  close,
+  panel,
+  operationId,
+}: SshRef & Panel & { close: () => void }) {
   const selected = useQuery(selectionQuery(conversationId));
   const server = selected.data?.items.find((i) => i.id === serverId);
   if (selected.error) return <ErrorState error={selected.error} />;
@@ -231,11 +334,14 @@ export function CommandPanel({ conversationId, serverId, close }: SshRef & { clo
         </div>
         {!server.connectionId && <ConnectServer server={server} done={() => void selected.refetch()} />}
       </div>
-      <div className={s.bar}>
-        <strong>{C.terminal}</strong>
-        <span>{C.observing}</span>
-      </div>
-      <Output serverId={server.id} conversationId={conversationId} name={server.name} />
+      <ServerTools
+        key={server.id}
+        server={server}
+        panel={panel}
+        operationId={operationId}
+        conversationId={conversationId}
+        change={(key, operation) => showServer(conversationId, server.id, server.name, key, operation)}
+      />
     </div>
   );
 }

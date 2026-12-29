@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SshActivityKind, SshAuthKind, SshDisconnect, SshState } from '../../enums/ssh.ts';
+import { SshActivityKind, SshAuthKind, SshDisconnect, SshState, SshWriteMode } from '../../enums/ssh.ts';
 import { assistantTerminalSchema } from './assistant-terminals.ts';
 
 export const sshHostKeySchema = z.object({ algorithm: z.string().min(1), fingerprint: z.string().min(1) });
@@ -27,6 +27,7 @@ export const sshServerSchema = sshConfigSchema.safeExtend({
   hostKey: sshHostKeySchema.nullable(),
   connectionId: z.string().nullable(),
   sftp: z.boolean().nullable(),
+  safeReplace: z.boolean().nullable(),
   disconnectReason: z.enum(SshDisconnect).nullable(),
   conversations: z.number().int(),
   transfers: z.number().int(),
@@ -58,6 +59,7 @@ export type SshRef = z.infer<typeof sshRefSchema>;
 export const sshOperationRefSchema = sshRefSchema.extend({ operationId: z.string().min(1) });
 export type SshOperationRef = z.infer<typeof sshOperationRefSchema>;
 export const sshActivitySchema = sshOperationRefSchema.extend({
+  manual: z.boolean().optional(),
   kind: z.enum(SshActivityKind),
   state: z.enum(SshState),
   startedAt: z.number(),
@@ -87,6 +89,8 @@ export const sshTargetSchema = sshIdentity.extend({
   connectionId: z.string(),
   selectionId: z.string(),
   directory: sshDirectorySchema,
+  safeReplace: z.boolean().optional(),
+  source: z.object({ name: z.string(), localFile: z.boolean() }).optional(),
 });
 export type SshTarget = z.infer<typeof sshTargetSchema>;
 export const sshExecSchema = z.object({
@@ -111,8 +115,86 @@ export const sshExecResultSchema = sshReceiptSchema.extend({
   note: z.string().optional(),
 });
 export type SshExecResult = z.infer<typeof sshExecResultSchema>;
+
+const remotePath = z
+  .string()
+  .min(1)
+  .refine((s) => !s.includes('\0'))
+  .describe('Linux path, absolute or relative to the selected initial directory.');
+const cursor = z.int().nonnegative().optional().describe('Pass back the next cursor unchanged.');
+export const sshRemoteSchema = sshExecSchema.pick({ serverId: true, target: true });
+export const sshListFilesSchema = sshRemoteSchema.extend({ path: remotePath.default('.'), cursor });
+export const sshReadFileSchema = sshRemoteSchema.extend({ path: remotePath, cursor });
+export const sshUploadSchema = sshRemoteSchema
+  .extend({
+    path: remotePath.describe('Remote destination including the filename, or destination folder for a directory.'),
+    attachment_id: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('ID of the original attachment sent in this chat. Omit workspace.'),
+    workspace: z
+      .object({ workspaceId: z.string().min(1), path: z.string().min(1) })
+      .optional()
+      .describe('Alternative source inside the active workspace. Use a workspace-relative path.'),
+  })
+  .refine((input) => !!input.attachment_id !== !!input.workspace, {
+    message: 'Specify either attachment_id or workspace.',
+  });
+export type SshUpload = z.infer<typeof sshUploadSchema>;
+const filename = z
+  .string()
+  .min(1)
+  .refine((s) => s !== '.' && s !== '..' && !/[\\/\0]/.test(s));
+export const sshDownloadSchema = sshRemoteSchema.extend({
+  path: remotePath,
+  name: filename.optional().describe('Optional basename. Existing files are kept and duplicates get a number.'),
+  workspaceId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Omit for a new conversation file. Only for a requested write to the active development workspace.'),
+});
+export type SshDownload = z.infer<typeof sshDownloadSchema>;
+const remoteInfo = z.object({ size: z.number().nonnegative(), modifiedAt: z.number() });
+export const sshEntrySchema = remoteInfo.extend({ name: z.string(), directory: z.boolean(), link: z.boolean() });
+export type SshEntry = z.infer<typeof sshEntrySchema>;
+const page = remoteInfo.extend({ path: z.string(), next: z.int().nonnegative().nullable() });
+export const sshFilePageSchema = z.discriminatedUnion('kind', [
+  page.extend({ kind: z.literal('directory'), items: z.array(sshEntrySchema) }),
+  page.extend({ kind: z.literal('text'), text: z.string() }),
+  page.extend({ kind: z.literal('binary') }),
+]);
+export type SshFilePage = z.infer<typeof sshFilePageSchema>;
+export const sshFileProgressSchema = z.object({
+  path: z.string(),
+  local: z.string().optional(),
+  attachment_id: z.string().optional(),
+  current: z.string().optional(),
+  bytes: z.number().nonnegative(),
+  totalBytes: z.number().nonnegative().optional(),
+  mode: z.enum(SshWriteMode).optional(),
+  completed: z.number().int().nonnegative(),
+  skipped: z.array(z.string()).optional(),
+  cleanupPath: z.string().optional(),
+  incomplete: z.boolean().optional(),
+});
+export type SshFileProgress = z.infer<typeof sshFileProgressSchema>;
+const files = { file: sshFileProgressSchema, page: sshFilePageSchema.optional(), error: z.string().optional() };
+export const sshFileResultSchema = sshReceiptSchema.extend(files);
+export type SshFileResult = z.infer<typeof sshFileResultSchema>;
+const personal = z.object({ id: z.string().min(1), connectionId: z.string().min(1), path: remotePath });
+export const sshBrowseSchema = personal.extend({ cursor, directory: z.boolean() });
+export const sshPersonalTransferSchema = personal.extend({
+  conversationId: z.string().min(1).optional(),
+  kind: z.enum([SshActivityKind.Upload, SshActivityKind.Download]),
+  localPath: z.string().min(1),
+});
+export type SshPersonalTransfer = z.infer<typeof sshPersonalTransferSchema>;
 export const SSH_RECENT_CHARS = 128 * 1024;
 export const sshRecordSchema = sshActivitySchema.extend({
+  ...files,
+  file: sshFileProgressSchema.optional(),
   command: z.string(),
   directory: z.string(),
   output: z.string(),
