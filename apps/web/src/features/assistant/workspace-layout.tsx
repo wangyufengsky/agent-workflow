@@ -26,6 +26,8 @@ import { inboxQuery } from '../inbox/inbox.queries.ts';
 import { InboxCard } from '../inbox/inbox-card.tsx';
 import { MyPreview } from '../preview/my-preview.tsx';
 import { previewQuery } from '../preview/preview.queries.ts';
+import { CommandPanel } from '../ssh/command-panel.tsx';
+import { selectionQuery } from '../ssh/servers.queries.ts';
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
 import { AttemptLinks, AttemptView } from './browser-activity.tsx';
 import { BrowserSurface } from './browser-surface.tsx';
@@ -145,6 +147,8 @@ export function WorkspaceRail({ conversation: c }: Props) {
     !!c.workspace && view.tabs.some((t) => t.kind === 'terminal'),
   );
   const names = new Map(list.data?.map((t) => [t.id, t.title]));
+  const chosen = useQuery({ ...selectionQuery(c.id), enabled: view.tabs.some((t) => t.kind === 'server') });
+  for (const server of chosen.data?.items ?? []) names.set('server:' + server.id, server.name);
   const work = useQuery(collaborationsQuery(c.id));
   for (const item of work.data?.items ?? []) names.set(kindOf(item) + ':' + item.id, item.title);
   const tasks = useQuery({ ...tasksQuery(), enabled: view.tabs.some((t) => 'taskId' in t) });
@@ -208,6 +212,7 @@ export function WorkspaceRail({ conversation: c }: Props) {
           className={s.body}
           key={tabKey(tab)}
         >
+          {tab.kind === 'server' && <CommandPanel conversationId={c.id} serverId={tab.id} close={close} />}
           {tab.kind === 'start' && <WorkspaceStart c={c} tab={tab} names={names} />}
           {tab.kind === 'inbox' && <InboxPanel conversationId={c.id} />}
           {tab.kind === 'tasks' && <TaskPanel conversationId={c.id} />}

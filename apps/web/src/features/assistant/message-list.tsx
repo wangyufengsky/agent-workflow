@@ -34,6 +34,7 @@ import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { SentAttachments } from '../attachments/sent-attachments.tsx';
 import { Character } from '../companion/character.tsx';
 import { UsedSkills } from '../skills/used-skills.tsx';
+import { CommandGroup, commandGroups } from '../ssh/command-step.tsx';
 import { LatestButton } from '../stream/latest-button.tsx';
 import { thinkingSeconds } from '../stream/stream-items.ts';
 import { ThinkingBlock } from '../stream/thinking-block.tsx';
@@ -272,6 +273,7 @@ function workByMessage(entries: readonly TranscriptEntry[], items: Collaboration
 }
 
 type Rendered = {
+  remote: ReturnType<typeof commandGroups>;
   bundles: ReturnType<typeof fileBundles>['bundles'];
   peers: ReadonlyMap<string, SessionMessageDTO>;
   work: ReturnType<typeof workByMessage>;
@@ -362,6 +364,8 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
         entry.data.tool === MCP_ASSISTANT_TOOL_PREFIX + AssistantToolName.DelegateWork
       )
         return <DelegatedTool tool={entry.data.tool} result={result} busy={running} />;
+      const steps = ctx.remote.get(entry.seq);
+      if (steps) return steps.length ? <CommandGroup id={ctx.conversation.id} steps={steps} busy={running} /> : null;
       const todoSnapshot =
         entry.data.tool === 'todowrite' && result?.data.status === 'completed' ? ctx.todos.get(entry.seq) : undefined;
       if (todoSnapshot !== undefined) {
@@ -610,9 +614,11 @@ function Stream({
   const refreshingWork = summary.isRefetching;
   const work = useMemo(() => workByMessage(entries, items ?? []), [entries, items]);
   const { ordered, bundles } = useMemo(() => fileBundles(entries), [entries]);
+  const remote = useMemo(() => commandGroups(ordered, results), [ordered, results]);
   const ctx = useMemo<Rendered>(
     () => ({
       bundles,
+      remote,
       conversation,
       work,
       conditions,
@@ -632,6 +638,7 @@ function Stream({
     }),
     [
       bundles,
+      remote,
       conversation,
       work,
       conditions,

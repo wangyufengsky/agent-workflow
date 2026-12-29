@@ -4,14 +4,26 @@ import { PassThrough } from 'node:stream';
 export const TERMINAL_SCROLLBACK = 128 * 1024;
 export function terminalOutput() {
   let tail = '';
-  let ended = false;
-  const readers = new Set<PassThrough>();
+  const feed = outputFeed();
   return {
     get tail() {
       return tail;
     },
     write(chunk: string) {
       tail = (tail + chunk).slice(-TERMINAL_SCROLLBACK);
+      feed.write(chunk);
+    },
+    end: feed.end,
+    subscribe: () => feed.subscribe(tail),
+  };
+}
+
+/** 快照与后续数据使用同一条流，订阅时没有轮询间隙。 */
+export function outputFeed() {
+  let ended = false;
+  const readers = new Set<PassThrough>();
+  return {
+    write(chunk: string) {
       for (const reader of readers)
         if (!reader.write(chunk) && reader.writableLength > TERMINAL_SCROLLBACK) reader.destroy();
     },
@@ -20,9 +32,9 @@ export function terminalOutput() {
       for (const reader of readers) reader.end();
       readers.clear();
     },
-    subscribe() {
+    subscribe(snapshot: string) {
       const reader = new PassThrough();
-      if (tail) reader.write(tail);
+      if (snapshot) reader.write(snapshot);
       if (ended) reader.end();
       else {
         readers.add(reader);

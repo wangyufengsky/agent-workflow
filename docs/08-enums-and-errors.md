@@ -883,10 +883,12 @@ class AppError extends Error {
 
 ## SSH 服务器（62）
 
-`SshAuthKind` 为 `password / private_key / agent`，前两种的可选已保存秘密使用 `CredentialKind.SshSecret`（`ssh_secret`）。`SshDisconnect` 的 `user / lost / changed` 区分主动断开、失联和身份变化。`ssh.updated` 只带 `serverId`。
+`SshAuthKind` 为 `password / private_key / agent`，前两种的可选已保存秘密使用 `CredentialKind.SshSecret`（`ssh_secret`）。`SshDisconnect` 的 `user / lost / changed` 区分主动断开、失联和身份变化。`ssh.updated` 只带 `serverId`。`ssh.activity` 发送会话、目标和操作 ID、类型、阶段、时间和退出结果，不含命令与输出。`SshActivityKind` 的 `exec` 表示独立远程命令。[SshState](09-state-machines.md#ssh-运行期资源62) 区分停止中、确认中断和无回执。
 
 | 错误 | HTTP | 用户可采取的操作 |
 |---|---|---|
+| `SSH_TARGET_REQUIRED` | 403 | 需要在调用方对话中选择目标 |
+| `SSH_TARGET_CHANGED` | 409 | 原选择或原连接已经失效，重新核对和申请 |
 | `SSH_HOST_UNVERIFIED` | 409 | 核对主机、端口、算法、指纹和可选的旧指纹 |
 | `SSH_AUTHENTICATION_FAILED` | 403 | 核对账号、密码、私钥路径及口令 |
 | `SSH_AGENT_UNAVAILABLE` | 409 | 加载密钥、刷新或换认证方式 |

@@ -99,6 +99,8 @@ jobs:
       - run: pnpm exec playwright install --only-shell chromium ${{ runner.os == 'Linux' && '--with-deps' || '' }}
       - run: pnpm build
       # J21 browses a real PostgreSQL; without the image it skips (docs/07 §5).
+      - run: docker build -t aw-test-sshd:3.23 packages/server/test/fixtures/ssh
+        if: runner.os == 'Linux'
       - run: docker pull postgres:17.6
         if: runner.os == 'Linux'
       # J9 runs in the walkthrough job below.

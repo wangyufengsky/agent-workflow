@@ -439,3 +439,5 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 先用 `docker build -t aw-test-sshd:3.23 packages/server/test/fixtures/ssh` 准备临时 Linux OpenSSH 镜像，运行 `pnpm test:int connections.ssh.int.test`。每个用例单独生成凭据、主机密钥和回环端口，结束时移除容器。测试 Agent 只加载本轮生成的密钥。没有容器运行时的 CI 作业沿用 `AW_TEST_WITHOUT_DB_CONTAINERS=1` 分工。
 
 `pnpm build` 后执行 `pnpm exec playwright test ssh.electron --project electron`。设置 `AW_E2E_EXECUTABLE` 可直接验证打包产物。个人终端用例不请求模型。需要推理的用例只用核过免费且支持工具的模型，显式设置测试变量，见 [62 验收和环境记录](62/plan.md#实际验收记录)。
+
+`pnpm test:int commands.ssh.int` 和 `pnpm exec playwright test ssh-commands.browser --project browser` 以远端文件放行验证前后两段输出，核实双对话、断网、审批失效、后台及下一轮跟随。Linux CI 预建 SSH 镜像。桌面实模运行 `pnpm exec playwright test ssh-live.electron --project electron`，显式设置已核实免费的 `AW_OC_TEST_MODEL`。只在模型通过 SSH 读取后才要求它答出随机编号。不得把远程口令写入模型提示。

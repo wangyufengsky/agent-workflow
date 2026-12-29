@@ -10,6 +10,7 @@ import { browserFrameSchema, userTabStateSchema } from '../api/browser.ts';
 import { deliverySchema } from '../api/delivery.ts';
 import { inboxItemSchema } from '../api/inbox.ts';
 import { previewSchema } from '../api/previews.ts';
+import { sshActivitySchema } from '../api/ssh.ts';
 import { modelSlotsSchema, runtimeSchema } from '../api/system.ts';
 import { nodeSummarySchema, planSummarySchema, taskSummarySchema } from '../api/tasks.ts';
 
@@ -19,6 +20,7 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.SettingsUpdated),
     data: z.object({ keys: z.array(settingsSchema.keyof()) }),
   }),
+  z.object({ type: z.literal(ServerEventType.SshActivity), data: sshActivitySchema }),
   z.object({ type: z.literal(ServerEventType.SshUpdated), data: z.object({ serverId: z.string() }) }),
   z.object({ type: z.literal(ServerEventType.RuntimeUpdated), data: runtimeSchema }),
   z.object({ type: z.literal(ServerEventType.ModelSlotsUpdated), data: modelSlotsSchema }),
@@ -92,7 +94,10 @@ export const serverEventSchema = z.discriminatedUnion('type', [
     type: z.literal(ServerEventType.AssistantTranscript),
     data: z.object({ conversationId: z.string(), entries: z.array(transcriptEntrySchema) }),
   }),
-  z.object({ type: z.literal(ServerEventType.AssistantConfirmation), data: assistantConfirmationSchema }),
+  z.object({
+    type: z.literal(ServerEventType.AssistantConfirmation),
+    data: assistantConfirmationSchema.or(assistantConfirmationSchema.pick({ id: true, conversationId: true })),
+  }),
   z.object({
     type: z.literal(ServerEventType.AssistantNavigate),
     data: z.object({ conversationId: z.string(), target: assistantPageRefSchema }),

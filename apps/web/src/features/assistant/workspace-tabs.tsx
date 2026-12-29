@@ -33,6 +33,7 @@ export const tabIcon = {
   file: 'file',
   files: 'folder',
   context: 'gauge',
+  server: 'server',
   terminal: 'terminal',
   browser: 'browser',
   preview: 'browser',

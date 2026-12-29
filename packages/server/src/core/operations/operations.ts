@@ -17,6 +17,7 @@ import { parseInput } from '../http/errors.ts';
 /** 服务端持有的调用身份与临执行复核。不能通过模型入参或 HTTP 请求构造。 */
 export type OperationExecution = {
   ownerId?: string;
+  signal?: AbortSignal | undefined;
   /** 业务尝试一旦已排队，授权仍须复核，但有独立的停止与超时。 */
   revalidate(phase?: 'launch', requiredMode?: PermissionMode): Promise<void>;
 };

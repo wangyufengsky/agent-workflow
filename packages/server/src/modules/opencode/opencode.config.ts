@@ -43,6 +43,7 @@ import {
   type PermissionRule,
   readonlyBashRules,
   SessionAgent,
+  sshListServersOp,
 } from '@aw/shared';
 
 export const OPENCODE_CONTEXT_PATH = '/internal/context';
@@ -225,6 +226,7 @@ const skillPermission = (skills: SkillName[]) =>
     : { '*': 'deny' as const, ...Object.fromEntries(skills.map((skill) => [skill, 'allow' as const])) };
 
 const developmentReadMcp = [
+  assistantToolName(sshListServersOp.id),
   MCP_APP_TOOLS,
   MCP_APP_CALL,
   AssistantToolName.DelegateWork,

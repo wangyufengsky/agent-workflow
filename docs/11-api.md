@@ -1078,3 +1078,9 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 - `GET /ssh/servers` 返回配置、凭据是否存在、Agent 可用性、连接与使用情况。`POST /ssh/servers` 接收 `{id?,config,secret?,forgetSaved?}`，保存时才传需保留的秘密，`DELETE /ssh/servers/:id` 删除配置。
 - `POST /ssh/test` 接收 `{id?,config,secret?,trustedHost?}`，检查 Shell 和 SFTP 后释放。`POST /ssh/servers/:id/connect` 接收 `{secret?,remember?,trustedHost?}`。未核实的主机和指纹变化均在认证前中止，UI 核实后带上算法和指纹重试。`POST /ssh/servers/:id/disconnect` 结束整条连接。
 - `GET / POST /ssh/servers/:id/terminals` 列出或新建个人终端。在此路径下用 `PATCH /:terminalId` 更新标题或尺寸，`DELETE /:terminalId` 关闭，`POST /:terminalId/input` 有序写入按键。`GET /:terminalId/output` 经认证先读有界尾部再读实时流。输入和输出不进入 SSE 和会话历史。
+
+**会话选择和独立命令。** 以下会话路由均以 `/ssh/conversations/:conversationId` 为前缀。
+
+- `GET` 返回已选目标与近期活动摘要。`POST /servers/:serverId` 接收 `{selected,connectionId?}`，选择时校验当前连接，移除时结束本对话的使用。不会关闭个人终端。
+- `GET /servers/:serverId/output` 返回经认证的 NDJSON。`record` 恢复近期现场并更新状态，`output` 按操作 ID 追加两条流按到达顺序合并的文本。`POST /servers/:serverId/operations/:operationId/stop` 单独中止操作。`ssh.activity` 只通知状态，SSH 确认变更通过 `assistant.confirmation` 通知会话和卡片 ID，正文由原查询读取。
+- 主会话通过 `app_tools` 发现 `ssh` 组。`ssh_list_servers`（Read）只返回所选目标摘要。`ssh_exec`（Critical）接收 `{serverId,command,cwd?}`，返回实际目标、目录、操作 ID、退出码或信号、有界的 stdout 和 stderr 以及截断标记。独立通道无 PTY。操作通过 `app_call` 的会话身份执行，普通 HTTP 请求不能指定调用者。

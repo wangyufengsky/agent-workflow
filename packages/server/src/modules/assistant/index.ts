@@ -23,6 +23,7 @@ import {
   type GetAppStatusOutput,
   initGitOp,
   listDatabaseInvestigationsOp,
+  listSelectedSshOp,
   MCP_ASSISTANT_PATH,
   MCP_ASSISTANT_SERVER_NAME,
   McpToolName,
@@ -35,6 +36,8 @@ import {
   SEARCH_DESIGNS_DESCRIPTION,
   saveWorkbenchReportDraftOp,
   searchDesignsInputSchema,
+  selectSshServerOp,
+  stopSshActivityOp,
   USER_SKILL_DESCRIPTION,
   type UserSkillInput,
   updateSlideOp,
@@ -379,6 +382,17 @@ export function createAssistantModule(deps: AssistantModuleDeps) {
     registry,
     operations: [
       ...collaboration.operations,
+      implement(listSelectedSshOp, ({ conversationId }) => {
+        conversations.recordOf(conversationId);
+        return deps.ssh.conversations.list(conversationId);
+      }),
+      implement(selectSshServerOp, (input) => {
+        const c = conversations.recordOf(input.conversationId);
+        if (input.selected && (c.archived || jobFor(deps.db, c.id)))
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'Select a server in an active primary conversation');
+        return deps.ssh.conversations.select(input);
+      }),
+      implement(stopSshActivityOp, deps.ssh.conversations.stop),
       ...timerOperations(conversations.timers),
       ...workspaceTools.operations(conversations),
       ...sources.operations,

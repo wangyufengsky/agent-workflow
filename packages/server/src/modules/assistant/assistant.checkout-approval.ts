@@ -20,6 +20,7 @@ import {
   gitReviewTargetInputSchema,
   gitSwitchBranchOp,
   hasCodeSource,
+  isSshOperation,
   type OperationContract,
   OperationRisk,
   type PermissionMode,
@@ -229,7 +230,8 @@ export function createCheckoutApprovals(
     lifetime?: AbortSignal,
   ): OperationImpl {
     const source = hasCodeSource(impl.contract) || impl.contract.id === followUpKnowledgeOp.id;
-    if (!source && (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)))
+    const ssh = isSshOperation(impl.contract.id);
+    if (!ssh && !source && (impl.contract.risk === OperationRisk.Read || (!expected && !impl.contract.projectContext)))
       return impl;
     return {
       contract: impl.contract,
@@ -274,13 +276,17 @@ export function createCheckoutApprovals(
           if (phase !== 'launch') lifetime?.throwIfAborted();
           verify();
         };
-        if (source) await revalidate();
+        if (source || ssh) await revalidate();
         // 确认可能晚于申请，审查只继承实际启动时会话的档位，不采纳模型或旧确认卡的权限值。
         const input =
           impl.contract.id === startGitReviewOp.id
             ? { ...parsed, permissionMode: conversations.verifyOperation(id, impl.contract).permissionMode }
             : raw;
-        return impl.run(input, { ...(immediate && { ownerId: id }), revalidate });
+        return impl.run(input, {
+          ...((immediate || ssh) && { ownerId: id }),
+          ...(ssh && { signal: lifetime }),
+          revalidate,
+        });
       },
     };
   }

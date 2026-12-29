@@ -2,6 +2,7 @@ import {
   closeSshTerminalOp,
   listSshTerminalsOp,
   openSshTerminalOp,
+  type SshServerDTO,
   updateSshTerminalOp,
   writeSshTerminalOp,
 } from '@aw/shared';
@@ -17,20 +18,30 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
 import { TERMINAL_COPY as T } from '../../copy/terminal.ts';
+import { useUiStore } from '../../state/ui.store.ts';
 import { conversationsQuery } from '../assistant/assistant.queries.ts';
 import { titleOf } from '../assistant/conversation-menu.tsx';
 import { useComposerFiles } from '../assistant/conversation-references.tsx';
 import t from '../terminal/terminal.module.css';
 import { TerminalSurface } from '../terminal/terminal-surface.tsx';
 import s from './servers.module.css';
+import { setSelected } from './servers.queries.ts';
 
-function AttachSnippet({ file, close }: { file: File; close: () => void }) {
+export function AttachSnippet({ file, close, server }: { file?: File; server?: SshServerDTO; close: () => void }) {
   const navigate = useNavigate();
   const chats = useQuery(conversationsQuery);
-  const [selected, choose] = useState('');
-  const candidates = chats.data?.filter((c) => !c.archived);
+  const [selected, choose] = useState(() => useUiStore.getState().activeConversationId ?? '');
+  const candidates = chats.data?.filter((c) => !c.archived && (!server || !c.delegationParentId));
   const id = candidates?.find((c) => c.id === selected)?.id ?? candidates?.[0]?.id;
   const draft = useComposerFiles(id);
+  const chooseChat = useMutation({
+    mutationFn: async (id: string) => {
+      if (server) await setSelected(id, server, true);
+      if (file) draft.addFiles([file]);
+      close();
+      await navigate({ to: ROUTES.home, search: { conversation: id } });
+    },
+  });
   return (
     <Dialog
       open
@@ -41,15 +52,13 @@ function AttachSnippet({ file, close }: { file: File; close: () => void }) {
           <Button onClick={close}>{COMMON_COPY.cancel}</Button>
           <Button
             variant="primary"
-            disabled={!id || draft.full}
+            disabled={!id || (!!file && draft.full)}
+            pending={chooseChat.isPending}
             onClick={() => {
-              if (!id) return;
-              draft.addFiles([file]);
-              close();
-              void navigate({ to: ROUTES.home, search: { conversation: id } });
+              if (id) chooseChat.mutate(id);
             }}
           >
-            {C.attach}
+            {server ? C.attachToChat : C.attach}
           </Button>
         </>
       }
@@ -67,7 +76,8 @@ function AttachSnippet({ file, close }: { file: File; close: () => void }) {
       ) : (
         <p>{chats.isPending ? COMMON_COPY.loading : C.noChat}</p>
       )}
-      {draft.full && <p>{C.full}</p>}
+      {file && draft.full && <p>{C.full}</p>}
+      {chooseChat.error && <ErrorState error={chooseChat.error} />}
     </Dialog>
   );
 }

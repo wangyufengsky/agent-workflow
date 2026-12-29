@@ -12,7 +12,8 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { ConnectionDialog, ConnectServer } from './connection-dialog.tsx';
-import { PersonalTerminal } from './personal-terminal.tsx';
+import { ServerIdentity } from './identity.tsx';
+import { AttachSnippet, PersonalTerminal } from './personal-terminal.tsx';
 import s from './servers.module.css';
 import { serversQuery } from './servers.queries.ts';
 
@@ -25,22 +26,9 @@ function Usage({ server }: { server: SshServerDTO }) {
     </span>
   );
 }
-export function ServerIdentity({ server }: { server: SshServerDTO }) {
-  return (
-    <div className={s.identity}>
-      <div className={s.line}>
-        {server.environment && <span className={s.badge}>{server.environment}</span>}
-        <strong>{server.name}</strong>
-        <span className={s.status} data-connected={!!server.connectionId}>
-          {C.access(server)}
-        </span>
-      </div>
-      <span className="mono">{C.account(server)}</span>
-    </div>
-  );
-}
 function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () => void; removed: () => void }) {
   const client = useQueryClient();
+  const [attach, choose] = useState(false);
   const projects = useQuery(projectsQuery);
   const [confirm, request] = useState<'remove' | 'disconnect'>();
   const remove = confirm === 'remove';
@@ -59,6 +47,11 @@ function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () =
         <div className={s.actions}>
           <ServerIdentity server={item} />
           <div className={s.line}>
+            {item.connectionId && (
+              <Button size="sm" variant="primary" icon="message" onClick={() => choose(true)}>
+                {C.attachToChat}
+              </Button>
+            )}
             <Button size="sm" variant="ghost" icon="edit" onClick={edit}>
               {C.edit}
             </Button>
@@ -122,6 +115,7 @@ function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () =
           <PersonalTerminal key={item.connectionId} id={item.id} />
         </div>
       )}
+      {attach && item.connectionId && <AttachSnippet server={item} close={() => choose(false)} />}
       {confirm && (
         <Dialog
           open

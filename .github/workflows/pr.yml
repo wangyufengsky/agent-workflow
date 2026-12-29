@@ -76,6 +76,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm exec playwright install --only-shell chromium --with-deps
       - run: pnpm build
+      - run: docker build -t aw-test-sshd:3.23 packages/server/test/fixtures/ssh
       - run: docker pull postgres:17.6
       - run: pnpm e2e --grep-invert @walkthrough --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v4

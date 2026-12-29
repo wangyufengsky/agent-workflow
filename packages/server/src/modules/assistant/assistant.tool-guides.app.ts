@@ -33,6 +33,7 @@ import {
   recheckEnvironmentOp,
   resolveInboxOp,
   restartRuntimeOp,
+  sshAssistantContracts,
   teamCommitsOp,
   teamMemberOp,
   teamSummaryOp,
@@ -49,6 +50,12 @@ const TEAM_EVIDENCE =
   'Explain the counting period, filters and what each figure measures. Lines depend on coding style and AI assistance. Keep returned order and compare side by side. Never score or rank people.';
 
 export const APP_GUIDES: readonly GuideDefinition[] = [
+  {
+    name: 'ssh',
+    description: 'Work on the remote SSH servers selected in this conversation',
+    aliases: '远程 服务器 运维 Linux 执行命令 SSH 终端 远端 登录 检查 发布 部署 工作目录 目标机',
+    tools: sshAssistantContracts,
+  },
   {
     name: 'sessions',
     description: 'Start a child conversation or delegate an investigation',

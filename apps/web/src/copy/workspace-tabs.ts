@@ -1,4 +1,5 @@
 export const TABS_COPY = {
+  server: '服务器',
   toolbar: '对话工具',
   label: '工作台标签',
   all: '全部标签',
