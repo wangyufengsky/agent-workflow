@@ -1,0 +1,101 @@
+import { posix } from 'node:path';
+import { AppError, ATTACHMENT_READ_MAX_CHARS, ErrorCode, type SshFilePage } from '@aw/shared';
+import type { Callback, FileEntryWithStats, SFTPWrapper, Stats } from 'ssh2';
+import { utf8Page } from '../attachments/index.ts';
+import { disconnected, type SshConnection } from './ssh.client.ts';
+
+export const sftpUnavailable = () =>
+  new AppError(ErrorCode.SshSftpUnavailable, 'SFTP is unavailable. Shell access is independent.');
+export const fileProblem = (message: string) => new AppError(ErrorCode.SshFileFailed, message);
+export const request = <T>(start: (cb: (err: Error | undefined, result: T) => void) => void) =>
+  new Promise<T>((ok, fail) => start((err, result) => (err ? fail(err) : ok(result))));
+export const ack = (start: (cb: Callback) => void) =>
+  new Promise<void>((ok, fail) => start((err) => (err ? fail(err) : ok())));
+
+export async function withSftp<T>(connection: SshConnection, run: (sftp: SFTPWrapper) => Promise<T>) {
+  if (!connection.active) throw disconnected();
+  if (!connection.sftp) throw sftpUnavailable();
+  const session = await request<SFTPWrapper>((cb) => connection.client.sftp(cb));
+  try {
+    return await run(session);
+  } finally {
+    session.end();
+  }
+}
+
+export const remotePath = (dir: string, path: string) => (posix.isAbsolute(path) ? path : posix.join(dir || '.', path));
+export const remoteReal = (s: SFTPWrapper, path: string) => request<string>((cb) => s.realpath(path, cb));
+export const remoteStat = (s: SFTPWrapper, path: string) => request<Stats>((cb) => s.stat(path, cb));
+export async function existing(s: SFTPWrapper, path: string) {
+  try {
+    return await request<Stats>((cb) => s.lstat(path, cb));
+  } catch (e) {
+    if (e instanceof Error && 'code' in e && e.code === 2) return undefined;
+    throw e;
+  }
+}
+export const openRemote = (s: SFTPWrapper, path: string) => request<Buffer>((cb) => s.open(path, 'r', cb));
+export const closeRemote = (s: SFTPWrapper, h: Buffer) => ack((cb) => s.close(h, cb));
+export const readRemote = (s: SFTPWrapper, h: Buffer, buf: Buffer, len: number, position: number) =>
+  request<number>((cb) => s.read(h, buf, 0, len, position, cb));
+export const remoteEntries = (s: SFTPWrapper, path: string) =>
+  request<FileEntryWithStats[]>((cb) => s.readdir(path, cb));
+
+const info = (attrs: Stats) => ({ size: attrs.size, modifiedAt: attrs.mtime * 1000 });
+const PAGE = 100;
+export async function browse(
+  s: SFTPWrapper,
+  path: string,
+  directory: boolean,
+  cursor = 0,
+  signal?: AbortSignal,
+): Promise<SshFilePage> {
+  if (!posix.isAbsolute(path)) path = posix.join(await remoteReal(s, '.'), path);
+  const attrs = await remoteStat(s, path);
+  const base = { path, ...info(attrs) };
+  signal?.throwIfAborted();
+  if (directory) {
+    if (!attrs.isDirectory()) throw fileProblem('Expected a remote directory');
+    const all = await remoteEntries(s, path);
+    const entries = all
+      .sort(
+        (a, b) => Number(b.attrs.isDirectory()) - Number(a.attrs.isDirectory()) || a.filename.localeCompare(b.filename),
+      )
+      .slice(cursor, cursor + PAGE);
+    const items = await Promise.all(
+      entries.map(async ({ filename: name, attrs }) => {
+        const link = attrs.isSymbolicLink();
+        const target = link ? await remoteStat(s, posix.join(path, name)).catch(() => attrs) : attrs;
+        return { name, directory: target.isDirectory(), link, ...info(target) };
+      }),
+    );
+    return {
+      ...base,
+      kind: 'directory',
+      items,
+      next: cursor + items.length < all.length ? cursor + items.length : null,
+    };
+  }
+  if (!attrs.isFile()) throw fileProblem('Expected a regular remote file');
+  if (cursor > attrs.size) throw fileProblem('Invalid byte cursor. Read again from the beginning.');
+  const bytes = Buffer.alloc(Math.min(ATTACHMENT_READ_MAX_CHARS, attrs.size - cursor));
+  const handle = await openRemote(s, path);
+  try {
+    for (let at = 0; at < bytes.length; ) {
+      signal?.throwIfAborted();
+      const n = await readRemote(s, handle, bytes.subarray(at), bytes.length - at, cursor + at);
+      if (!n) throw fileProblem('The file changed during the read.');
+      at += n;
+    }
+  } finally {
+    await closeRemote(s, handle);
+  }
+  try {
+    const { text, next_cursor: next } = utf8Page(bytes, cursor, attrs.size);
+    return { ...base, kind: 'text', text, next };
+  } catch (e) {
+    if (e instanceof AppError && e.code === ErrorCode.AttachmentInvalidType)
+      return { ...base, kind: 'binary', next: null };
+    throw e;
+  }
+}

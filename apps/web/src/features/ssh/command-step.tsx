@@ -1,14 +1,21 @@
 import {
   type AssistantConfirmationDTO,
   assistantToolName,
+  SshActivityKind as Kind,
   MCP_ASSISTANT_TOOL_PREFIX,
   needsConfirmationOutputSchema,
   type SshReceipt,
   SshState,
   sshActive,
+  sshDownloadOp,
   sshExecOp,
   sshExecResultSchema,
+  sshFileResultSchema,
+  sshListFilesOp,
+  sshReadFileOp,
+  sshReceiptSchema,
   sshTargetSchema,
+  sshUploadOp,
   type TranscriptEntry,
   TranscriptEntryKind,
 } from '@aw/shared';
@@ -18,13 +25,25 @@ import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
-
-import { showServer } from '../assistant/workspace-state.ts';
+import { serverPanel, showServer } from '../assistant/workspace-state.ts';
 import s from './command.module.css';
 import { selectionQuery } from './servers.queries.ts';
+import { FileSummary } from './transfer.tsx';
 
 type ToolResult = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.ToolResult }>;
-function Inspect({ id, serverId, name }: { id: string; serverId: string; name: string }) {
+function Inspect({
+  id,
+  serverId,
+  name,
+  kind,
+  operationId,
+}: {
+  id: string;
+  serverId: string;
+  name: string;
+  kind?: Kind | undefined;
+  operationId?: string | undefined;
+}) {
   const navigate = useNavigate();
   return (
     <Button
@@ -32,7 +51,7 @@ function Inspect({ id, serverId, name }: { id: string; serverId: string; name: s
       variant="ghost"
       onClick={(e) => {
         e.preventDefault();
-        showServer(id, serverId, name);
+        showServer(id, serverId, name, kind ? serverPanel(kind) : undefined, operationId);
         if (window.location.pathname !== ROUTES.home) void navigate({ to: ROUTES.home, search: { conversation: id } });
       }}
     >
@@ -58,13 +77,34 @@ export function CommandProposal({ confirmation }: { confirmation: AssistantConfi
   const { data } = useQuery(selectionQuery(id));
   const server = data?.items.find((item) => item.id === input.serverId);
   const target = sshTargetSchema.parse(input.target);
+  const kind = operations.get(MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(confirmation.operationId));
+  const receipt = confirmation.result?.ok ? sshReceiptSchema.safeParse(confirmation.result.output).data : undefined;
   return (
     <>
       <Target target={target} command={input.command} />
+      {typeof input.path === 'string' && (
+        <div className={s.summary}>
+          {target.source ? (
+            <>
+              <span>{target.source.localFile ? C.sourceNow : input.workspace ? C.fromWorkspace : C.sourceSaved}</span>
+              <span className="mono">
+                {target.source.name} → {input.path}
+              </span>
+              <strong>{target.safeReplace === false ? C.direct : C.replace}</strong>
+            </>
+          ) : (
+            <span className="mono">
+              {input.path} → {input.workspaceId ? C.toWorkspace : C.toChat}
+            </span>
+          )}
+        </div>
+      )}
       {confirmation.status === 'pending' && data && target.connectionId !== server?.connectionId && (
         <p role="status">{C.stale}</p>
       )}
-      {server && <Inspect id={id} serverId={server.id} name={target.name} />}
+      {server && (
+        <Inspect id={id} serverId={server.id} name={target.name} kind={kind} operationId={receipt?.operationId} />
+      )}
     </>
   );
 }
@@ -73,9 +113,16 @@ type CommandCall = Extract<TranscriptEntry, { kind: typeof TranscriptEntryKind.T
 type Step = {
   call: CommandCall;
   result: ToolResult | undefined;
-  receipt: ReturnType<typeof sshExecResultSchema.parse> | undefined;
+  kind: Kind;
+  receipt: ReturnType<typeof sshExecResultSchema.parse> | ReturnType<typeof sshFileResultSchema.parse> | undefined;
 };
-const operation = MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshExecOp.id);
+const operations = new Map<string, Kind>([
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshExecOp.id), Kind.Exec],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshListFilesOp.id), Kind.List],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshReadFileOp.id), Kind.Read],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshUploadOp.id), Kind.Upload],
+  [MCP_ASSISTANT_TOOL_PREFIX + assistantToolName(sshDownloadOp.id), Kind.Download],
+]);
 function readResult(result?: ToolResult) {
   if (result?.data.status !== 'completed' || !result.data.output) return;
   try {
@@ -91,11 +138,8 @@ export function commandGroups(entries: readonly TranscriptEntry[], results: Read
   let last: Step[] | undefined;
   for (const entry of entries) {
     if (entry.kind === TranscriptEntryKind.ToolResult) continue;
-    if (
-      entry.kind !== TranscriptEntryKind.ToolCall ||
-      entry.data.tool !== operation ||
-      typeof entry.data.input.serverId !== 'string'
-    ) {
+    const kind = entry.kind === TranscriptEntryKind.ToolCall ? operations.get(entry.data.tool) : undefined;
+    if (entry.kind !== TranscriptEntryKind.ToolCall || !kind || typeof entry.data.input.serverId !== 'string') {
       last = undefined;
       continue;
     }
@@ -105,7 +149,12 @@ export function commandGroups(entries: readonly TranscriptEntry[], results: Read
       last = undefined;
       continue;
     }
-    const step = { call: entry, result, receipt: sshExecResultSchema.safeParse(output).data };
+    const step = {
+      kind,
+      call: entry,
+      result,
+      receipt: (kind === Kind.Exec ? sshExecResultSchema : sshFileResultSchema).safeParse(output).data,
+    };
     if (last && last[0]?.call.data.input.serverId === entry.data.input.serverId) {
       last.push(step);
       groups.set(entry.seq, []);
@@ -123,7 +172,9 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
   if (!latest) return null;
   const serverId = latest.call.data.input.serverId;
   const server = data?.items.find((s) => s.id === serverId);
-  const active = data?.activities.find((a) => a.serverId === serverId && sshActive(a.state));
+  const active = data?.activities.find(
+    (a) => a.serverId === serverId && !a.manual && a.kind === latest.kind && sshActive(a.state),
+  );
   const r = latest.receipt;
   const state = r?.state ?? (latest.result ? SshState.Failed : busy ? active?.state : SshState.Stopped);
   return (
@@ -131,14 +182,22 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
       <summary>
         <Icon name="server" size="sm" />
         <strong>
-          {r?.server.name ?? server?.name ?? C.title} · {C.command}
+          {r?.server.name ?? server?.name ?? C.title} · {C.action[latest.kind]}
           {steps.length > 1 && C.steps(steps.length)}
         </strong>
         <small className={s.result}>{r ? C.receipt(r) : state ? C.state[state] : C.sending}</small>
-        {server && <Inspect id={id} serverId={server.id} name={server.name} />}
+        {server && (
+          <Inspect
+            id={id}
+            serverId={server.id}
+            name={server.name}
+            kind={latest.kind}
+            operationId={r?.operationId ?? active?.operationId}
+          />
+        )}
       </summary>
       {steps.map(({ call, result, receipt }) => {
-        const { command, cwd } = call.data.input;
+        const { command, cwd, path } = call.data.input;
         const target =
           receipt?.server ??
           (server && { ...server, directory: typeof cwd === 'string' ? cwd : server.initialDirectory });
@@ -150,10 +209,17 @@ export function CommandGroup({ id, steps, busy }: { id: string; steps: Step[]; b
               typeof command === 'string' && <pre className={s.input}>{command}</pre>
             )}
             {receipt && <small>{C.receipt(receipt)}</small>}
-            {receipt?.truncated && <small>{C.recent}</small>}
+            {receipt && 'file' in receipt ? (
+              <FileSummary file={receipt.file} kind={receipt.kind} />
+            ) : typeof path === 'string' ? (
+              <div className="mono">{path}</div>
+            ) : null}
+            {receipt && 'truncated' in receipt && receipt.truncated && <small>{C.recent}</small>}
             <pre className={s.output}>
               {receipt
-                ? [receipt.stdout, receipt.stderr].filter(Boolean).join('\n')
+                ? 'file' in receipt
+                  ? (receipt.error ?? (receipt.page?.kind === 'text' ? receipt.page.text : null))
+                  : [receipt.stdout, receipt.stderr].filter(Boolean).join('\n')
                 : result?.data.status === 'error'
                   ? result.data.error
                   : result?.data.output}

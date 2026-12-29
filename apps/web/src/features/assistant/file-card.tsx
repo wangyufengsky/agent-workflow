@@ -57,7 +57,7 @@ export function FileCards({ conversation, files }: { conversation: Conversation;
 
 function FileCard({
   conversation: { id, projectId },
-  data: { path, excel, updated, lost },
+  data: { path, excel, updated, lost, remote },
 }: {
   conversation: Conversation;
   data: Output['data'];
@@ -111,6 +111,11 @@ function FileCard({
         {file && <QuoteButton citation={{ kind: 'file', root: generated, path }} />}
       </div>
       {excel && <ExcelRunDetails excel={excel} projectId={projectId} />}
+      {remote && (
+        <span className={`${cards.eyebrow} ellipsis`} title={remote.path}>
+          {remote.name} · {remote.path}
+        </span>
+      )}
       {lost && lost.length > 0 && <p className="hint">{C.file.lost(lost)}</p>}
       <div className={`${cards.actions} ${cards.fileActions}`}>
         <Button size="sm" variant="primary" disabled={!file} onClick={open}>

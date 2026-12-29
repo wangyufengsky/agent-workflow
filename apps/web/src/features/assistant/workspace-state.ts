@@ -8,6 +8,8 @@ import {
   getWorkspaceDiffOp,
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
+  SshActivityKind,
+  sshTransfer,
   type WorkReference,
   type WorkspaceDiffSide,
   type WorkspaceReference,
@@ -20,12 +22,13 @@ import { callOperation } from '../../api/client.ts';
 import type { NodeTab } from '../task-detail/node-tab.ts';
 import { type FileRoot, parents, type RepositoryRoot, rootKey, treeKey } from './file-scope.ts';
 
+export type ServerPanel = 'terminal' | 'files' | 'transfers';
 type Panel = 'context' | 'files' | 'changes' | 'browser' | 'tools' | 'terminal' | 'tasks' | 'inbox' | 'collaboration';
 type Position = { line: number; column: number };
 type Location = { left: number; top: number; selection?: [number, number] };
 export type WorkspaceTab = (
   | { kind: Exclude<Panel, 'terminal' | 'browser'> }
-  | { kind: 'server'; id: string; title?: string | undefined; panel: 'terminal' }
+  | { kind: 'server'; id: string; title?: string | undefined; panel: ServerPanel; operationId?: string | undefined }
   | { kind: 'start'; id: string; input?: string }
   | { kind: 'terminal'; id?: string; font?: number; selectRunning?: boolean }
   | { kind: 'browser'; id?: string }
@@ -247,13 +250,27 @@ export function openPanel(id: string, panel: Panel | null) {
 export function draftServers(id: string) {
   return viewOf(id).sshDraft ?? [];
 }
-export function showServer(id: string, serverId: string, title?: string) {
-  openWorkspaceTab(id, { kind: 'server', id: serverId, title, panel: 'terminal' });
+
+export function serverPanel(kind: SshActivityKind): ServerPanel {
+  if (sshTransfer(kind)) return 'transfers';
+  if (kind === SshActivityKind.List || kind === SshActivityKind.Read) return 'files';
+  return 'terminal';
 }
-export function followServer(id: string, serverId: string, title?: string) {
+export function showServer(id: string, serverId: string, title?: string, panel?: ServerPanel, operationId?: string) {
+  const saved = viewOf(id).tabs.find((t) => t.kind === 'server' && t.id === serverId);
+  if (!panel && saved?.kind === 'server') return openWorkspaceTab(id, { ...saved, title });
+  openWorkspaceTab(id, { kind: 'server', id: serverId, title, panel: panel ?? 'terminal', operationId });
+}
+export function followServer(
+  id: string,
+  serverId: string,
+  title: string | undefined,
+  kind: SshActivityKind,
+  operationId: string,
+) {
   if (viewOf(id).followed) return;
   updateWorkbench(id, { followed: true });
-  showServer(id, serverId, title);
+  showServer(id, serverId, title, serverPanel(kind), operationId);
 }
 export function followBrowser(id: string, tabId: string) {
   const view = viewOf(id);

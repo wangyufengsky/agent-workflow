@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import {
   AppError,
   ASSISTANT_DIR,
@@ -9,21 +9,16 @@ import {
   LOCAL_EXCEL_DIR,
   LOCAL_EXCEL_PREFIX,
 } from '@aw/shared';
+import { newOutputPath, insideDir as within } from '../../core/output-path.ts';
 import { type OpencodeEvent, type OpencodeEventType, ToolCallStatus } from '../opencode/index.ts';
 
 const FILE_WRITING_TOOLS: ReadonlySet<string> = new Set(['write', 'edit']);
 const isLocalExcel = (path: string) => path.startsWith(LOCAL_EXCEL_PREFIX);
-const insidePath = (path: string) => !path.startsWith('..') && !isAbsolute(path);
 
 export type OutputWatch = {
   existed(path: string): boolean;
   changes(): { path: string }[];
 };
-
-/** 路径由模型或用户提供，访问已有文件和新建文件都要核实真实目录。 */
-function within(dir: string, real: string) {
-  return insidePath(relative(dir, real));
-}
 
 function listFiles(dir: string, prefix: string): AssistantFileDTO[] {
   if (!existsSync(dir) || !within(dir, realpathSync(dir))) return [];
@@ -116,25 +111,7 @@ export function createConversationFiles(dataDir: string, requireConversation: (i
       requireConversation(id);
       const dir = local ? localDir(id) : filesDir(id);
       if (local) mkdirSync(dir, { recursive: true });
-      const wanted = resolve(dir, path);
-      const outside = () =>
-        new AppError(ErrorCode.ValidationFailed, `${path} is outside this conversation's files directory`, {
-          issues: [{ path: ['file'], message: 'a path inside the files directory, such as report.docx' }],
-        });
-      const inside = relative(dir, wanted);
-      if (inside === '' || !insidePath(inside) || isLocalExcel(inside.replaceAll('\\', '/'))) throw outside();
-      // 先验证最接近目标的已有目录，再创建缺少的子目录。
-      let existing = dirname(wanted);
-      while (!existsSync(existing)) existing = dirname(existing);
-      if (!within(dir, realpathSync(existing))) throw outside();
-      mkdirSync(dirname(wanted), { recursive: true });
-      const extension = extname(wanted);
-      const stem = wanted.slice(0, wanted.length - extension.length);
-      let absolutePath = wanted;
-      // 无目标的符号链接也占用名称，不能被后续写入覆盖。
-      for (let n = 2; lstatSync(absolutePath, { throwIfNoEntry: false }) !== undefined; n++) {
-        absolutePath = `${stem} (${n})${extension}`;
-      }
+      const absolutePath = newOutputPath(dir, path);
       return { path: (local ? LOCAL_EXCEL_PREFIX : '') + relative(dir, absolutePath), absolutePath };
     },
   };

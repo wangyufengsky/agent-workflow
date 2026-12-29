@@ -8,6 +8,7 @@ import {
   SshState,
   sshActive,
   sshActivitySchema,
+  sshTransfer,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
@@ -18,15 +19,17 @@ const encode = (frame: SshFrame) => JSON.stringify(frame) + '\n';
 const snapshot = (record: SshRecord) => encode({ type: 'record', record });
 
 /** 每个已选目标一份近期现场。全局只发定位信息与状态，命令和输出走按需订阅。 */
-export function selection(ref: SshRef, { clock, unit }: ActivityDeps) {
+export function selection(ref: SshRef, { clock, unit }: ActivityDeps, personal = false) {
   const feed = outputFeed();
   const recent: SshRecord[] = [];
   const active = new Map<string, AbortController>();
   function publish(record: SshRecord) {
     feed.write(snapshot(record));
-    unit.publish({ type: ServerEventType.SshActivity, data: sshActivitySchema.parse(record) });
+    if (!personal && !record.manual)
+      unit.publish({ type: ServerEventType.SshActivity, data: sshActivitySchema.parse(record) });
+    if (sshTransfer(record.kind)) unit.publish({ type: ServerEventType.SshUpdated, data: { serverId: ref.serverId } });
   }
-  function start(input: Pick<SshRecord, 'kind' | 'command' | 'directory'>, parent?: AbortSignal) {
+  function start(input: Pick<SshRecord, 'kind' | 'command' | 'directory' | 'file' | 'manual'>, parent?: AbortSignal) {
     parent?.throwIfAborted();
     const controller = new AbortController();
     const operationId = randomUUID();
@@ -59,7 +62,17 @@ export function selection(ref: SshRef, { clock, unit }: ActivityDeps) {
       if (first !== -1) recent.splice(first, 1);
     }
     publish(record);
+    let last = 0;
     return {
+      record,
+      // 按写入回执更新字节数。首帧与最终帧总是即时发送。
+      progress(force = false) {
+        const now = clock.now();
+        if (force || now - last >= 80) {
+          last = now;
+          feed.write(snapshot(record));
+        }
+      },
       signal: controller.signal,
       output(text: string) {
         if (!text || !active.has(operationId)) return;
@@ -90,3 +103,4 @@ export function selection(ref: SshRef, { clock, unit }: ActivityDeps) {
   };
 }
 export type Selection = ReturnType<typeof selection>;
+export type SshAction = ReturnType<Selection['start']>;

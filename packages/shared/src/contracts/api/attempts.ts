@@ -150,6 +150,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
       updated: z.literal(true).optional(),
       lost: z.array(officeLossSchema).optional(),
       excel: excelReceiptSchema.optional(),
+      remote: z.object({ serverId: z.string(), name: z.string(), path: z.string() }).optional(),
     }),
   }),
   z.object({

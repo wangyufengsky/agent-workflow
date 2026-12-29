@@ -20,6 +20,7 @@ import {
   permissionResponseSchema,
   resolveInboxOp,
   saveWorkbenchReportDraftOp,
+  sshDownloadOp,
   startGitReviewOp,
 } from '@aw/shared';
 
@@ -52,6 +53,8 @@ function requestsNewGrant(operationId: string, input: Record<string, unknown>): 
 }
 
 export function assistantOperationPolicy(contract: OperationContract, input: Record<string, unknown>) {
+  if (contract.id === sshDownloadOp.id && input.workspaceId !== undefined)
+    return { risk: OperationRisk.Critical, requiresGrant: false };
   if (contract.id === delegateConversationOp.id) {
     if (input.allowWrite === false) return { risk: OperationRisk.Read, requiresGrant: false };
     const source = delegationCallSchema.shape.delegationSource.parse(input.delegationSource);

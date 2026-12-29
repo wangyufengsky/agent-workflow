@@ -403,7 +403,14 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   credentials.service.onUnlock(async () => {
     if (waitingForHeaderUnlock) await startHostedRuntime();
   });
-  const ssh = createSshModule({ env, db: database.db, credentials: credentials.service, unit, clock });
+  const ssh = createSshModule({
+    files: (): import('./modules/ssh/index.ts').SshFileAccess => assistant.service.sshFiles,
+    env,
+    db: database.db,
+    credentials: credentials.service,
+    unit,
+    clock,
+  });
   const databases = createDatabasesModule({
     env,
     db: database.db,

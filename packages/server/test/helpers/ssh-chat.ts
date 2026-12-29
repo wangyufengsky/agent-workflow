@@ -35,7 +35,7 @@ export async function sshChat(
   const select = (selected: boolean, conversationId = id) =>
     t.call(selectSshServerOp, { conversationId, serverId, selected });
   expect((await select(true)).body.items).toMatchObject([{ id: serverId }]);
-  const ask = async (behavior: ReturnType<typeof script>, conversationId = id) => {
+  const ask = async (behavior: ReturnType<typeof script>, conversationId = id, attachmentIds?: string[]) => {
     const index = t.fake.toolCalls.length;
     t.fake.enqueue(behavior);
     expect(
@@ -43,6 +43,7 @@ export async function sshChat(
         await t.call(sendAssistantMessageOp, {
           id: conversationId,
           text: '检查发布',
+          ...(attachmentIds && { attachmentIds }),
           context: { page: AssistantPage.Home, params: {} },
         })
       ).status,

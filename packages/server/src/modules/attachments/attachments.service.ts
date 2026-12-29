@@ -424,6 +424,7 @@ export function createAttachmentsService({
     cleanup,
 
     get: require,
+    modelReadable,
     detail(id: string) {
       const attachment = require(id);
       return attachment.source === AttachmentSource.LocalFile

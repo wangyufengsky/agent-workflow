@@ -62,7 +62,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
         !useUiStore.getState().assistantOpen
       ) {
         const server = qc.getQueryData<SshSelection>(key)?.items.find((s) => s.id === serverId);
-        followServer(conversationId, serverId, server?.name);
+        followServer(conversationId, serverId, server?.name, event.data.kind, event.data.operationId);
       }
       return refreshServerQueries(qc, key);
     }
