@@ -1070,3 +1070,11 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 `DevelopmentAgentDTO.builtinSkillNames?: string[]` 由服务端按角色可见的业务工具推导，适用于内置角色和自定义角色。缺少该字段的旧响应仍可显示目录。与 `skills/catalog` 中的助手可用项取交集，只用于显示。实际发送、目录查询和调用仍各自校验身份与范围。切换角色后不可用的手选条目在写消息前返回 409，原草稿可以修改。
 
 委派子会话在列表和详情中都按原委派范围裁剪 `agent.builtinSkillNames`，委派结束后仍然有效。主会话的同名角色不受影响。
+
+## SSH 服务器工作台（62）
+
+个人操作仅供经过认证的 UI 使用，参见 [SSH 契约](../packages/shared/src/operations/ssh.ts)。以下路径相对 `/api/v1`。
+
+- `GET /ssh/servers` 返回配置、凭据是否存在、Agent 可用性、连接与使用情况。`POST /ssh/servers` 接收 `{id?,config,secret?,forgetSaved?}`，保存时才传需保留的秘密，`DELETE /ssh/servers/:id` 删除配置。
+- `POST /ssh/test` 接收 `{id?,config,secret?,trustedHost?}`，检查 Shell 和 SFTP 后释放。`POST /ssh/servers/:id/connect` 接收 `{secret?,remember?,trustedHost?}`。未核实的主机和指纹变化均在认证前中止，UI 核实后带上算法和指纹重试。`POST /ssh/servers/:id/disconnect` 结束整条连接。
+- `GET / POST /ssh/servers/:id/terminals` 列出或新建个人终端。在此路径下用 `PATCH /:terminalId` 更新标题或尺寸，`DELETE /:terminalId` 关闭，`POST /:terminalId/input` 有序写入按键。`GET /:terminalId/output` 经认证先读有界尾部再读实时流。输入和输出不进入 SSE 和会话历史。

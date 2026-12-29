@@ -270,6 +270,10 @@ export function AppShell() {
           <Icon name="browser" />
           {WORKBENCH_COPY.browser}
         </button>
+        <Link to={ROUTES.servers} className="nav-item" onClick={visit}>
+          <Icon name="server" />
+          {C.servers}
+        </Link>
         <button type="button" className="nav-item" aria-expanded={more} onClick={() => setMore(!more)}>
           <Icon name="more" />
           {C.more}

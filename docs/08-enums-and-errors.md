@@ -880,3 +880,16 @@ class AppError extends Error {
 - 主会话内置方法对当前角色不可见时，手选发送返回 `SKILL_ASSISTANT_DISABLED`（409），不会先写用户消息或启动回合。模型按名称探查无权使用的方法仍返回 `MCP_TOOL_NOT_ALLOWED`。
 
 - 子树合回预检的 `blocked` 是这次检查的原因。占用、越权、目标失效、冲突和已应用分别为 `busy`、`scope`、`unavailable`、`conflict`、`present`。追问等待由现有回合与委派结果推导。业务错误继续使用 `ASSISTANT_WORKSPACE_BUSY`、`ASSISTANT_DELEGATION_SCOPE`、`ASSISTANT_WORKSPACE_UNAVAILABLE` 和 `ASSISTANT_PEER_TURN_LIMIT` 等。
+
+## SSH 服务器（62）
+
+`SshAuthKind` 为 `password / private_key / agent`，前两种的可选已保存秘密使用 `CredentialKind.SshSecret`（`ssh_secret`）。`SshDisconnect` 的 `user / lost / changed` 区分主动断开、失联和身份变化。`ssh.updated` 只带 `serverId`。
+
+| 错误 | HTTP | 用户可采取的操作 |
+|---|---|---|
+| `SSH_HOST_UNVERIFIED` | 409 | 核对主机、端口、算法、指纹和可选的旧指纹 |
+| `SSH_AUTHENTICATION_FAILED` | 403 | 核对账号、密码、私钥路径及口令 |
+| `SSH_AGENT_UNAVAILABLE` | 409 | 加载密钥、刷新或换认证方式 |
+| `SSH_CONNECTION_FAILED` | 502 | 核对服务器地址和网络 |
+| `SSH_DISCONNECTED` | 409 | 重新连接 |
+| `SSH_TERMINAL_FAILED` | 409 | 检查服务器能否分配交互终端 |

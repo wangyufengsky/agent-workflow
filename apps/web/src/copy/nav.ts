@@ -32,6 +32,7 @@ export const NAV_COPY = {
   git: 'Git',
   workflows: '流程',
   roles: '角色',
+  servers: '服务器',
   databases: '数据库',
   tools: 'MCP 工具',
   runtime: '运行环境',

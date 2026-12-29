@@ -29,6 +29,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: 'git', route: ROUTES.git, label: NAV_COPY.git, icon: 'git', more: true },
   { id: 'workflows', route: ROUTES.workflows, label: NAV_COPY.workflows, icon: 'flow', more: true },
   { id: 'roles', route: ROUTES.roles, label: NAV_COPY.roles, icon: 'users', more: true },
+  { id: 'servers', route: ROUTES.servers, label: NAV_COPY.servers, icon: 'server' },
   { id: 'databases', route: ROUTES.databases, label: NAV_COPY.databases, icon: 'db', more: true },
   { id: 'tools', route: ROUTES.tools, label: NAV_COPY.tools, icon: 'tool', more: true },
   { id: 'runtime', route: ROUTES.runtime, label: NAV_COPY.runtime, icon: 'server', more: true },

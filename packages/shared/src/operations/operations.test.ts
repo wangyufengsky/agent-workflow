@@ -7,6 +7,7 @@ import {
   setStartupEnvironmentOp,
   updateManagedMcpServerOp,
   writeAssistantTerminalOp,
+  writeSshTerminalOp,
 } from './index.ts';
 
 /** Input field names that carry a secret (D28): they must never reach the assistant's tool schema. */
@@ -21,7 +22,7 @@ describe('操作清单的标注（M5-10）', () => {
         .filter(
           (field) =>
             SECRET_FIELD.test(field) ||
-            (op.id === writeAssistantTerminalOp.id && field === 'data') ||
+            ((op.id === writeAssistantTerminalOp.id || op.id === writeSshTerminalOp.id) && field === 'data') ||
             ((op.id === setStartupEnvironmentOp.id || op.id === setOpencodeHeadersOp.id) && field === 'items') ||
             ((op.id === createManagedMcpServerOp.id || op.id === updateManagedMcpServerOp.id) &&
               (field === 'env' || field === 'headers')),
@@ -74,6 +75,13 @@ describe('操作清单的标注（M5-10）', () => {
         'roles.delete',
         'schedules.delete',
         'skills.delete',
+        'ssh.connect',
+        'ssh.disconnect',
+        'ssh.test',
+        'ssh.remove',
+        'ssh.openTerminal',
+        'ssh.writeTerminal',
+        'ssh.closeTerminal',
         'system.cleanStorage',
         'tasks.cancel',
         'tasks.delete',
@@ -91,6 +99,12 @@ describe('操作清单的标注（M5-10）', () => {
 
   it('助手面板自己的操作不是助手工具：助手不能确认自己的调用（A-01）', () => {
     const own = OPERATION_CONTRACTS.filter((op) => op.id.startsWith('assistant.'));
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.filter((op) => op.expose.assistant || op.expose.palette)).toEqual([]);
+  });
+
+  it('个人服务器配置与输入输出只能由用户操作', () => {
+    const own = OPERATION_CONTRACTS.filter((op) => op.id.startsWith('ssh.'));
     expect(own.length).toBeGreaterThan(0);
     expect(own.filter((op) => op.expose.assistant || op.expose.palette)).toEqual([]);
   });

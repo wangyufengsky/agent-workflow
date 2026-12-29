@@ -56,6 +56,7 @@ export const dbTlsModeSchema = z.enum(DbTlsMode);
 export const CredentialKind = {
   GitToken: 'git_token',
   DbPassword: 'db_password',
+  SshSecret: 'ssh_secret',
   StartupEnvironment: 'startup_environment',
   OpencodeHeader: 'opencode_header',
   ExternalMcpSecret: 'external_mcp_secret',
@@ -165,6 +166,7 @@ export const ServerEventType = {
   AttemptTranscript: 'attempt.transcript',
   InboxUpdated: 'inbox.updated',
   DeliveryUpdated: 'delivery.updated',
+  SshUpdated: 'ssh.updated',
   RuntimeUpdated: 'runtime.updated',
   /** Model slot use changed: a session started, ended or waits, the queue moved, the limit changed (D186). */
   ModelSlotsUpdated: 'model_slots.updated',

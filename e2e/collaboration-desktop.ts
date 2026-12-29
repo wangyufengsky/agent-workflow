@@ -57,8 +57,10 @@ export async function desktop(root: string, profile: string, site: string, reque
       },
     }),
   );
+  const executablePath = process.env.AW_E2E_EXECUTABLE;
   const app = await electron.launch({
-    args: ['apps/desktop', `--user-data-dir=${profile}`],
+    ...(executablePath ? { executablePath } : {}),
+    args: [...(executablePath ? [] : ['apps/desktop']), `--user-data-dir=${profile}`],
     env: {
       ...process.env,
       OPENCODE_CONFIG: config,

@@ -845,8 +845,13 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   stopDesignOp,
   exportDesignOp,
   deleteDesignOp,
+  ...sshOperationsContracts,
   ...workbenchOperationsContracts,
 ];
+
+import { sshOperationsContracts } from './ssh.ts';
+
+export * from './ssh.ts';
 
 import { workbenchOperationsContracts } from './workbench.ts';
 

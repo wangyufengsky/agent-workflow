@@ -48,6 +48,8 @@ const refreshInsights = (qc: QueryClient) => qc.invalidateQueries({ queryKey: qu
 /** How each SSE event updates the cache; events are invalidation hints and increments, the queries stay the source of truth. */
 async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
   switch (event.type) {
+    case ServerEventType.SshUpdated:
+      return qc.invalidateQueries({ queryKey: queryKeys.ssh });
     case ServerEventType.SettingsUpdated:
       // Attempts carry no cost in the offline environment (D181), so pages already showing them follow the switch.
       if (event.data.keys.includes('network.offline')) await refreshAttempts(qc);

@@ -249,6 +249,12 @@ const workflowNewRoute = createRoute({
   validateSearch: z.object({ task: z.string(), version: z.coerce.number().int().min(1) }),
   component: NewWorkflowFromPlanPage,
 });
+const serversRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: ROUTES.servers,
+  component: lazyRouteComponent(() => import('../features/ssh/servers.page.tsx'), 'ServersPage'),
+  validateSearch: z.object({ serverId: z.string().optional(), conversation: z.string().optional() }),
+});
 const databasesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: ROUTES.databases,
@@ -627,6 +633,7 @@ const routeTree = rootRoute.addChildren([
     initiativeTemplateNewRoute,
     page(ROUTES.initiativeTemplate, InitiativeTemplateEditorPage),
     page(ROUTES.roles, RolesPage),
+    serversRoute,
     databasesRoute,
     page(ROUTES.tools, ToolsPage),
     runtimeRoute,
