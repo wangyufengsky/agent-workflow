@@ -173,11 +173,22 @@ it('关闭远端回显时不补画输入，增量工具仍能收到程序的真�
 });
 
 it('远程滚屏超过缓冲后标明截断，翻页保持非 BMP 字符完整并能等到下一段', async () => {
-  const { write, run, id, terminalId } = await setup();
-  await write('awk \'BEGIN {for (i=0;i<50000;i++) printf "配🧭"; print "end-" 123}\'\r');
+  const { write, run, id, ref, terminalId, until } = await setup();
+  await until('$ ');
   const read = async (cursor?: number, waitMs?: number) =>
     sshPtyResultSchema.parse(await run('ssh_terminal_read', { terminalId, cursor, waitMs }));
-  await expect.poll(async () => (await read()).output).toContain('end-123');
+  // 一次写入，等真实 PTY 的结束标记再取快照。负载较高时输出可能分成数千块。
+  expect(await write('awk \'BEGIN {for (i=0;i<50000;i++) printf "配🧭"; print "end-" 123}\'\r')).toMatchObject({
+    running: true,
+  });
+  const live = t.app.services.ssh.conversations.current(ref).shared.output(terminalId);
+  let end = '';
+  for await (const chunk of live.setEncoding('utf8')) {
+    end = (end + chunk).slice(-256);
+    if (end.includes('end-123')) break;
+  }
+  expect(end).toContain('end-123');
+  expect((await read()).output).toContain('end-123');
   expect(t.app.services.ssh.conversations.list(id).terminals[0]?.truncated).toBe(true);
   let page = await read(0);
   expect(page).toMatchObject({ truncated: true, more: true });

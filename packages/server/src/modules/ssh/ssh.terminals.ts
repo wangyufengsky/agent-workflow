@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError, ErrorCode, type SshTerminalDTO, type TerminalRef, type TerminalUpdate } from '@aw/shared';
 import type { ClientChannel } from 'ssh2';
-import { terminalOutput } from '../../core/terminal-output.ts';
+import { TERMINAL_SCROLLBACK, terminalOutput } from '../../core/terminal-output.ts';
 import { disconnected, openPty, type SshConnection } from './ssh.client.ts';
 
 export type Slot = { info: SshTerminalDTO; channel: ClientChannel; output: ReturnType<typeof terminalOutput> };
@@ -32,7 +32,7 @@ export async function openSlot(
   let truncated = false;
   const append = (chunk: string) => {
     output.write(chunk);
-    if (!truncated && output.length > output.tail.length) {
+    if (!truncated && output.length > TERMINAL_SCROLLBACK) {
       truncated = true;
       changed(info.id);
     }
