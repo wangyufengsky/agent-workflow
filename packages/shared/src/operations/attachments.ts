@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  attachmentDetailSchema,
   attachmentSchema,
   ExcelVisibility,
   sheetPreviewSchema,
@@ -18,9 +19,20 @@ export const getAttachmentOp = defineOperationContract({
   title: 'op.attachments.get',
   description: 'An attachment: its name, size and where it came from',
   input: byId,
-  output: attachmentSchema,
+  output: attachmentDetailSchema,
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/attachments/:id' },
+});
+
+export const addLocalFileOp = defineOperationContract({
+  ...common,
+  id: 'attachments.addLocalFile',
+  title: 'op.attachments.addLocalFile',
+  description: 'Attach one file selected on this computer',
+  input: z.object({ path: z.string().min(1) }),
+  output: attachmentSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/attachments/local-file', status: 201 },
 });
 
 export const removeAttachmentOp = defineOperationContract({

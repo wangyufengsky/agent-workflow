@@ -3,6 +3,7 @@ import {
   type AssistantConversationDTO,
   ATTACHMENTS_PER_INPUT_MAX,
   ErrorCode,
+  looksLikeOffice,
   StatusTone,
   snapshotAssistantContextOp,
 } from '@aw/shared';
@@ -26,7 +27,7 @@ import { DEV_COPY } from '../../copy/assistant-workbench.ts';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { dropFilesInto } from '../attachments/attachment-bar.tsx';
 import { snapshotProjectFile } from '../attachments/attachments.api.ts';
-import { isImageAttachment, looksLikeOffice, useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
+import { isImageAttachment, useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { useAssistantPage } from './assistant-page.ts';
 import s from './conversation-references.module.css';
 import { type FileRoot, portablePath, rootLabel } from './file-scope.ts';
@@ -42,7 +43,11 @@ import {
 
 const C = ASSISTANT_COPY.context;
 type FileCitation = { kind: 'file'; root: FileRoot; path: string };
-type Citation = FileCitation | { kind: 'message' | 'card'; text: string } | { kind: 'work'; selection: WorkSelection };
+type Citation =
+  | FileCitation
+  | { kind: 'attachment'; file: File }
+  | { kind: 'message' | 'card'; text: string }
+  | { kind: 'work'; selection: WorkSelection };
 type Cite = (citation: Citation, source: HTMLElement) => void;
 
 const Target = createContext<RefObject<Cite | null> | null>(null);
@@ -145,7 +150,8 @@ export function useComposerReferences(
   });
   const cite: Cite = (citation, source) => {
     if (!enabled || !c) return toast(C.wrongMode, StatusTone.Danger);
-    if (citation.kind === 'file') {
+    if (citation.kind === 'attachment') files.addFiles([citation.file]);
+    else if (citation.kind === 'file') {
       const { root, path } = citation;
       const name = portablePath(path).split('/').at(-1) ?? path;
       if ('workspaceId' in root && c.workspace?.id !== root.workspaceId) return;

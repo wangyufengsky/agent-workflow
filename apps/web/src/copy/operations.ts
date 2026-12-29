@@ -114,6 +114,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.assistant.context': '查看助手上下文',
   'op.attempts.get': '查看 AI 会话',
   'op.attempts.abort': '中止 AI 会话',
+  'op.attachments.addLocalFile': '添加本地文件',
   'op.attachments.get': '查看资料',
   'op.attachments.remove': '移除资料',
   'op.attachments.setExcelVisibility': '设置 Excel 数据范围',

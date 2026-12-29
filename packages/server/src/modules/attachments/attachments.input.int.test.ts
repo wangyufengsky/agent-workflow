@@ -1,10 +1,12 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   type AssistantPageRef,
   ATTACHMENT_NAME_HEADER,
   ATTACHMENT_ORPHAN_TTL_MS,
   ATTACHMENT_PROMPT_MAX_CHARS,
   type AttachmentDTO,
+  addLocalFileOp,
   createConversationOp,
   createTaskOp,
   deleteConversationOp,
@@ -485,6 +487,35 @@ describe('助手消息的附件（30 §5）', () => {
       expect(t.fake.sessions.some((s) => s.id === reader)).toBe(false);
     }
     expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+  });
+
+  it('项目对话只发送本地引用摘要，快照的正文预算独立，删会话不影响原件', async () => {
+    const { project } = await addProject(t);
+    const path = join(t.dataDir, '交付.jar');
+    await writeFile(path, 'private-marker');
+    const { body: local } = await t.call(addLocalFileOp, { path });
+    const { body: mine } = await t.call(createConversationOp, { projectId: project.id });
+    const note = await uploaded('x'.repeat(ATTACHMENT_PROMPT_MAX_CHARS + 1), 'note.txt');
+    await say(mine.id, '核对文件', [local.id, note.id]);
+    const prompt = t.fake.prompts.find((p) => p.text.includes('核对文件'))?.text;
+    expect(prompt).toContain('source="local_file" size_bytes="14" />');
+    expect(prompt).toContain(`cursor="${ATTACHMENT_PROMPT_MAX_CHARS}"`);
+    expect(prompt).not.toContain(path);
+    expect(prompt).not.toContain('private-marker');
+    const page: TranscriptPage = (
+      await t.request({ method: 'GET', url: `/assistant/conversations/${mine.id}/transcript` })
+    ).json();
+    expect(page.entries.find((e) => e.kind === 'user_message')?.data).toEqual({
+      text: '核对文件',
+      attachments: [
+        { id: local.id, name: local.name, source: 'local_file', format: 'raw', sizeBytes: 14 },
+        { id: note.id, name: note.name },
+      ],
+    });
+    await t.call(deleteConversationOp, { id: mine.id });
+    clock.advance(ATTACHMENT_ORPHAN_TTL_MS + 1);
+    await t.app.services.attachments.cleanup();
+    expect(await readFile(path, 'utf8')).toBe('private-marker');
   });
 
   it('消息带上附件内容并记在消息流里；助手只能读本对话的附件；删除对话后附件随清理删除', async () => {

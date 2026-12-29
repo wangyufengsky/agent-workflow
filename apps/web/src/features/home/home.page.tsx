@@ -1,6 +1,7 @@
 import {
   type AssistantConversationDTO,
   AssistantForm,
+  AttachmentSource,
   attachmentIdsSchema,
   browserTestScopeSchema,
   ErrorCode,
@@ -256,7 +257,8 @@ export function HomePage() {
     enabled: search.knowledgeMaterial !== undefined,
   });
   const origin = material.data?.origin;
-  const knowledgeOrigin = origin != null && 'kind' in origin ? origin : undefined;
+  const knowledgeOrigin =
+    origin != null && 'kind' in origin && origin.kind === AttachmentSource.KnowledgeAnswer ? origin : undefined;
   const projectId =
     search.knowledgeMaterial === undefined
       ? search.moduleId !== undefined ||

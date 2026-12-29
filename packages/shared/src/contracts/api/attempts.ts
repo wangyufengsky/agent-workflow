@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { attachmentFormatSchema, attachmentSourceSchema } from '../../enums/attachment.ts';
 import { entityRefSchema } from '../../enums/entity.ts';
 import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { TranscriptEntryKind, transcriptSystemEventSchema } from '../../enums/system.ts';
@@ -63,7 +64,17 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
     // `attachments`: what an assistant message carried (30 §5), shown under it; the model read them with the text.
     data: z.object({
       text: z.string(),
-      attachments: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+      attachments: z
+        .array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            source: attachmentSourceSchema.optional(),
+            format: attachmentFormatSchema.optional(),
+            sizeBytes: z.number().optional(),
+          }),
+        )
+        .optional(),
       skills: z.array(skillRefSchema).optional(),
       workRefs: z.array(workReferenceSchema).optional(),
     }),

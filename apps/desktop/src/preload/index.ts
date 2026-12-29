@@ -1,5 +1,5 @@
 import type { AwBridge, BrowserPrompt, BrowserShortcut } from '@aw/shared';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { companionBridge } from './companion.ts';
 
 function arg(name: string): string {
@@ -13,6 +13,7 @@ const bridge: AwBridge = {
   companion: companionBridge,
   apiToken: arg('aw-api-token'),
   appVersion: arg('aw-app-version'),
+  getPathForFile: (file) => webUtils.getPathForFile(file),
   selectDirectory: (defaultPath) => ipcRenderer.invoke('aw:select-directory', defaultPath),
   openExternal: (url) => ipcRenderer.invoke('aw:open-external', url),
   revealInFinder: (path) => ipcRenderer.invoke('aw:reveal-in-finder', path),

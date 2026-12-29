@@ -4,6 +4,7 @@ import { z } from 'zod';
 export const AttachmentSource = {
   /** A file the user picked or dropped. */
   Upload: 'upload',
+  LocalFile: 'local_file',
   /** A snapshot of a file in a project or task worktree (30 §2.1). */
   ProjectFile: 'project_file',
   KnowledgeAnswer: 'knowledge_answer',
@@ -16,6 +17,7 @@ export const attachmentSourceSchema = z.enum(AttachmentSource);
 export const AttachmentFormat = {
   /** UTF-8 text (30 §3.1), or GB18030 text named `.csv` / `.tsv` / `.txt` stored as UTF-8. */
   Text: 'text',
+  Raw: 'raw',
   /** Word (`.docx`, `.docm`): the model reads its body as Markdown. */
   Docx: 'docx',
   /** Excel (`.xlsx`, `.xlsm`): the model reads its sheets as tables. */

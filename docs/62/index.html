@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="codex">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>62 · SSH 远程服务器工作台 · Agent Workflow</title>
+<style>
+/* 离线设计样例。主题色与线形图标摘自 AW 的 shared/theme 和 components/icon。 */
+html[data-theme="codex"]{color-scheme:light;--ink:#0d0d0d;--ink-2:#262626;--accent:#0169cc;--accent-ink:#00519f;--accent-fill:rgba(1,105,204,0.08);--accent-line:rgba(1,105,204,0.34);--sub:#5d5d5d;--muted:#616161;--bg:#ffffff;--sidebar:#f9f9f9;--surface:#f7f7f7;--line:#ececec;--line-2:#e0e0e0;--line-3:#c4c4c4;--panel:#ffffff;--raised:#ffffff;--fill-2:rgba(13,13,13,0.04);--fill-3:rgba(13,13,13,0.06);--fill-4:rgba(13,13,13,0.085);--fill-5:rgba(13,13,13,0.12);--ok:#0f7a3b;--ok-fill:rgba(15,122,59,0.09);--primary-ink:#ffffff;--primary-bg:#0d0d0d;--danger:#c4242e}
+html[data-theme="default"]{color-scheme:dark;--ink:#f5f6f7;--ink-2:#d9dce1;--accent:#a9bcff;--accent-ink:#c9d5ff;--accent-fill:rgba(169,188,255,.12);--accent-line:rgba(169,188,255,.38);--sub:#a1a6ae;--muted:#9096a0;--bg:#0f1014;--sidebar:#14161b;--surface:#14161b;--line:rgba(255,255,255,.07);--line-2:rgba(255,255,255,.12);--line-3:rgba(255,255,255,.2);--panel:#181a21;--raised:#20232c;--fill-2:rgba(255,255,255,.04);--fill-3:rgba(255,255,255,.06);--fill-4:rgba(255,255,255,.09);--fill-5:rgba(255,255,255,.13);--ok:#73c799;--ok-fill:rgba(115,199,153,.12);--primary-ink:#0f1014;--primary-bg:#ffffff;--danger:#ff8d96}
+html[data-theme="claude-code"]{color-scheme:light;--ink:#2b2925;--ink-2:#3a3731;--accent:#a64b2b;--accent-ink:#8c3e22;--accent-fill:rgba(166,75,43,0.1);--accent-line:rgba(166,75,43,0.34);--sub:#625c52;--muted:#665f55;--bg:#f8f6f1;--sidebar:#efede6;--surface:#f2efe8;--line:#e4dfd6;--line-2:#dad4c9;--line-3:#c6beb0;--panel:#ffffff;--raised:#ffffff;--fill-2:rgba(48,45,40,0.045);--fill-3:rgba(48,45,40,0.065);--fill-4:rgba(48,45,40,0.09);--fill-5:rgba(48,45,40,0.13);--ok:#36623b;--ok-fill:rgba(54,98,59,0.1);--primary-ink:#ffffff;--primary-bg:#302d28;--danger:#a04c40}
+html[data-theme="deepseek"]{color-scheme:light;--ink:#121a33;--ink-2:#222c4a;--accent:#2457f5;--accent-ink:#1a44c8;--accent-fill:rgba(36,87,245,0.1);--accent-line:rgba(36,87,245,0.42);--sub:#4a5577;--muted:#4e5a7c;--bg:#ffffff;--sidebar:#edf2ff;--surface:#f3f6ff;--line:#e1e8fa;--line-2:#cdd8f5;--line-3:#a9b9e6;--panel:#ffffff;--raised:#ffffff;--fill-2:rgba(28,48,120,0.045);--fill-3:rgba(28,48,120,0.065);--fill-4:rgba(28,48,120,0.09);--fill-5:rgba(28,48,120,0.13);--ok:#13744a;--ok-fill:rgba(19,116,74,0.1);--primary-ink:#ffffff;--primary-bg:#2457f5;--danger:#c42b44}
+html[data-theme="dracula"]{color-scheme:dark;--ink:#f8f8f2;--ink-2:#e4e4de;--accent:#caa6fb;--accent-ink:#dcc6fc;--accent-fill:rgba(189,147,249,.14);--accent-line:rgba(189,147,249,.42);--sub:#c0c3d8;--muted:#aeb2cc;--bg:#282a36;--sidebar:#21222c;--surface:#2d2f3d;--line:rgba(248,248,242,.08);--line-2:rgba(248,248,242,.13);--line-3:rgba(248,248,242,.22);--panel:#2f3141;--raised:#363849;--fill-2:rgba(248,248,242,.045);--fill-3:rgba(248,248,242,.065);--fill-4:rgba(248,248,242,.09);--fill-5:rgba(248,248,242,.13);--ok:#50fa7b;--ok-fill:rgba(80,250,123,.12);--primary-ink:#21222c;--primary-bg:#bd93f9;--danger:#ff9a9a}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.55 "DM Sans",-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;--mono:"SFMono-Regular",ui-monospace,Menlo,monospace;--bar:44px;--soft:color-mix(in srgb,var(--accent) 6%,var(--bg))}
+button,input,select,textarea{font:inherit;color:inherit}
+button{border:0;background:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border-radius:8px;padding:6px 9px;font-size:13px;line-height:1.45;white-space:nowrap}
+button:hover:not(:disabled){background:var(--fill-3)}
+button:disabled{opacity:.43;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.icon{padding:6px}
+svg{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0} h1{font-size:15px;font-weight:600}h2{font-size:18px}h3{font-size:14px}
+small,.small{font-size:12px;color:var(--sub)}
+.flex,.row,header,footer,.tabline,.taskstep{display:flex;align-items:center;gap:9px}
+.grow{flex:1;min-width:0}
+.stack{display:flex;flex-direction:column;min-height:0;min-width:0}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mark{height:25px;width:25px;border-radius:8px;color:var(--primary-ink);background:var(--primary-bg);display:inline-grid;place-items:center;flex:none}
+.mark svg{width:19px;height:19px}
+.green{color:var(--ok)} .blue{color:var(--accent)}.red{color:var(--danger)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.tag,.label{font-size:11.5px;border-radius:6px;padding:2px 7px;background:var(--fill-3);color:var(--sub);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;line-height:1.65}
+.label{color:var(--ok);background:var(--ok-fill)}
+.line{width:1px;height:16px;background:var(--line-2)}
+.outline{border:1px solid var(--line-2);background:var(--panel)}
+button.primary,button.primary:hover:not(:disabled){background:var(--primary-bg);color:var(--primary-ink)}
+button.primary:hover:not(:disabled){opacity:.86}
+.demo{border-bottom:1px solid var(--line-2);background:var(--soft);height:var(--bar);padding:0 16px;font-size:12px;gap:11px;position:relative;z-index:4}
+.demo strong{font-weight:600}
+.demo b{font:600 12px var(--mono);color:var(--accent)}
+.demo button,.demo select{font-size:12px;padding:5px 8px}
+.demo svg{width:14px;height:14px}
+.demo button.on{color:var(--accent-ink);background:var(--accent-fill);font-weight:600}
+.demo select{border:none;background:var(--panel);border-radius:7px;cursor:pointer}
+.demo .row{gap:3px}
+#timer{font:11px var(--mono);color:var(--sub);min-width:38px}
+#app{height:calc(100dvh - var(--bar));display:flex;overflow:hidden}
+nav{width:clamp(198px,16.5vw,246px);padding:0 12px;background:var(--sidebar);border-right:1px solid var(--line);flex:none;font-size:13px}
+nav header{padding:0 8px;gap:10px;min-height:58px}
+nav header strong{font-weight:610;letter-spacing:-.3px;font-size:14px}
+.navitem,.history{padding:8px 10px;display:flex;gap:11px;align-items:center;min-height:36px;border-radius:8px;color:var(--ink-2);width:100%;justify-content:flex-start}
+.navitem svg,.history svg{color:var(--sub)}
+.history{padding-left:20px;font-size:12.5px;gap:8px}
+.history.active{background:var(--fill-4);font-weight:550}
+.history small{font-size:11px}
+nav section{overflow:auto;flex:1}
+nav h4{color:var(--muted);font-weight:500;font-size:11.5px;margin:22px 10px 5px}
+nav footer{border-top:1px solid var(--line);padding:13px 10px;gap:10px}
+#work{position:relative;display:flex;flex:1;min-width:0;container-type:inline-size}
+main{flex:1}
+main>header,.railhead{flex:none;height:54px;padding:0 21px;border-bottom:1px solid var(--line);color:var(--sub)}
+main>header h1{color:var(--ink)}
+main>header .project,.railhead{font-size:13px}
+#stream{flex:1;min-height:0;overflow:auto;padding:clamp(18px,3.6vh,36px) clamp(18px,2.15vw,36px) 14px}
+.content{max-width:700px;margin:0 auto}
+.user{width:fit-content;max-width:min(91%,505px);margin-left:auto;background:var(--surface);padding:14px 18px;border-radius:18px 18px 4px 18px;line-height:1.75;text-wrap:pretty}
+.attachment{background:var(--bg);border:1px solid var(--line-2);display:flex;width:max-content;max-width:100%;border-radius:8px;gap:8px;align-items:center;padding:5px 9px;font:12px var(--mono);margin-top:10px}
+.attachment svg{color:var(--sub);width:15px}
+.agent{margin-top:25px;line-height:1.8}
+.agent .byline{font-weight:600;font-size:13px;margin-bottom:10px}
+.byline .mark{width:22px;height:22px;border-radius:7px}
+.byline small{font-weight:400}
+.activity{margin:16px 0;border:1px solid var(--line-2);border-radius:14px;overflow:hidden}
+.activity header{padding:12px 14px;gap:8px;border-bottom:1px solid var(--line);font-size:13px}
+.activity header svg{color:var(--sub)}
+.activity header button svg,.activity button.blue{color:var(--accent)}
+.activity header button{padding:3px 4px;font-size:12px}
+#steps{padding:8px}
+.taskstep{padding:9px 8px;width:100%;font-size:13px;color:var(--ink-2);justify-content:flex-start}
+.taskstep .grow{text-align:left}
+.taskstep small{font-variant-numeric:tabular-nums;font-size:11.5px}
+.taskstep svg,.spinner,.empty{width:16px;height:16px;flex:none}
+.empty{border:1.5px solid var(--line-3);border-radius:50%;transform:scale(.76)}
+.spinner{border-radius:50%;border:2px solid var(--accent-line);border-top-color:var(--accent);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+.taskstep.active{background:var(--accent-fill);color:var(--accent-ink);font-weight:550}
+.taskstep.active small{color:inherit}
+.taskstep:disabled{opacity:1;color:var(--muted)}
+#result{font-size:14px;line-height:1.8}
+#result button{margin-top:8px}
+#mode{font-size:12px;background:var(--raised);border:0;cursor:pointer}
+#mode:disabled{opacity:1;cursor:default;appearance:none}
+#reply:not(:empty){margin-top:18px}
+#reply .user{margin-bottom:12px}
+#reply .activity{padding:13px 16px;margin-bottom:0}
+#reply code,dialog code{font:12px/1.6 var(--mono);display:block;background:var(--surface);padding:9px;border-radius:7px;margin:10px 0;overflow-wrap:anywhere}
+#reply .row{justify-content:flex-end}
+#repeat{margin-bottom:12px}
+#repeat button{margin-top:8px}
+#reply .impact{font-size:13px;line-height:1.65;color:var(--sub);margin-bottom:12px}
+#draft{width:100%;max-width:764px;margin:0 auto;padding:12px clamp(16px,2.1vw,32px) 18px}
+.composer{background:var(--raised);padding:12px;border:1px solid var(--line-2);border-radius:19px;box-shadow:0 3px 14px var(--fill-2)}
+.composer textarea{resize:none;border:0;width:100%;background:transparent;outline:none;padding:8px 5px 12px;min-height:58px;display:block;font-size:14px}
+.composer:focus-within{border-color:var(--line-3)}
+.composer button,.composer .small{font-size:12px}
+.composer .row{gap:6px}
+.composer .chip{background:var(--surface);font-weight:500;padding:4px 9px}
+.chip svg{width:15px}
+#stop{border-radius:50%;padding:7px}
+#stop svg{fill:currentColor;width:16px;height:16px}
+#rail{position:relative;flex:none;width:min(var(--width,39vw),64vw,calc(100cqw - 420px));border-left:1px solid var(--line-2);background:var(--panel);container-type:inline-size}
+#rail.show{animation:enter .25s cubic-bezier(.2,.7,.2,1)}
+@keyframes enter{from{opacity:.45;transform:translateX(16px)}}
+#resize{position:absolute;top:0;bottom:0;left:-4px;width:8px;cursor:col-resize;z-index:1}
+#resize:hover{border-left:3px solid var(--accent-line)}
+#rail.full{position:absolute;inset:0;width:auto;z-index:2}
+.railhead{padding:0 13px 0 18px;gap:5px}
+.railhead .flex{color:var(--ink);font-weight:550;padding:0 4px;height:100%;border-bottom:2px solid var(--ink);margin-right:5px}
+#host{padding:16px 18px 10px;gap:11px}
+#host .badge{display:grid;place-items:center;border-radius:10px;width:36px;height:36px;background:var(--surface);border:1px solid var(--line);flex:none}
+#host .badge svg{width:21px;height:21px}
+#host small{font:12px/1.7 var(--mono);display:block}
+#host .row{gap:7px}
+#host .tag{color:var(--accent-ink);background:var(--accent-fill)}
+.tabline{gap:12px;border-bottom:1px solid var(--line);padding:0 16px;flex:none}
+.tabline button{font-size:13px;color:var(--sub);height:40px;padding:0 4px;border-bottom:2px solid transparent;border-radius:0;margin-bottom:-1px}
+.tabline button[aria-pressed=true]{border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.tabline svg{width:15px}
+.badgenum{font:11px var(--mono);background:var(--fill-3);border-radius:5px;padding:2px 5px}
+#term,#files,#transfers{padding:14px;flex:1;overflow:auto}
+.screen{flex:1;min-height:150px;border-radius:12px;overflow:hidden;background:#11151e;color:#e2e7f1;border:1px solid #252a37;font-size:12px}
+.screen header,.screen footer{padding:0 13px;height:39px;flex:none;gap:9px;color:#aab5c8}
+.screen header{border-bottom:1px solid #2a303e;background:#191e29}
+.screen header strong{color:#e2e7f1;font-weight:560}
+.screen footer{border-top:1px solid #272e3a;font-size:11.5px}
+.screen button{padding:4px 6px;color:inherit;font-size:12px}
+.screen button:hover:not(:disabled){background:#303644}
+.screen .dot{color:#79d5ab}
+#console{flex:1;overflow:auto;padding:14px 15px;scrollbar-color:#494f60 transparent;scrollbar-width:thin;font:12.5px/1.7 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;font-variant-ligatures:none}
+.t-cmd{color:#f5f6fa;font-weight:550}
+.t-cmd b{color:#83c7ff;font-weight:500}
+.t-cmd i{color:#89deb7;font-style:normal}
+.t-cmd time{float:right;font-size:11px;color:#9aa8c1;font-weight:400;margin-left:10px}
+.t-cmd.writing{padding:9px 8px;background:#202c40;border-radius:6px;margin-top:9px}
+.screen header[data-lost] .dot{color:#ffa099}
+.screen header[data-live] .dot{box-shadow:0 0 0 4px #79d5ab16}
+.t-out{color:#bcc6d6}
+.t-pass{color:#88dbb5}
+.t-xfer{color:#abbbf7;border-left:2px solid #7487c5;padding-left:10px;margin:11px 0}
+.t-bad{color:#ffa099}
+.t-exit{color:#99a7bc;font-size:11px;margin:3px 0 11px}
+.cursor{display:inline-block;width:7px;height:14px;background:#99b9ff;vertical-align:middle;animation:blink 1.2s step-end infinite}
+@keyframes blink{50%{opacity:.2}}
+#manual{margin:0 12px 9px;color:#8adcb6;border-top:1px solid #39414e;padding:10px 3px 0;font:12px var(--mono)}
+#manual input{background:none;border:none;min-width:0;flex:1;outline:none;color:white}
+#manual input::placeholder{color:#a6b4cb}
+#bar{flex:none;margin-top:12px;display:flex;gap:8px;align-items:center}
+#bar p{font-size:12.5px}
+#bar small{display:block;margin-top:2px}
+#bar button{font-size:12px}
+#bar .message{min-width:0;flex:1}
+.transfer{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 13px;display:block;text-align:left;width:100%;font-size:13px}
+.transfer+.transfer{margin-top:12px}
+.transfer p{font-size:12px;color:var(--sub);margin-top:6px;overflow-wrap:anywhere;white-space:normal}
+progress{display:block;height:5px;width:100%;border:0;overflow:hidden;border-radius:8px;margin:10px 0 5px}
+progress::-webkit-progress-bar{background:var(--fill-5)}
+progress::-webkit-progress-value{background:var(--accent);border-radius:8px}
+#files header{gap:7px;padding:5px 0 10px;font:12px var(--mono)}
+.file{padding:11px 8px;width:100%;text-align:left;border-bottom:1px solid var(--line);gap:9px}
+.file span{text-align:left}
+.file svg{color:var(--accent)}
+#peek{font:12px/1.8 var(--mono);padding:14px;background:var(--surface);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+dialog{color:var(--ink);border:1px solid var(--line-2);background:var(--panel);border-radius:18px;padding:22px;width:min(510px,calc(100vw - 32px));max-height:calc(100dvh - 32px);box-shadow:0 16px 60px #0002}
+dialog::backdrop{background:#0b152a48}
+dialog header{margin-bottom:18px}
+dialog .server{border:1px solid var(--line-2);padding:13px;margin:9px 0;border-radius:10px}
+dialog .fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+dialog label{display:grid;gap:5px;font-size:12px}
+dialog :is(input,select){padding:8px;border-radius:8px;border:1px solid var(--line-2);background:var(--bg);width:100%;min-width:0}
+dialog footer{margin-top:18px;justify-content:flex-end}
+dialog p{line-height:1.75;font-size:13px;color:var(--sub)}
+#notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);border-radius:10px;background:var(--primary-bg);color:var(--primary-ink);padding:10px 16px;font-size:13px;z-index:5}
+@container (max-width:455px){#host{padding:12px}.badge,.omit,.screen header .line{display:none!important}.screen header{gap:5px}.screen footer{font-size:11px}.tabline{gap:8px}#term,#files,#transfers{padding:10px}#console{font-size:12px;padding:12px}#bar{flex-wrap:wrap}}
+@media(max-width:1150px){.demo .omit,.project{display:none}.demo{gap:6px}.demo button{padding:4px 6px}}
+@media(width < 1040px){#rail{position:absolute;inset:0;width:auto;z-index:2}#resize,#expand{display:none}#backtext{display:inline!important}}
+@media(max-width:900px){nav,.demo .line,.demo strong,.demo b,#timer{display:none}.demo{padding:0 5px}.demo .row{gap:0}.demo button,.demo select{font-size:11px}}
+@media(max-width:620px){.demo{overflow:auto}.demo .row{flex:none}.demo select{max-width:76px}#stream{padding:14px}#draft{padding:10px}.agent{margin-top:14px}.demo{scrollbar-width:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<header class="demo">
+  <b>62</b><strong>服务器 · 交互原型</strong><span class="small omit">离线模拟</span><i class="line"></i>
+  <div class="row" id="scenes">
+    <button data-action="replay" data-i="refresh">从头演示</button>
+    <button data-action="pause" id="pause">暂停</button><span id="timer"></span>
+  </div>
+  <span class="grow"></span>
+  <div class="row">
+    <button data-scene="transfer">文件传输</button>
+    <button data-scene="live">命令执行</button>
+    <button data-scene="shell">AI 输入与接管</button>
+    <button data-scene="lost">断线</button>
+    <button data-scene="done">完成</button>
+  </div>
+  <i class="line"></i>
+  <select id="theme" aria-label="主题"><option value="codex">Codex</option><option value="default">默认深色</option><option value="claude-code">Claude Code</option><option value="deepseek">DeepSeek</option><option value="dracula">Dracula</option></select>
+</header>
+<div id="app">
+  <nav class="stack" aria-label="工作台导航">
+    <header><span class="mark" data-i="logo"></span><strong>Agent Workflow</strong></header>
+    <section>
+      <div class="navitem" data-i="edit">新对话</div>
+      <div class="navitem" data-i="search">搜索<span class="grow"></span><small>⌘ K</small></div>
+      <div class="navitem" data-i="inbox">待处理</div>
+      <div class="navitem" data-i="clock">今日工作台</div>
+      <div class="navitem" data-i="browser">浏览器</div>
+      <button class="navitem" data-action="servers" data-i="server">服务器<span class="grow"></span><span class="label" id="connected">1</span></button>
+      <div class="navitem" data-i="more">更多</div>
+      <h4>项目</h4>
+      <div class="navitem" data-i="folder">交易系统<span class="grow"></span><span data-i="chevDown"></span></div>
+      <div class="history active"><span id="navDot" class="dot green"></span><span class="ellipsis">SIT 发布检查</span></div>
+      <div class="history">分析交易超时日志</div>
+      <div class="history">退款模块代码审查</div>
+      <div class="navitem" data-i="folder">商户服务</div>
+      <div class="navitem" data-i="folder">数据工作台</div>
+      <h4>最近对话</h4>
+      <div class="history">整理本周测试结果</div>
+      <div class="history">核对接口文档</div>
+    </section>
+    <footer><span data-i="settings"></span>设置<span class="grow"></span><span class="dot green"></span><small>OpenCode</small></footer>
+  </nav>
+  <div id="work">
+    <main class="stack">
+      <header>
+        <span class="project flex" data-i="folder">交易系统<span data-i="chevRight"></span></span>
+        <h1 class="grow ellipsis">SIT 发布检查</h1>
+        <button data-action="toggle" data-i="server" class="small" id="openTarget">SIT</button>
+        <button class="icon" data-i="panel" data-action="toggle" aria-label="切换服务器侧栏" title="切换服务器侧栏"></button>
+      </header>
+      <section id="stream">
+        <div class="content">
+          <div class="user">把附件上传到 SIT，跑发布检查，核对版本并下载报告。
+            <div class="attachment" data-i="file" title="本地文件 · 上传时读取原件">trade-api.jar <small>86 MB · 本地文件</small></div>
+          </div>
+          <div class="agent">
+            <div class="row byline"><span class="mark" data-i="logo"></span>助手 <small>14:32</small></div>
+            <p>我会先核对 SIT 的发布目录，再上传安装包并运行项目自带的检查脚本。</p>
+            <section class="activity">
+              <header data-i="server"><strong class="grow ellipsis">SIT 测试服务器</strong><button class="blue" id="watch" data-action="watch">查看现场<span data-i="chevRight"></span></button></header>
+              <div id="steps"></div>
+            </section>
+            <div id="result" role="status"></div>
+            <div id="reply" role="status"></div>
+          </div>
+        </div>
+      </section>
+      <section id="draft">
+        <div class="composer">
+          <div class="row">
+            <button class="chip" data-action="servers" data-i="server"><span id="target">SIT · app@sit-01</span><span data-i="chevDown"></span></button>
+            <span class="tag" id="access">测试环境</span>
+          </div>
+          <textarea id="question" aria-label="对话草稿" rows="1" placeholder="继续追问，或引用右侧的输出…"></textarea>
+          <div class="row">
+            <button data-action="servers" class="icon" data-i="plus" aria-label="选择服务器"></button>
+            <span class="small">Build</span><span data-i="chevDown" class="small"></span>
+            <span class="line"></span>
+            <span class="small row" data-i="shield"><select aria-label="审批档位" id="mode"><option>完全访问</option><option>始终询问</option><option>帮我批准</option></select></span>
+            <span class="grow"></span><button id="stop" class="primary icon" data-action="stop"></button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <aside class="stack" id="rail" aria-label="服务器工作台" hidden>
+      <div id="resize"></div>
+      <header class="railhead">
+        <div class="flex" data-i="server">服务器 · SIT</div>
+        <button data-i="plus" data-action="servers" class="icon" aria-label="选择连接" title="选择连接"></button>
+        <span class="grow"></span>
+        <button data-i="expand" id="expand" data-action="expand" class="icon" aria-label="放大或还原" title="放大或还原"></button>
+        <button data-i="panel" data-action="hide" aria-label="收起服务器侧栏" title="收起，保留正在执行的操作"><span id="backtext" hidden>返回对话</span></button>
+      </header>
+      <section id="host" class="flex">
+        <span class="badge" data-i="server"></span>
+        <div class="grow"><div class="row"><h3>SIT 测试服务器</h3><span class="tag">测试</span></div><small>app@sit-01.example:22</small></div>
+        <button id="connectState" data-action="servers"></button>
+      </section>
+      <div class="tabline">
+        <button data-tab="term" data-i="terminal">终端</button>
+        <button data-tab="files" data-i="folder">文件</button>
+        <button data-tab="transfers" data-i="arrows">传输 <span class="badgenum" id="count">0</span></button>
+      </div>
+      <section class="stack" id="term">
+        <div class="screen stack">
+          <header><span class="dot"></span><strong id="termTitle">AI 命令</strong><span class="line"></span><span class="grow ellipsis">/home/app/trade</span>
+            <button data-action="quote" title="引用所选文本或最近一行" data-i="quote">引用</button>
+          </header>
+          <div id="console" role="region" tabindex="0" aria-label="终端内容"></div>
+          <form id="manual" class="row" hidden><b>$</b><input aria-label="模拟终端输入" id="input" autocomplete="off" placeholder="输入 pwd、ls 或 whoami 后回车"></form>
+          <footer><span id="owner" class="grow"></span><button id="latest" data-action="latest" data-i="arrowDown">跟随最新</button></footer>
+        </div>
+        <div id="bar"></div>
+      </section>
+      <section id="files" hidden><header><span data-i="folder"></span><span class="ellipsis grow" id="path"></span><button id="parent" class="icon" data-action="parent" data-i="arrowUp" aria-label="上一级"></button></header><div id="listing"></div><pre id="peek" hidden></pre></section>
+      <section id="transfers" hidden></section>
+    </aside>
+  </div>
+</div>
+<dialog id="modal" aria-labelledby="title"></dialog>
+<div id="notice" role="status" hidden></div>
+<script>
+const paths = {
+  "logo": "M5 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM12 15.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4zM19 8.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM6.9 15.9l3.2-1.8M13.6 11.4l3.6-3.6",
+  "edit": "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
+  "search": "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  "inbox": "M3 13l3-8h12l3 8v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 13h5l1.5 2.5h5L16 13h5",
+  "clock": "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  "browser": "M2 5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 9h20M6 6h.01M9 6h.01",
+  "server": "M3 4h18v7H3zM3 13h18v7H3zM7 7.5h.01M7 16.5h.01",
+  "more": "M5 12h.01M12 12h.01M19 12h.01",
+  "folder": "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  "chevDown": "M6 9l6 6 6-6",
+  "settings": "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  "chevRight": "M9 6l6 6-6 6",
+  "plus": "M12 5v14M5 12h14",
+  "expand": "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  "terminal": "M4 5h16v14H4zM8 10l3 2-3 2M13 15h3",
+  "quote": "M5 11h5v6H5zM5 11c0-3 1.5-5 4-6M14 11h5v6h-5zM14 11c0-3 1.5-5 4-6",
+  "arrowDown": "M12 5v14M6 13l6 6 6-6",
+  "arrowUp": "M12 19V5M5 12l7-7 7 7",
+  "pause": "M8 5v14M16 5v14",
+  "play": "M7 4l13 8-13 8z",
+  "check": "M5 12.5l4.5 4.5L19 7.5",
+  "alert": "M12 3 2 20h20zM12 10v4M12 17h.01",
+  "stop": "M6 6h12v12H6z",
+  "shield": "M12 22s7-3.4 7-10V5l-7-3-7 3v7c0 6.6 7 10 7 10zM9 12l2 2 4-4",
+  "file": "M6 3h8l4 4v14H6zM14 3v4h4",
+  "external": "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+  "x": "M6 6l12 12M18 6 6 18",
+  "refresh": "M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4",
+  "panel": "M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM15 3v18",
+  "arrows": "M7 20V4m-4 4 4-4 4 4M17 4v16m-4-4 4 4 4-4"
+};
+const el = id => document.getElementById(id);
+const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
+document.querySelectorAll('[data-i]').forEach(n=>n.insertAdjacentHTML('afterbegin',icon(n.dataset.i)));
+el('theme').onchange = e=>document.documentElement.dataset.theme=e.target.value;
+const term=el('console'),rail=el('rail'), modal=el('modal');
+let frame=0, playing=false, scene='', active='term', manual=false, followed=false, selected=true, stick=true, dir='', noticeTimer;
+let echoTimer, submitted=false, checkingReport=false, resendPct=null;
+const reportHead='trade-api  2.4.1\nprofile    sit\nchecks     3/3\nresult     PASS';
+const report=reportHead+'\n\n安装包 通过\n配置   通过\n依赖   通过\n\n检查结果   3 / 3 通过';
+const frames=[
+  [0,'','正在准备本次检查…'],
+  [1,'cmd','pwd'],
+  [1,'out','/home/app/trade'],
+  [1,'cmd','ls -ld releases reports'],
+  [1,'out','drwxr-xr-x  2 app app 4096  releases/\ndrwxr-xr-x  2 app app 4096  reports/'],
+  [1,'exit','✓  退出码 0  ·  0.3 s'],
+  [2,'xfer','SFTP  ↑  trade-api.jar',0],
+  [2,'','',18],[2,'','',39],[2,'','',62],[2,'','',85],
+  [2,'pass','已上传  86 MB  →  releases/trade-api.jar',100],
+  [3,'cmd','./bin/check-release releases/trade-api.jar'],
+  [3,'out','[14:32:13]  Checking release package…'],
+  [3,'out','  service     trade-api\n  version     2.4.1\n  profile     sit'],
+  [3,'pass','  ✓  Package integrity'],
+  [3,'pass','  ✓  Application configuration'],
+  [3,'pass','  ✓  Runtime dependencies'],
+  [3,'out','[14:32:18]  3 checks passed\n             reports/release.txt'],
+  [3,'exit','✓  退出码 0  ·  5.2 s'],
+  [4,'cmd','head -n 4 reports/release.txt'],
+  [4,'out',reportHead],
+  [4,'exit','✓  退出码 0  ·  0.1 s'],
+  [5,'xfer','SFTP  ↓  reports/release.txt',0],
+  [5,'','',55],
+  [5,'pass','已下载  release.txt  →  会话文件',100]
+];
+const end=frames.length;
+const stages=['核对远程发布目录','上传 trade-api.jar','执行发布检查','核对版本和检查结果','下载检查报告'];
+const timing=['0.3 s','86 MB','5.2 s','v2.4.1','release.txt'];
+const stage=()=>frame===end?6:frames[frame][0];
+const stopped=()=>['lost','reconnected','stop'].includes(scene);
+function notice(text){clearTimeout(noticeTimer);el('notice').textContent=text;el('notice').hidden=false;noticeTimer=setTimeout(()=>el('notice').hidden=true,3000)}
+function latest(){stick=true;term.scrollTop=term.scrollHeight;el('latest').innerHTML=icon('arrowDown')+'跟随最新'}
+term.onscroll=()=>{
+  if(rail.hidden || active!=='term')return;
+  stick=term.scrollTop+term.clientHeight>=term.scrollHeight-10;
+  el('latest').innerHTML=icon('arrowDown')+(stick?'跟随最新':'回到最新');
+};
+function line(type,text,human=false){
+  if(!type)return;
+  const div=document.createElement('div');
+  div.className='t-'+type;
+  if(type==='cmd'){
+    const pos=human?frame:text===''?12:frames.findIndex(f=>f[2]===text);
+    div.innerHTML='<time>14:32:'+String(pos<0?frame:pos).padStart(2,'0')+'</time><i>'+(human?'你':'AI')+'</i> <b>app@sit-01</b> $ ';
+  }
+  div.append(document.createTextNode(text));
+  term.append(div);
+  return div;
+}
+// 样例专用的 PTY 回显块。产品只画实际收到的块，独立命令始终整体呈现。
+function sampleEcho(interactive=true){
+  submitted=false;
+  const blocks=['for file in',' releases/*.jar','; do','\n>   ./bin/check-release',' "$file"','\n> done'];
+  const row=line('cmd','');
+  row.classList.add('writing');
+  const cursor=document.createElement('span');
+  cursor.className='cursor';row.append(cursor);
+  function receive(){
+    if(!interactive&&!playing){echoTimer=setTimeout(receive,150);return}
+    const block=blocks.shift();
+    if(block){
+      cursor.before(document.createTextNode(block));
+      echoTimer=setTimeout(receive,interactive?620:450);
+    }else{
+      submitted=true;
+      cursor.remove();row.classList.remove('writing');
+      if(interactive){
+        line('out','[14:32:15]  Checking trade-api 2.4.1…');
+        line('pass','  ✓  Package integrity\n  ✓  Application configuration');
+        line('out','  Waiting for interactive review…');
+      }
+      el('owner').textContent='AI 操作中 · 交互终端';
+    }
+    if(stick)latest();
+  }
+  receive();
+}
+function endEcho(){
+  clearTimeout(echoTimer);
+  const writing=term.querySelector('.writing');
+  if(writing){writing.remove();line('out','已取消尚未提交的输入')}
+}
+function show(tab='term'){
+  if(!selected)return servers();
+  const hidden=rail.hidden;
+  rail.hidden=false;
+  if(hidden)rail.classList.add('show');
+  active=tab;
+  for(const name of ['term','files','transfers'])el(name).hidden=tab!==name;
+  document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));
+  if(tab==='files')files();
+  if(tab==='term'&&stick)latest();
+}
+function hide(){
+  rail.classList.remove('show','full');rail.hidden=true;
+  if(rail.contains(document.activeElement))el('openTarget').focus()
+}
+function follow(tab='term'){
+  if(followed)return;
+  followed=true;
+  show(tab);
+}
+function transfer(upload,percent,overwrite=false,canceled=false){
+  const name=upload?'trade-api.jar':'release.txt';
+  const dest=upload?'本地文件 → /home/app/trade/releases/':'/home/app/trade/reports/ → 会话文件';
+  const status=percent===100?'已完成':stopped()||canceled?'已中断':percent+'%';
+  return '<div class="transfer"><div class="row">'+icon(upload?'arrowUp':'arrowDown')+'<b class="grow ellipsis">'+(upload?'上传 ':'下载 ')+name+'</b><span class="'+(percent===100?'green':'blue')+'">'+status+'</span></div><progress value="'+percent+'" max="100"></progress><small>'+(upload?Math.round(percent*.86)+' / 86 MB':'检查报告')+'</small><p>'+dest+'</p>'+(overwrite?'<p>直接覆盖 · '+(percent===100?'已写入同名文件':'中断后目标文件可能不完整')+'</p>':'')+'</div>'
+}
+function btn(action,label,cls='outline'){return '<button class="'+cls+'" data-action="'+action+'">'+label+'</button>'}
+function summary(title,subtitle,actions=''){return '<div class="message"><p>'+title+'</p><small>'+subtitle+'</small></div>'+actions}
+
+function render(){
+  const s=stage(), pct=frames[frame]?.[3]??0;
+  const done=frame===end, lost=scene==='lost', failed=stopped(), shell=scene==='shell';
+  el('timer').textContent='00:'+String(frame).padStart(2,'0');
+  el('pause').innerHTML=icon(playing?'pause':'play')+(playing?'暂停':'继续');
+  el('pause').disabled=done||failed||shell;
+  document.querySelectorAll('[data-scene]').forEach(b=>b.classList.toggle('on',b.dataset.scene===scene));
+  el('steps').innerHTML=stages.map((name,i)=>{
+    const current=s===i+1, past=i+1<s;
+    if(checkingReport&&i===2)return '<button class="taskstep" data-jump="term">'+icon('alert')+'<span class="grow">执行发布检查</span><small>未收到退出码</small></button>';
+    let info=past?timing[i]:'等待';
+    if(current)info=failed?(scene==='stop'?'已停止':'结果未知'):manual?'你在操作':shell?'交互中':(s===2||s===5)?pct+'%':'进行中';
+    const badge=past?'<span class="green">'+icon('check')+'</span>':current?failed?'<span class="red">'+icon('alert')+'</span>':'<i class="spinner"></i>':'<i class="empty"></i>';
+    return '<button class="taskstep '+(current?'active':'')+'" data-jump="'+(i===1||i===4?'transfers':'term')+'" '+(current||past?'':'disabled')+'>'+badge+'<span class="grow">'+name+'</span><small>'+info+'</small></button>'
+  }).join('');
+  el('connected').textContent=lost?'0':'1';
+  el('connectState').className=lost?'red':'green';
+  el('connectState').innerHTML='<i class="dot"></i>'+(lost?'已断开':'已连接');
+  el('navDot').className='dot '+(failed?'red':done?'green':'blue');
+  const pty=shell||(scene==='replay'&&s===3);
+  el('termTitle').textContent=pty?'AI 终端 · PTY':'AI 命令';
+  const head=el('termTitle').parentElement;
+  head.toggleAttribute('data-lost',failed);
+  head.toggleAttribute('data-live',!failed&&!done);
+  el('target').textContent=selected?'SIT · app@sit-01':'选择服务器';
+  el('access').hidden=!selected;
+  el('access').textContent=lost?'已选 · 连接中断':'测试环境';
+  el('watch').hidden=!selected;
+  el('mode').disabled=!done;
+  el('mode').title=done?'选择下一次查询的审批档位':'当前演示使用完全访问，完成后可切换';
+  el('stop').innerHTML=icon(done||failed?'arrowUp':'stop');
+  el('stop').setAttribute('aria-label',done||failed?'查看演示说明':'停止本轮操作');
+  el('stop').title=el('stop').getAttribute('aria-label');
+  el('owner').textContent=manual?'你在输入 · 共享输出对 AI 可见':failed?'操作已中断':done?'本轮已结束':pty?(submitted?'AI 操作中':'AI 正在输入')+' · 交互终端':'AI 操作中 · 只读观察';
+  el('manual').hidden=!manual;
+  el('count').textContent=s>=5?2:s>=2?1:0;
+  el('transfers').innerHTML=(s>=5?transfer(false,s>5?100:pct):'')+(s>=2?transfer(true,s>2?100:pct):'<small>本轮尚无文件传输</small>');
+  updateServerStatus();
+  const bar=el('bar');
+  let message='';
+  if(lost){
+    message='执行期间连接中断，检查结果未知。重新连接后可先核对报告。';
+    bar.innerHTML=summary('连接中断 · 结果未知','重新连接不会再次执行命令。',btn('reconnect','重新连接','primary'));
+  }else if(scene==='reconnected'){
+    message='已恢复与 SIT 的连接。上一次检查的结果仍待核实。';
+    bar.innerHTML=summary('已重新连接 · 沿用当前目标','未重发检查命令。',btn('check','核对报告','primary'));
+  }else if(scene==='stop'){
+    message='本轮操作已停止。已完成的步骤保留在上方。';
+    bar.innerHTML=summary('已停止','未继续执行后续步骤。',btn('replay','重新演示'));
+  }else if(pty){
+    message=manual?'你已接管输入。交回后，AI 能接着读这里的输出。':'正在使用共享终端，你可以随时接管输入。';
+    bar.innerHTML=manual?summary('你在输入','试试 pwd、ls 或 whoami。',btn('return','交回 AI','primary')):summary('AI 正在操作终端','共享输出对 AI 可见',btn('take','我来接管','primary')+btn('stop','停止'));
+  }else if(done){
+    message=(checkingReport?'重连后读取的报告显示':'已核对')+' <b>trade-api 2.4.1</b>，安装包、配置和运行依赖三项检查均已通过。报告已下载到本次对话。<br>'+btn('report',icon('file')+' release.txt '+icon('external'));
+    if(selected)message+='<br>'+btn('again',icon('refresh')+' 再查一次版本','blue')+' '+btn('resend',icon('arrowUp')+' 重新上传安装包','blue');
+    bar.innerHTML=summary('<span class="green">检查通过 · 3 / 3</span>','报告已保存到会话文件。',btn('report','打开报告'));
+  }else if(s===2||s===5){
+    bar.innerHTML=transfer(s===2,pct)+btn('stop','停止');
+  }else{
+    bar.innerHTML=summary(s===0?'准备检查':stages[s-1],s===3?'正在接收检查脚本的输出':'命令与输出在此显示',btn('stop','停止'));
+  }
+  if(el('result').innerHTML!==message){
+    const stream=el('stream'), nearEnd=stream.scrollTop+stream.clientHeight>stream.scrollHeight-20;
+    el('result').innerHTML=message;
+    if(nearEnd)stream.scrollTop=stream.scrollHeight;
+  }
+  if(active==='files')files();
+  if(stick)latest();
+}
+function tick(){
+  if(resending()){
+    resendPct=Math.min(100,resendPct+25);
+    paintUpload();
+    return;
+  }
+  if(!playing||frame===end||term.querySelector('.writing'))return;
+  frame++;
+  if(frames[frame]?.[1]==='cmd')follow();
+  if(frames[frame]?.[1]==='xfer')follow('transfers');
+  if(frame===12&&scene==='replay')sampleEcho(false);
+  else if(checkingReport&&frame===22)line('pass','SFTP  读取完成');
+  else if(frame<end)line(...frames[frame].slice(1,3));
+  else {playing=false;scene='done'}
+  render();
+}
+function start(which){
+  endEcho();
+  scene=which;manual=false;playing=which==='replay';selected=true;checkingReport=false;
+  el('reply').replaceChildren();el('mode').selectedIndex=0;
+  frame=({replay:0,transfer:9,live:16,shell:16,lost:16,done:end})[which];
+  dir='';el('peek').hidden=true;el('input').value='';
+  term.replaceChildren();stick=true;
+  rail.classList.remove('full');
+  followed=false;resendPct=null;
+  if(playing)hide();else follow(which==='transfer'?'transfers':'term');
+  for(let i=1;i<=(which==='shell'?11:Math.min(frame,end-1));i++)line(...frames[i].slice(1,3));
+  if(which==='lost')line('bad','连接已断开 · 未收到退出状态');
+  if(which==='shell')sampleEcho();
+  render();
+}
+function files(){
+  const s=stage();
+  const rows=dir==='releases'?(s>=3?[['trade-api.jar','86 MB']]:[]):dir==='reports'?(frame>=18?[['release.txt','文本']]:[]):dir==='bin'?[['check-release','脚本']]:[['bin','目录'],['releases','目录'],['reports','目录'],['README.md','文本']];
+  el('path').textContent='/home/app/trade/'+dir;
+  el('listing').innerHTML=scene==='lost'?'<p>重新连接后可读取目录。</p>':rows.map(([name,type])=>'<button class="file" data-file="'+name+'">'+icon(type==='目录'?'folder':'file')+'<span class="grow">'+name+'</span><small>'+type+'</small>'+icon('chevRight')+'</button>').join('')||'<small>此目录暂无已完成的文件</small>';
+  el('parent').disabled=!dir;
+}
+function peek(file){
+  if(['bin','releases','reports',''].includes(file)){
+    dir=file;el('peek').hidden=true;files();return;
+  }
+  el('peek').textContent=({'release.txt':report,'trade-api.jar':'trade-api.jar · 二进制文件 · 86 MB','README.md':'SIT 环境\n安装包放入 releases/，检查报告写入 reports/。','check-release':'项目发布检查脚本\n检查安装包、应用配置和运行依赖。'})[file];
+  el('peek').hidden=false;
+}
+function dialog(title,body){
+  modal.innerHTML='<header><h2 id="title" class="grow">'+title+'</h2>'+btn('close',icon('x'),'icon')+'</header>'+body;
+  modal.querySelector('[data-action="close"]').setAttribute('aria-label','关闭');
+  if(!modal.open)modal.showModal();
+}
+function updateServerStatus(){
+  const status=el('serverStatus');
+  if(!status)return;
+  const inTransfer=resending()||(!stopped()&&[2,5].includes(stage())&&frames[frame][3]<100);
+  status.textContent=(scene==='lost'?'已断开':'已连接')+' · '+Number(selected)+' 个对话已选择 · '+Number(inTransfer)+' 项传输中';
+}
+function servers(){
+  const lost=scene==='lost';
+  const actions=selected?btn('remove','移除')+btn(lost?'reconnect':'watch',lost?'重新连接':'查看现场','primary'):btn('select','选入当前对话','primary');
+  dialog('服务器','<p>交易系统 · 选中即允许当前对话使用，移除不影响个人终端。</p><div class="server row">'+icon('server')+'<div class="grow"><strong>SIT 测试服务器</strong><br><small>app@sit-01.example:22</small><br><small id="serverStatus"></small></div>'+actions+'</div><div class="server row">'+icon('server')+'<div class="grow"><strong>UAT 验收服务器</strong><br><small>app@uat-01.example · 未连接</small></div>'+btn('new','连接设置')+'</div><footer>'+btn('new',icon('plus')+' 添加服务器')+'</footer>');
+  updateServerStatus();
+}
+function setup(){
+  dialog('添加 SSH 服务器','<div class="fields"><label>名称<input value="UAT 验收服务器"></label><label>环境<select><option>验收</option><option>测试</option><option>生产</option></select></label><label>主机<input value="uat-01.example"></label><label>端口<input value="22"></label><label>账号<input value="app"></label><label>认证方式<select><option>SSH Agent</option><option>私钥</option><option>密码</option></select></label><label>初始目录<input value="/home/app/trade"></label><label>关联项目<input value="交易系统"></label></div><br><p>离线样例仅展示连接选择，不读取或保存凭据。</p><footer>'+btn('preview','仅自己连接')+btn('preview','选入当前对话','primary')+'</footer>');
+}
+// 两种追问共用同一张确认卡。演示的 SIT 服务器不支持安全替换。
+const resending=()=>resendPct!==null&&resendPct<100;
+function lockFollowUp(locked){
+  el('mode').disabled=locked;
+  el('result').querySelectorAll('[data-action=again],[data-action=resend]').forEach(b=>b.disabled=locked);
+}
+function paintUpload(){
+  const list=el('transfers');
+  if(!el('repeat'))list.insertAdjacentHTML('afterbegin','<div id="repeat"></div>');
+  el('repeat').innerHTML=transfer(true,resendPct,true)+(resending()?btn('cancelUpload','停止上传'):'');
+  el('count').textContent=3;
+  const card=el('reply').lastElementChild;
+  card.innerHTML=(resending()?'正在直接覆盖 trade-api.jar · '+resendPct+'%':'<span class="green">'+icon('check')+'</span> 已直接覆盖 trade-api.jar · 86 MB')+' '+btn('seeUpload','查看传输','blue');
+  if(!resending())lockFollowUp(false);
+  updateServerStatus();
+}
+function followUp(action){
+  const reply=el('reply'), mode=el('mode');
+  const command='head -n 1 reports/release.txt';
+  const fresh=action==='again'||action==='resend';
+  if(fresh){
+    followed=false;
+    reply.dataset.operation=action;
+    const request=action==='resend'?'把刚才的安装包再上传到 SIT，覆盖同名文件。':'再查一次版本。';
+    reply.innerHTML='<div class="user">'+request+'</div><div class="activity"></div>';
+  }
+  const upload=reply.dataset.operation==='resend';
+  const card=reply.lastElementChild;
+  const pending=fresh&&mode.value!=='完全访问';
+  lockFollowUp(pending);
+  if(pending){
+    const details=upload
+      ? '<b>待确认 · 上传文件</b><br><small>trade-api.jar · 本地文件 · 86 MB · 开始上传时读取</small><code>app@sit-01 · /home/app/trade/releases/trade-api.jar</code><p class="impact">此服务器不支持安全替换。将直接覆盖同名文件，中断后目标文件可能不完整。</p>'
+      : '<b>待确认 · 执行远程命令</b><br><small>app@sit-01.example · /home/app/trade</small><code>'+command+'</code>';
+    card.innerHTML=details+'<div class="row">'+btn('reject','拒绝')+btn('approve',upload?'确认上传':'确认执行','primary')+'</div>';
+  }else if(action==='reject'){
+    card.textContent=upload?'已拒绝，未上传文件。':'已拒绝，命令未执行。';
+  }else if(upload){
+    follow('transfers');
+    resendPct=0;lockFollowUp(true);paintUpload();
+    el('transfers').scrollTop=0;
+  }else{
+    follow();
+    line('cmd',command);line('out',reportHead.split('\n')[0]);line('exit','✓  退出码 0  ·  0.1 s');
+    if(stick)latest();
+    card.innerHTML='<span class="green">'+icon('check')+'</span> SIT 报告中的版本为 <b>2.4.1</b>。 '+btn('watch','查看现场','blue');
+    el('bar').innerHTML=summary('已核对版本 · 2.4.1','读取现有报告，未重新执行发布检查。');
+  }
+  el('stream').scrollTop=el('stream').scrollHeight;
+}
+function handle(action){
+  if(action==='replay')return start(action);
+  if(['again','resend','reject','approve'].includes(action))return followUp(action);
+  if(action==='seeUpload')return show('transfers');
+  if(action==='cancelUpload'){
+    el('repeat').innerHTML=transfer(true,resendPct,true,true);
+    el('reply').lastElementChild.textContent='已停止上传。直接覆盖已中断，目标文件可能不完整。';
+    resendPct=null;lockFollowUp(false);updateServerStatus();
+    return;
+  }
+  if(action==='remove'||action==='select'){
+    modal.close();
+    selected=action==='select';
+    if(!selected){
+      if(frame!==end&&!stopped())handle('stop');
+      resendPct=null;hide();el('reply').replaceChildren();
+    }
+    render();
+    return notice(selected?'已选中 SIT，当前对话可以使用。':'已从本对话移除 SIT。');
+  }
+  if(action==='pause'){playing=!playing;render();return}
+  if(action==='servers')return servers();
+  if(action==='new')return setup();
+  if(action==='preview'){modal.close();return notice('连接表单预览结束，未访问真实服务器。')}
+  if(action==='close')return modal.close();
+  if(action==='watch'||(action==='toggle'&&rail.hidden)){modal.close();show();latest();return}
+  if(action==='hide'||action==='toggle')return hide();
+  if(action==='expand'){rail.classList.toggle('full');return}
+  if(action==='latest')return latest();
+  if(action==='parent')return peek('');
+  if(action==='quote'){
+    const sel=window.getSelection();
+    const text=term.contains(sel.anchorNode)&&sel.toString()?sel.toString():term.lastElementChild?.textContent;
+    if(!text)return notice('暂时没有输出');
+    const draft=el('question');
+    draft.value+=(draft.value?'\n':'')+'[SIT · /home/app/trade]\n'+text+'\n';
+    if(innerWidth<1040||rail.classList.contains('full'))hide();
+    draft.focus();return;
+  }
+  if(action==='report')return dialog('release.txt','<p>SIT · /home/app/trade/reports/release.txt</p><pre style="font:13px/2 var(--mono)">'+report+'</pre>');
+  if(action==='stop'){
+    if(stopped()||frame===end)return notice('离线原型保留草稿，不会发送消息。');
+    endEcho();playing=false;scene='stop';manual=false;line('bad','已收到停止回执');render();return
+  }
+  if(action==='take'){endEcho();scene='shell';playing=false;manual=true;render();show();el('input').focus();return}
+  if(action==='return'){
+    manual=false;line('out','已交回 AI · 继续读取共享输出');
+    if(!submitted)frame=11;
+    scene='live';playing=true;
+  }
+  if(action==='reconnect'){modal.close();scene='reconnected';line('out','已重新连接 · 同一目标，保留前次记录')}
+  if(action==='check'){
+    checkingReport=true;
+    line('xfer','SFTP  读取 reports/release.txt');frame=20;scene='live';playing=true;
+  }
+  render();
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('button');
+  if(!button)return;
+  const {action,scene:target,tab,jump,file}=button.dataset;
+  if(target)start(target);
+  else if(tab||jump)show(tab||jump);
+  else if(file)peek(file);
+  else if(action)handle(action);
+});
+el('manual').onsubmit=e=>{
+  e.preventDefault();
+  const value=el('input').value.trim();
+  if(!manual||!value)return;
+  const examples=new Map([['pwd','/home/app/trade'],['ls','bin/  releases/  reports/  README.md'],['whoami','app']]);
+  line('cmd',value,true);line('out',examples.get(value)??'离线模拟仅支持 pwd、ls、whoami。');
+  el('input').value='';latest();
+};
+el('resize').onpointerdown=e=>{
+  if(rail.classList.contains('full'))return;
+  const grip=e.currentTarget;
+  grip.setPointerCapture(e.pointerId);
+  grip.onpointermove=ev=>rail.style.setProperty('--width',Math.max(320,Math.min(960,innerWidth-ev.clientX))+'px');
+  grip.onlostpointercapture=()=>grip.onpointermove=null;
+};
+start('replay');
+setInterval(tick,1000);
+</script>
+</body>
+</html>

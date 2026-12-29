@@ -1,14 +1,17 @@
 import {
   type AttachmentDTO,
   AttachmentFormat,
+  AttachmentSource,
   columnName,
+  ErrorCode,
   ExcelVisibility,
   imageMimeByFormat,
   SHEET_GRID_MAX_COLUMNS,
   type SheetPreviewDTO,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
+import { ApiError } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -18,12 +21,16 @@ import { ATTACHMENTS_COPY as C } from '../../copy/attachments.ts';
 import { attachmentContentQuery, attachmentQuery, attachmentSheetQuery } from './attachments.api.ts';
 import styles from './attachments.module.css';
 
-const describe = ({ origin, sizeBytes, meta }: AttachmentDTO) => {
+const describe = ({ source: kind, origin, sizeBytes, meta }: AttachmentDTO) => {
   const source =
     origin === null
-      ? C.fromUpload
+      ? kind === AttachmentSource.LocalFile
+        ? C.localFile
+        : C.fromUpload
       : 'kind' in origin
-        ? C.fromKnowledge
+        ? origin.kind === AttachmentSource.KnowledgeAnswer
+          ? C.fromKnowledge
+          : C.fromConvention
         : C.fromProject(origin.lines === null ? origin.path : `${origin.path}:${origin.lines.from}-${origin.lines.to}`);
   return [source, ...(meta === null ? [] : [C.summary(meta)]), C.size(sizeBytes)].join(' · ');
 };
@@ -33,14 +40,31 @@ const cellText = ({ v, f }: SheetPreviewDTO['rows'][number]['cells'][number]) =>
   v === null ? (f === undefined ? '' : `=${f}`) : String(v);
 
 /** What was attached, exactly as the AI reads it (30 §3, 39 §8.1): text, a Word body, or an Excel workbook. */
-export function AttachmentPreview({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
-  const meta = useQuery(attachmentQuery(id));
+export function AttachmentPreview({
+  id,
+  name,
+  onClose,
+  onReselect,
+}: {
+  id: string;
+  name: string;
+  onClose: () => void;
+  onReselect?: ((file: File, source: HTMLElement) => void) | undefined;
+}) {
+  const picker = useRef<HTMLInputElement>(null);
+  const meta = useQuery({
+    ...attachmentQuery(id),
+    refetchOnMount: (query) => (query.state.data?.source === AttachmentSource.LocalFile ? 'always' : true),
+  });
+  const path = meta.data?.localPath;
+  const unavailable = meta.error instanceof ApiError && meta.error.code === ErrorCode.AttachmentSourceInvalid;
+  const bridge = window.aw;
   const workbook = meta.data?.meta?.format === AttachmentFormat.Xlsx ? meta.data.meta : undefined;
   const image = meta.data !== undefined && imageMimeByFormat[meta.data.format] !== undefined;
   // An Excel preview reads its sheets one by one instead of the whole text.
   const content = useQuery({
     ...attachmentContentQuery(id, image),
-    enabled: meta.data !== undefined && workbook === undefined,
+    enabled: meta.data !== undefined && workbook === undefined && path === undefined,
   });
   const error = meta.error ?? content.error;
   return (
@@ -50,15 +74,45 @@ export function AttachmentPreview({ id, name, onClose }: { id: string; name: str
       title={name}
       wide={workbook !== undefined}
       {...(meta.data === undefined ? {} : { description: describe(meta.data) })}
-      footer={<Button onClick={onClose}>{C.close}</Button>}
+      footer={
+        <>
+          {unavailable && onReselect && (
+            <>
+              <input
+                type="file"
+                hidden
+                ref={picker}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) {
+                    onReselect(file, event.currentTarget);
+                    onClose();
+                  }
+                }}
+              />
+              <Button onClick={() => picker.current?.click()}>{C.chooseAgain}</Button>
+            </>
+          )}
+          {bridge && path && !unavailable && (
+            <Button onClick={() => void bridge.revealInFinder(path)}>{C.reveal}</Button>
+          )}
+          <Button onClick={onClose}>{C.close}</Button>
+        </>
+      }
     >
-      {error !== null && <ErrorState error={error} />}
+      {error !== null && <ErrorState error={error} message={unavailable ? C.unavailable : undefined} />}
       {meta.data !== undefined && meta.data.meta !== null && (
         <p className="hint">
           {workbook?.visibility && workbook.visibility !== ExcelVisibility.Standard ? C.privatePreview : C.officeNote}
         </p>
       )}
-      {workbook !== undefined ? (
+      {path ? (
+        <div className="col">
+          <code className={styles.preview}>{path}</code>
+          <p>{C.localInfo}</p>
+          <p className="hint">{C.raw}</p>
+        </div>
+      ) : workbook !== undefined ? (
         <Tabs
           items={workbook.sheets.map((sheet) => ({
             value: sheet.name,

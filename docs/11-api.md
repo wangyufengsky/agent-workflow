@@ -709,18 +709,19 @@ type PdfExport = { ok: true; path: string | null } | { ok: false; error: ErrorIn
 
 加解密不暴露给 renderer：后端经 utilityProcess 与 main 之间的 `MessagePort` 请求 main 的 safeStorage。浏览器标签页同样：后端经同一通道发 `browser.request`（`shared/contracts/browser-port.ts`：`open` / `setPolicy` / `close` / `cdp`），main 回 `browser.response`，并主动发 `browser.cdpEvent` / `browser.blocked` / `browser.unownedBlocked`（无法归属标签页的 Worker 拦截，后端记日志）/ `browser.certificateRefused { host }`（网站 `host:port` 向 AI 的标签页要客户端证书，main 没有回答并停止加载，后端据此返回 `BROWSER_LOGIN_REQUIRED`，D172）/ `browser.gone`（29 §5.1）。`open` 带 `integratedAuthServers`（只有网站分区非空，D171）与 `network`（设置里的代理 `{ rules, bypassRules }` 或 `null`、额外信任的 CA，每个分区都带，D176）。网站向**用户的**标签页要 HTTP 认证或客户端证书时不经后端：main 经 IPC 直接请 renderer 询问用户（D170、D172，29 §5.4）。
 
-## 14. 待实施 API：附件与需求清单
+## 14. 附件与需求清单
 
-30 / 31（精简版）的契约设计，未注册到操作清单。
+附件入口见 [30](30-attachments.md) 和 [63](63/README.md)。
 
 ### 14.1 附件
 
 | 操作 | 方法与路径 | 风险／曝光 | 输入 → 结果 |
 | --- | --- | --- | --- |
+| attachments.addLocalFile | POST `/attachments/local-file` | write，仅 UI | `{ path }` 由桌面选择取得普通文件绝对路径，返回 201 `AttachmentDTO`。路径无效或不可读为 `ATTACHMENT_SOURCE_INVALID`。 |
 | （非清单）上传 | POST `/attachments` | 仅 UI | `Content-Type: application/octet-stream` 的二进制请求体（后端按原始字节判断格式并校验，30 §3.1、39 §4）；`X-Attachment-Name` 为 URL 编码的文件名 → 201 `AttachmentDTO`（含 `format` 与 Word / Excel 的 `meta`，OF-01）；Word / Excel 在请求内解析完成；校验或解析失败返回错误、不留记录 |
-| （非清单）附件预览 | GET `/attachments/:id/content` | 仅 UI | 文本原件或 Word / Excel 的 `text.md`（`text/plain; charset=utf-8`）；PNG / JPEG 返回原始字节（`image/png` / `image/jpeg`）。都设置 `nosniff` |
+| （非清单）附件预览 | GET `/attachments/:id/content` | 仅 UI | 只服务快照。本地引用返回 `ATTACHMENT_INVALID_TYPE`。文本原件或 Word / Excel 的 `text.md`（`text/plain; charset=utf-8`）；PNG / JPEG 返回原始字节（`image/png` / `image/jpeg`）。都设置 `nosniff` |
 | attachments.snapshotProjectFile | POST `/attachments/project-file` | write；仅 UI | `{ projectId, taskId?, path, lines? }` → `AttachmentDTO`；Word / Excel 文件与上传同样解析；Word / Excel、PNG / JPEG 均按整份文件附加，带 `lines` 为 `VALIDATION_FAILED`（OF-06，39 §7.3） |
-| attachments.get | GET `/attachments/:id` | read；UI | `AttachmentDTO`（不含绝对路径） |
+| attachments.get | GET `/attachments/:id` | read；UI | `AttachmentDTO`，仅本地引用详情附 `localPath`。通用摘要不含绝对路径。 |
 | attachments.previewSheet（OF-03） | GET `/attachments/:id/sheet?sheet=` | read；仅 UI | Excel 附件一个工作表的预览 `SheetPreviewDTO`：`name`、`range`、`hidden`、`left` 与 `columns`（列字母从哪列起、共几列）、`merges`、前 `OFFICE_PREVIEW_ROWS` 行（`{ r, hidden, cells: [{ c, v }] }`）、`totalRows`；工作表不存在或附件不是 Excel 为 `VALIDATION_FAILED`（39 §8.1） |
 | attachments.setExcelVisibility（OF-08） | POST `/attachments/:id/excel-visibility` | write，仅 UI | 请求体 `{"visibility":"structure"}`，可选 `standard`、`structure` 或 `headers`。返回更新的 `AttachmentDTO`。仅可修改尚无引用的 Excel，已引用或格式不符返回 `VALIDATION_FAILED` |
 | assistant.previewFile（OF-04） | GET `/assistant/conversations/:id/files/preview?path=&sheet=` | read；仅 UI | 助手写的 Word / Excel 文件的预览 `OfficeFilePreviewDTO`：Word 为 `{ format, meta, markdown }`，Excel 为 `{ format, meta, sheet: SheetPreviewDTO }`（`sheet` 省略时为第一个工作表）；路径越界、不是文件、不是 Word / Excel 为 `VALIDATION_FAILED`（39 §8.2） |

@@ -103,6 +103,10 @@ export const attachmentSchema = z.object({
 });
 export type AttachmentDTO = z.infer<typeof attachmentSchema>;
 
+/** 大小预判沿用文件名，是否能解析仍由服务端按实际内容决定。 */
+export const looksLikeOffice = (name: string) => /\.(docx|docm|xlsx|xlsm)$/i.test(name);
+export const attachmentDetailSchema = attachmentSchema.extend({ localPath: z.string().optional() });
+
 /** The display name sent with an upload, URL-encoded in the `ATTACHMENT_NAME_HEADER` header. */
 export const attachmentNameSchema = z.string().trim().min(1).max(ATTACHMENT_NAME_MAX_CHARS);
 

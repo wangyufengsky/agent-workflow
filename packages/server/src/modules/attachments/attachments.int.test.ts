@@ -1,4 +1,4 @@
-import { readdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -9,6 +9,7 @@ import {
   ATTACHMENTS_PER_INPUT_MAX,
   type AttachmentDTO,
   AttachmentOwnerKind,
+  addLocalFileOp,
   createProjectOp,
   ErrorCode,
   getAttachmentOp,
@@ -57,6 +58,76 @@ async function addProject(files: Record<string, string>) {
   const project = (await t.call(createProjectOp, { repoPath: repo.path })).body;
   return { repo, project };
 }
+
+describe('桌面文件引用', () => {
+  it('大文件、压缩包和普通二进制只登记位置，移除及回收都保留原件', async () => {
+    const ids: string[] = [];
+    for (const [name, size] of [
+      ['应用 日志.log', 2 * 1024 ** 3],
+      ['服务.jar', 86 * 1024 ** 2],
+      ['小包.zip', 80],
+      ['二进制.bin', 7],
+      ['大图.png', 6 * 1024 ** 2],
+      ['表.xlsx', OFFICE_ATTACHMENT_BYTES_MAX + 1],
+    ] as const) {
+      const path = join(t.dataDir, name);
+      await writeFile(path, '');
+      await truncate(path, size);
+      const { body: file, status } = await t.call(addLocalFileOp, { path });
+      expect(status).toBe(201);
+      expect(file).toMatchObject({
+        name,
+        source: 'local_file',
+        format: 'raw',
+        sizeBytes: size,
+        meta: null,
+        origin: null,
+      });
+      expect(file).not.toHaveProperty('localPath');
+      expect((await t.call(getAttachmentOp, { id: file.id })).body.localPath).toBe(await realpath(path));
+      expect(service().get(file.id)).toEqual(file);
+      expect((await t.request({ method: 'GET', url: `/attachments/${file.id}/content` })).json().error.code).toBe(
+        ErrorCode.AttachmentInvalidType,
+      );
+      ids.push(file.id);
+    }
+    expect(await storedDirs()).toEqual([]);
+    expect(service().imageSources(service().assertBindable(ids, null))).toEqual([]);
+    const [first, ...rest] = ids;
+    if (!first) throw new Error('Missing file');
+    await t.call(removeAttachmentOp, { id: first });
+    service().bind(task('owner'), rest, null);
+    clock.advance(ATTACHMENT_ORPHAN_TTL_MS + 1);
+    await service().cleanup();
+    expect(
+      service()
+        .listByOwner(task('owner'))
+        .map((a) => a.id),
+    ).toEqual(rest);
+    service().release(AttachmentOwnerKind.TaskInput, ['owner']);
+    await service().cleanup();
+    expect((await stat(join(t.dataDir, '应用 日志.log'))).size).toBe(2 * 1024 ** 3);
+    expect((await stat(join(t.dataDir, '服务.jar'))).size).toBe(86 * 1024 ** 2);
+    expect((await t.call(getAttachmentOp, { id: ids[1] as string })).status).toBe(404);
+  });
+  it('小文件按内容保存快照，位置错误与实际解析失败仍返回原错误', async () => {
+    const path = join(t.dataDir, '原文.txt');
+    for (const invalid of [path, t.dataDir, 'relative.txt']) {
+      expect((await t.call(addLocalFileOp, { path: invalid })).raw.json().error.code).toBe(
+        ErrorCode.AttachmentSourceInvalid,
+      );
+    }
+    await writeFile(path, '原记录');
+    const { body: note } = await t.call(addLocalFileOp, { path });
+    await writeFile(path, await officeFixture('sales.libreoffice.xlsx'));
+    const { body: book } = await t.call(addLocalFileOp, { path });
+    expect(await contentOf(note.id)).toBe('原记录');
+    expect(book.meta).toMatchObject({ format: 'xlsx', formulas: 9 });
+    await writeFile(path, Buffer.from([80, 75, 3, 4]));
+    expect((await t.call(addLocalFileOp, { path })).raw.json().error.code).toBe(ErrorCode.AttachmentParseFailed);
+    expect((await storedDirs()).sort()).toEqual([note.id, book.id].sort());
+  });
+});
 
 describe('上传', () => {
   it('UTF-8 文本按原样保存，可以读回元信息与内容', async () => {
