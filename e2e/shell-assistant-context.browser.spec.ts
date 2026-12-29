@@ -108,6 +108,7 @@ test('主页显式选中文字可修改后附上；开始任务模式不显示�
   await add.click();
   await expect(page.getByRole('menuitem', { name: '项目文件…', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: '附上选中文字…', exact: true })).toBeHidden();
+  await expect(page.getByRole('menuitem', { name: '选择服务器', exact: true })).toBeHidden();
   await page.keyboard.press('Escape');
   await expect(add).toBeFocused();
   await page.getByRole('button', { name: '改为问助手' }).click();
@@ -115,6 +116,8 @@ test('主页显式选中文字可修改后附上；开始任务模式不显示�
   // 打开时聚焦首项，可从末项用方向键回到文字快照。
   await expect(page.getByRole('menuitem', { name: '上传文件…', exact: true })).toBeFocused();
   await page.keyboard.press('End');
+  await expect(page.getByRole('menuitem', { name: '选择服务器', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
   await expect(page.getByRole('menuitem', { name: '发起协作', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
