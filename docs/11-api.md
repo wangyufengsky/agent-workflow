@@ -949,7 +949,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | `skills.create`、`skills.update` | POST `/skills`、PUT `/skills/:id` | 写。入口 source 之外可传 files（相对 path 和 Base64 data）、origin、projectId。合计大小和文件数与预览相同，预览、创建和更新的请求体上限均为 256 MiB。更新可带 baseVersion 阻止覆盖已发布的新版本。范围设置另接受 assistantAuto。 |
 | `assistant.update` | PATCH `/assistant/conversations/:id` | 按需改 title、pinned、archived、modelPreference，返回最新对话。偏好为 model 与 variant，传 null 恢复跟随全局。创建对话也可指定偏好。 |
 | `assistant.search` | GET `/assistant/search` | 读。q 为普通文本，offset 从 0 开始，每页 30 条。返回 items（id、seq、partId、snippet）与 nextOffset。标题命中的 seq 为空。 |
-| `browser.listPersonalBrowser` | GET `/browser/personal` | 读 tabs 与 downloads。 |
+| `browser.listPersonalBrowser` | GET `/browser/personal` | 读 tabs 与 downloads。桌面标签可带待核对的 `siteCertificate`（`id`、`issuer`、`fingerprint256`、毫秒时间戳 `expiresAt`）和本次运行的 `temporaryTrust` 标记。用户确认只经桌面桥 `aw.browser.personal({ kind: 'trustCertificate', tabId, certificateId })`，主进程核对本次失败的标识。无 HTTP 写接口或助手工具。 |
 | `browser.openPersonalTab` | POST `/browser/personal/tabs` | 写。新建空标签，201 返回 tabId。 |
 | `browser.navigatePersonalTab` | POST `/browser/personal/tabs/:tabId/navigate` | 写。导航至提供的 url。 |
 | `browser.snapshotPersonalTab` | POST `/browser/personal/tabs/:tabId/snapshot` | 读。selection 区分选区和页面正文，返回标题、来源、文本及截断标志。 |

@@ -267,6 +267,8 @@ type BrowserHost = {
   - 保存 `network.extraCaCerts` 后，后端发送 `setCertificates { certificates }`，main 为已有分区更新额外信任的 CA，保留代理配置和现有连接。用户可在原标签页刷新。
   - 所有分区里的用户和 AI 标签页都沿用系统信任。仅在 Chromium 报 `ERR_CERT_AUTHORITY_INVALID` 时，分区的 `setCertificateVerifyProc` 才检查服务器发来的证书链是否能逐级验签到设置里的 CA。检查每张证书的有效期、签发者的 CA 标志、叶证书的主机名或 IP 与扩展用途（服务器认证），不查吊销。其余错误一律遵从 Chromium 的结果。
   - Chromium 在整个运行期内缓存验证结果，实测 `clearData` 和重设验证函数都不能清除。添加 CA 前访问失败过的网站由 `certificate-error` 执行同样的检查，验证通过后 Chromium 在该分区记住例外。移除 CA 后要重启应用，才能撤销缓存的信任。
+  - **用户核对站点证书**（§16.1）。个人浏览器中由用户操控的 HTTPS 主页面仍报 `ERR_CERT_AUTHORITY_INVALID` 时，主进程先检查主机名或 IP、有效期、服务器用途和已收到的证书链签名。符合条件才提供本次失败的标识和证书摘要。用户通过桌面桥确认时，检查当前标签页、来源和标识，刷新后按实际证书的 SHA-256 指纹匹配。网页、子资源和助手工具不能发起确认。
+  - 决定只在本次运行的个人浏览分区内有效，同一主机名的其他标签页和端口也可能沿用。它不会为其他主机名、其他证书或其他分区建立信任，不写入系统、应用 CA 设置或浏览记录。助手接手同一张个人标签页时可能沿用已有连接。
   - 开发用 Chromium 宿主不应用这两项。
 - **客户端证书**（D172）：网站要求客户端证书时，main 在应用的 `select-client-certificate` 事件里处理自己的标签页（应用自己的窗口不管；事件给的是 `host:port`，不是完整地址）：用户的标签页弹出系统证书列表让用户选，选择（包括「取消」）由 Chromium 在本次运行内按分区记住；AI 的标签页不选证书（Electron 默认会替任何标签页选第一张），也不回答「不用证书」（Chromium 会按分区记住，用户就选不了了），而是停止该标签页的加载，并发 `browser.certificateRefused { host }`，后端按 `https://<host>/` 返回 `BROWSER_LOGIN_REQUIRED`。
 - 打开网站后返回 `BROWSER_LOGIN_REQUIRED`（`details.url` 为要求登录的地址）的情形：主文档是 401 / 407（AI 的标签页不回答 HTTP 认证）；这次动作中网站要过客户端证书；最终地址的主机或路径像登录页（主机名或路径含 `login` / `signin` / `sso` / `cas` / `oauth`）；页面上只有一个密码框的表单。判断在后端 `loginAt`（`browser.service.ts`），`browser_open` 与 `browser.readUrl` 共用。
@@ -689,7 +691,9 @@ packages/builtin/prompts/         protocol-execute / protocol-review / protocol-
 ### 16.1 用户操作
 
 - 从首次使用页、导航、命令面板或助手链接进入，无须项目、任务或对话。输入完整 HTTP(S) 地址或省略 HTTPS 的域名。切换标签、应用页面和助手分屏只移动视图。关闭标签才结束网页。重启后保留持久 Cookie、收藏及历史，临时 Cookie 仍按网站设置处理。
-- 遇到 `ERR_CERT_AUTHORITY_INVALID` 时，个人浏览器显示验证失败的主机名与错误码（[亮色示例](29/evidence/browser-https-codex.png)、[深色示例](29/evidence/browser-https-default.png)）。跳到统一登录页时显示登录站点，提示中不含登录参数。点「打开证书设置」可直接定位到「网络」中的「额外信任的 CA 证书」。添加经单位 IT 确认的 CA 后，回原标签页刷新。移除 CA 后需重启应用（§5.4）。
+- 遇到 `ERR_CERT_AUTHORITY_INVALID` 时，个人浏览器显示验证失败的主机名与错误码（[亮色示例](29/evidence/browser-https-codex.png)、[深色示例](29/evidence/browser-https-default.png)）。跳到统一登录页时显示登录站点，提示中不含登录参数。
+  - 临时访问可点「高级」（[亮色示例](29/evidence/site-trust-codex.png)、[深色示例](29/evidence/site-trust-default.png)）。请通过单位 IT 等可信渠道核对该站点的 SHA-256 证书指纹。无法确认就取消。核对一致后勾选确认，点「信任并继续访问」，原标签页重载，地址栏旁显示「临时信任」。退出应用后失效。仍不受信任的新证书需要重新核对。
+  - 长期访问可点「打开证书设置」定位到「网络」中的「额外信任的 CA 证书」。添加经单位 IT 确认的 CA 后，回原标签页刷新。移除 CA 后需重启应用（§5.4）。
 - 地址栏旁有后退、前进、刷新、收藏夹、浏览历史和下载。网页缩放使用 Chromium 的站点缩放。网页请求另开窗口时，沿用原生宿主的同标签导航。用户可以点「在独立窗口打开」，把同一网页移到一个没有应用 preload 的原生窗口。关闭该窗口或在应用中选「移回主窗口」即返回。主窗口弹出对话框、菜单或命令面板时先移出原生网页，关闭后恢复。
 - 下载由系统选择保存位置，只把文件名、进度、结果和用户选定的本机保存路径交给下载面板。下载中可以取消，已下载的文件可在系统中显示。任务和 AI 分区不能沿用这项权限。
 - 「发给助手」可预览所选文字或页面正文。来源地址省略查询和片段，正文按 `BROWSER_SNAPSHOT_MAX_CHARS` 截取，超出时明确提示。核对后点「放入输入框」，用户可继续编辑并决定是否发送。取消不会修改草稿。页面文字是用户选择的静态资料，不授予助手读取、操作或继续浏览权限。

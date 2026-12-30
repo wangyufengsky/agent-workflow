@@ -130,6 +130,8 @@ export type BrowserWatchZoom = z.infer<typeof browserWatchZoomSchema>;
 export const pptPrintPath = (deckId: string) => `/ppt/${encodeURIComponent(deckId)}/print`;
 
 export const personalBrowserActionSchema = z.discriminatedUnion('kind', [
+  /** 仅确认主进程为当前失败页面给出的证书。网页和后端都没有这个入口。 */
+  z.object({ kind: z.literal('trustCertificate'), tabId: z.string(), certificateId: z.string() }),
   z.object({ kind: z.literal('zoom'), tabId: z.string(), factor: z.number().min(0.25).max(5) }),
   z.object({ kind: z.literal('detach'), tabId: z.string(), detached: z.boolean() }),
   z.object({ kind: z.literal('cancel'), downloadId: z.string() }),

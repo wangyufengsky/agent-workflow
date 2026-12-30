@@ -244,6 +244,15 @@ export type UserTabLogs = z.infer<typeof userTabLogsSchema>;
 /** 个人浏览不使用任务预览或供 AI 登录的网站分区。 */
 export const PERSONAL_PARTITION = 'persist:aw-personal';
 
+/** 个人浏览器主页面待用户核对的服务器证书。仅传展示信息，不传证书原文。 */
+const siteCertificateSchema = z.object({
+  id: z.string(),
+  issuer: z.string(),
+  fingerprint256: z.string(),
+  expiresAt: z.number(),
+});
+export type SiteCertificate = z.infer<typeof siteCertificateSchema>;
+
 export const personalTabSchema = z.object({
   picking: z.boolean().optional(),
   tabId: z.string(),
@@ -255,6 +264,8 @@ export const personalTabSchema = z.object({
   detached: z.boolean(),
   zoom: z.number(),
   error: z.string().nullable(),
+  siteCertificate: siteCertificateSchema.optional(),
+  temporaryTrust: z.boolean().optional(),
 });
 export type PersonalTab = z.infer<typeof personalTabSchema>;
 export const personalDownloadSchema = z.object({

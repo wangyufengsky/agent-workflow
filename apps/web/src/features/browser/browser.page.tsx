@@ -10,11 +10,9 @@ import {
   readWebsiteRequestSchema,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { ApiError, callOperation } from '../../api/client.ts';
-import { CA_SETTING_ID, ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
@@ -25,6 +23,7 @@ import { closeTab, openWorkspaceTab, tabKey } from '../assistant/workspace-state
 import { usePlacedTab } from '../preview/use-placed-tab.ts';
 import styles from './browser.module.css';
 import { BrowserLibrary, type Library } from './browser-library.tsx';
+import { CertificateWarning } from './certificate-warning.tsx';
 import { personalTabsQuery } from './personal-access.tsx';
 import { PersonalTools } from './personal-evidence.tsx';
 import { SharePage } from './share-page.tsx';
@@ -181,6 +180,11 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
             />
           </>
         )}
+        {current?.temporaryTrust && (
+          <span className="badge st-warn" title={C.certificateScope(new URL(current.url).hostname)}>
+            {C.temporaryTrust}
+          </span>
+        )}
         <form
           className={styles.address}
           onSubmit={(e) => {
@@ -265,20 +269,7 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
       {error !== null && <ErrorState error={error} />}
       <div ref={area} className={styles.area}>
         {untrusted ? (
-          <div role="alert" className={styles.blank}>
-            <h2>{C.certificateTitle}</h2>
-            <p>{C.certificateIssuer(new URL(current.url).host)}</p>
-            <p className="hint">{C.certificateHelp}</p>
-            <Link
-              className="btn primary"
-              to={ROUTES.settings}
-              hash={CA_SETTING_ID}
-              hashScrollIntoView={{ block: 'center' }}
-            >
-              {C.certificateSettings}
-            </Link>
-            <code className="hint">{current.error}</code>
-          </div>
+          <CertificateWarning key={current.siteCertificate?.id ?? current.tabId} tab={current} />
         ) : current?.detached ? (
           <p>{C.detached}</p>
         ) : current === undefined || current.url === '' ? (

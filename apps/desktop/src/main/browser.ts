@@ -1,4 +1,5 @@
 import {
+  BROWSER_UNTRUSTED_ISSUER_REASON,
   BrowserBlockReason,
   type BrowserPolicy,
   type BrowserPortEvent,
@@ -57,6 +58,8 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
   const byContents = new Map<number, Tab>();
   const configured = new Set<Session>();
   const network = createPartitionNetwork();
+  // 仅个人浏览器本次运行内有效的主机名与证书 SHA-256 指纹，不写入设置或系统证书库。
+  const sitePins = new Map<string, string>();
   const downloads = createPersonalDownloads(emit);
   let watchShield: WebContentsView | undefined;
   let shieldedTab: Tab | undefined;
@@ -214,9 +217,14 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
   });
 
   // The app's own windows load the app itself, whose certificate errors stand (Electron refuses them).
-  app.on('certificate-error', (event, contents, url, error, certificate, callback) => {
-    if (!byContents.has(contents.id)) return;
-    if (!network.vouches(contents.session, error, certificate, new URL(url).hostname)) return;
+  app.on('certificate-error', (event, contents, url, error, certificate, callback, isMainFrame) => {
+    const tab = byContents.get(contents.id);
+    if (!tab || error !== BROWSER_UNTRUSTED_ISSUER_REASON) return;
+    const site = new URL(url);
+    if (!network.vouches(contents.session, certificate, site.hostname)) {
+      if (!isMainFrame || site.protocol !== 'https:' || !tab.userFacing || tab.policy.automation) return;
+      if (!tab.personal?.verifySite(site, certificate)) return;
+    }
     event.preventDefault();
     callback(true);
   });
@@ -351,7 +359,7 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
 
     // A view that never loaded a page has no renderer: Page.enable would never answer (29 §12 V1).
     await contents.loadURL('about:blank');
-    if (op.partition === PERSONAL_PARTITION) tab.personal = createPersonalView(tab.tabId, view, emit);
+    if (op.partition === PERSONAL_PARTITION) tab.personal = createPersonalView(tab.tabId, view, emit, sitePins);
     contents.debugger.attach('1.3');
     contents.debugger.on('message', (_event, method, params, sessionId) => {
       emit({ type: 'browser.cdpEvent', tabId: tab.tabId, method, params, ...(sessionId ? { sessionId } : {}) });
@@ -468,7 +476,9 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       const tab = tabs.get(action.tabId);
       if (tab?.personal === undefined) return;
       clearIndicator(tab);
-      if (action.kind === 'zoom') {
+      if (action.kind === 'trustCertificate') {
+        if (tab.userFacing && !tab.policy.automation) tab.personal.trustCertificate(action.certificateId);
+      } else if (action.kind === 'zoom') {
         tab.view.webContents.setZoomFactor(action.factor);
         // Chromium 按站点共享缩放比例。
         for (const entry of tabs.values()) entry.personal?.report();
