@@ -70,6 +70,14 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     { servers: Map<string, Selection>; currentServerId: string | null; answer: AbortController }
   >();
   const reconnecting = new Map<string, Promise<SshServerDTO>>();
+  // 多个对话同时首次登录或断线重连时，共享握手，各自核对目标与选择。
+  function connect(serverId: string) {
+    const pending = reconnecting.get(serverId);
+    if (pending) return pending;
+    const request = servers.reconnect(serverId).finally(() => reconnecting.delete(serverId));
+    reconnecting.set(serverId, request);
+    return request;
+  }
   function current({ conversationId, serverId }: SshRef) {
     const selected = chats.get(conversationId)?.servers.get(serverId);
     if (!selected)
@@ -143,12 +151,7 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       server.disconnectReason === SshDisconnect.Lost &&
       (server.authKind !== SshAuthKind.Password || server.hasCredential)
     ) {
-      let pending = reconnecting.get(serverId);
-      if (!pending) {
-        pending = servers.reconnect(serverId).finally(() => reconnecting.delete(serverId));
-        reconnecting.set(serverId, pending);
-      }
-      server = await pending;
+      server = await connect(serverId);
       if (current(ref) !== selected) throw changedTarget();
     }
     const { connectionId, name, environment, username, host, port } = server;
@@ -232,7 +235,7 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
         if (!isDeepStrictEqual(profile, sshUseTargetSchema.parse(server))) throw changedTarget();
       };
       validate(servers.describe(serverId));
-      const server = await servers.reconnect(serverId);
+      const server = await connect(serverId);
       signal?.throwIfAborted();
       validate(server);
       if (!server.connectionId) throw disconnected();

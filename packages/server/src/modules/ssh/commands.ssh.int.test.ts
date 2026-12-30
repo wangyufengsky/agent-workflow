@@ -334,3 +334,26 @@ it('加入目标复用审批，拒绝和配置改变不会越权。完全访问�
   expect(await confirm(login)).toMatchObject({ ok: true, output: { serverId: ref.serverId, connected: true } });
   expect(t.app.services.ssh.conversations.list(id).items).toHaveLength(1);
 });
+
+it('两个对话同时加入尚未连接的服务器，复用同一连接并分别保留目标', async () => {
+  await t.app.services.credentials.setupMasterPassword(randomUUID());
+  const { body: server } = await t.call(saveSshServerOp, { config: target.config, secret: target.password });
+  const trustedHost = { algorithm: 'ssh-ed25519', fingerprint: (await target.fingerprint()) as string };
+  await t.call(connectSshServerOp, { id: server.id, trustedHost });
+  await t.call(disconnectSshServerOp, { id: server.id });
+  const chats = t.app.services.ssh.conversations;
+  const create = async () => (await t.call(createConversationOp, { permissionMode: PermissionMode.Full })).body.id;
+  const ids = [await create(), await create()];
+  const use = async (id: string) => {
+    const input = await chats.capture(id, sshUseServerOp.id, { serverId: server.id });
+    return chats.useServer(id, sshUseServerOp.input.parse(input));
+  };
+  const results = await Promise.allSettled(ids.map(use));
+  expect(results).toMatchObject(
+    ids.map(() => ({ status: 'fulfilled', value: { serverId: server.id, connected: true } })),
+  );
+  const selections = ids.map((id) => chats.list(id));
+  const connectionId = selections[0]?.items[0]?.connectionId;
+  expect(connectionId).toBeTruthy();
+  for (const chat of selections) expect(chat).toMatchObject({ currentServerId: server.id, items: [{ connectionId }] });
+});

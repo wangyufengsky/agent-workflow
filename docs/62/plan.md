@@ -122,4 +122,5 @@
 - macOS arm64 开发构建中，使用免费的 `opencode/deepseek-v4.1-flash-free` 直接说「帮我登录 SIT 的发布验证服务器」，没有点「＋」。核对工具记录中的 `ssh_list_servers`、`ssh_use_server` 和实际读取的随机编号。收起工作台，聊了一轮算术后替换远程文件，再说「再看看刚才那台服务器」，确认同一连接读回**新**编号、侧栏自动展开。另测首次连接时只在应用内输入密码、信任新主机并继续原任务，核对对话记录不含该密码。
 - 免费模型服务在两次复测中出现 TLS 证书校验错误。保留证书校验，以上两条旅程均有独立成功记录。输入密码的场景也用免费的 `opencode/mimo-v2.6-flash-free` 复验通过，测试账本费用为零。
 - 通过真实 OpenSSH 回归独立命令分段输出、86 MiB 文件传输及进度、共享终端接管与多环境编辑。浏览器覆盖「＋」选择后清空输入区、切回原会话、移除目标和折叠输出。终端效果见[亮色应用](evidence/session-codex.png)与[深色应用](evidence/session-default.png)。退出应用后仍只恢复已保存的服务器配置，连接和当前选择不跨进程恢复。
+- 两个对话同时请求连接同一台离线服务器，原实现会让其中一次请求失效。复用按服务器合并的重连请求后，两个对话各自记住目标，并共享同一个连接。只读挂载的 macOS arm64 预览包也验证了自然语言跨话题回访与独立终端退出释放。
 - 对应测试为[连接](../../packages/server/src/modules/ssh/connections.ssh.int.test.ts)、[会话与权限](../../packages/server/src/modules/ssh/commands.ssh.int.test.ts)、[工作台](../../e2e/ssh-commands.browser.spec.ts)与[真实桌面](../../e2e/ssh-live.electron.spec.ts)。使用隔离数据和临时服务器，未访问个人或企业服务器。

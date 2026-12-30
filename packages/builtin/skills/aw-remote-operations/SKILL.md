@@ -1,6 +1,6 @@
 ---
 name: aw-remote-operations
-description: "Use to discover saved servers, log in through AW SSH, compare environments, transfer files, edit configuration or share a terminal."
+description: "Use when connecting to saved SSH servers in AW, comparing environments, transferring files, editing configuration or sharing a terminal."
 ---
 
 # 远程服务器操作
