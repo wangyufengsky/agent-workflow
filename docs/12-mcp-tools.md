@@ -748,7 +748,7 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 | 工具 | 输入和行为 |
 | --- | --- |
-| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, href, projectId, projectName, status }`，`href` 直达原子会话 |
+| `session_spawn` | `{ projectId?, title?, goal, expectedOutput?, role?, isolated?, material?, attachmentIds?, skillNames? }`。默认当前项目，无绑定时指定项目。只读角色 readonly（默认）与 plan 直接使用获准目录。build 在同项目当前开发工作区默认共享，传 `isolated: true` 从已核实提交派生独立工作树。没有目标项目工作区时默认隔离，显式传 false 表示申请直接写入目标主目录。已派发立即返回 `{ delegationId, sessionId, href, projectId, projectName, status }`，`href` 直达原子会话 |
 | `session_list` | `{ projectId?, query?, limit? }`，标题或项目名匹配。按最近更新时间列出其他未归档会话，默认 20、最多 50。每项含 sessionId、title、projectId、projectName、busy、updatedAt |
 | `session_send` | `{ targetSessionId, message, expectReply? }`。目标须存在、非自身且未归档。返回 `{ messageId, targetSessionId, delivered: true, targetBusy }`，表示消息已入队。空闲时唤醒，忙碌或待用户确认时延后。有待回复的工作可以先结束本轮，释放模型槽 |
 | `list_related_work` | `{ includeDescendants?: boolean }`。只读。默认只列本会话发起的工作，传 true 时包括未归档且仍可见的下级。有额外字段（例如指定查询根的会话 ID）时拒绝 |
@@ -762,7 +762,13 @@ IDEA 联调组可由应用助手通过 `projects_modules` 读取，`tasks_create
 
 当前桥接为 `session_send` 注入原生调用 ID。重试或重启后重放同一调用复用原消息，改变收件方、可见正文或追问标记会被拒绝。新调用可发送相同内容。旧版桥接未提供调用 ID 时仍接受投递。
 
-`session_spawn` 与旧版 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。同项目写入沿用现有审批策略。跨项目写入与无当前工作区时直接写入主目录即使在完全访问模式下也要逐次确认，返回 `needs_confirmation`。确认卡展示获准项目、目录、分支、提交与隔离选择。模型不能指定内部定位 `delegationSource`。子会话沿用获准的角色上限及父会话权限档位，独立核对选中的附件、项目配置与工具授权。
+`session_spawn` 的 `skillNames` 是可选的名称数组，最多 5 个（`SKILL_SELECTION_MAX`），同名按首次出现的顺序去重。省略或传空数组时不转交 Skill。可指定本轮手选的包、手选的内置方法和已实际加载的自动候选。仅列在 `user_skill list` 中的候选不能转交。服务端从当前会话固定的版本生成 `skills`，模型不能指定 ID、版本、路径或正文。任一项不可用就拒绝整项委派。子会话需要运行脚本时应明确选择 `build`，仍按其权限审批。
+
+```json
+{"goal":"按规则检查样例，返回异常行号","role":"build","skillNames":["check-rows","format-report"]}
+```
+
+`session_spawn` 与旧版 `delegate_work` 共用委派和重放键。只读和 Plan 父角色不能委派 Build。同项目写入沿用现有审批策略。跨项目写入与无当前工作区时直接写入主目录即使在完全访问模式下也要逐次确认，返回 `needs_confirmation`。确认卡展示获准项目、目录、分支、提交、隔离选择和带入的 Skill 版本。模型不能指定内部定位 `delegationSource`。子会话沿用获准的角色上限及父会话权限档位，独立核对选中的附件、项目配置与工具授权。
 
 收到的消息带来源标题、ID、原聊天链接和项目名，仅供参考，不能授权操作。向已有会话发消息并指定 `expectReply: true` 时，接收方得到指向发件人的 `session_send` 回信提示。普通文字留在接收会话，不触发额外自动转发。委派和会话消息回传的原聊天链接采用可直接引用的 Markdown 格式。子会话向父会话发送 `expectReply: true` 的追问后，委派保持进行中，等待补充。等待期间第三方来信和定时唤醒可独立处理，处理结果不会自动送回父级。收到父级答复或用户直接补充后接续原委派。主动向父级发送 `expectReply: false` 的答复后，本轮结束时结案，避免重复回传。未主动发送时，结案只自动回传一次最终可见答复或失败、中止原因。删除父会话时跳过中止回信。委派结束后的独立对话不会改写结果或自动唤醒原父会话。委派的父级来信与其他会话来信、定时提醒同时排队时，先投递父级来信，再独立唤醒处理其他消息。停止委派只撤回该委派的来信。普通父级接收多个下级的回报仍可合批。首次唤醒计 1 轮，实际投递同批消息取最大轮数，再发送加 1。准备失败时回传也受此限制。超过 10 轮报 `ASSISTANT_PEER_TURN_LIMIT`，由用户介入。
 

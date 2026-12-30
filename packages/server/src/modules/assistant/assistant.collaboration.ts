@@ -18,6 +18,7 @@ import {
 import { and, desc, eq, gte, inArray, isNull, lte, max, or, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { implement } from '../../core/operations/operations.ts';
+import { checkDelegatedSkills } from './assistant.capabilities.ts';
 import {
   assistantDelegationsTable as jobs,
   assistantSessionMessages as messages,
@@ -38,7 +39,10 @@ const delegated = { ...delegateConversationOp, input: delegationCallSchema };
 type Delegation = z.output<typeof delegationCallSchema>;
 type Job = typeof jobs.$inferSelect;
 export function createCollaboration(
-  deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'events' | 'slots' | 'locks' | 'projects' | 'log'>,
+  deps: Pick<
+    AssistantServiceDeps,
+    'db' | 'unit' | 'clock' | 'events' | 'slots' | 'locks' | 'projects' | 'log' | 'skills'
+  >,
   assistant: AssistantService,
   peers: SessionPeers,
 ) {
@@ -259,6 +263,8 @@ export function createCollaboration(
     if (targetProjectId) peers.nextHop(id);
     const mode = assistant.permissionMode(id);
     const agent = assistant.development.agents.find(agentId, projectId);
+    if (input.skills)
+      checkDelegatedSkills(agent, input.skills, deps.skills.authorizedSelection(input.skills, projectId));
     if (attachmentIds?.length) {
       const owned = new Set(assistant.listAttachments(id).map((a) => a.id));
       if (attachmentIds.some((a) => !owned.has(a))) throw denied();
@@ -288,7 +294,13 @@ export function createCollaboration(
       goal,
       expected,
       directory: childWorkspace.directory,
-      checkout: { source, workspaceId: childWorkspace.id, isolated: input.isolated, requestFingerprint },
+      checkout: {
+        source,
+        workspaceId: childWorkspace.id,
+        isolated: input.isolated,
+        requestFingerprint,
+        skills: input.skills,
+      },
       role: agent.role,
       agent: agent.name,
       mode,
@@ -346,6 +358,7 @@ export function createCollaboration(
         row &&
         (row.targetProjectId !== (input.targetProjectId ?? null) ||
           Object.values(DevelopmentRole).some((role) => role === input.agentId && role !== row.role) ||
+          input.skills !== undefined ||
           (row.checkout && row.checkout.isolated !== input.isolated) ||
           row.goal !== input.goal ||
           row.expected !== input.expected)

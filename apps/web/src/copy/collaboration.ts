@@ -51,6 +51,7 @@ export const COLLABORATION_COPY = {
   goal: '工作目标',
   expected: '预期输出',
   material: '补充资料',
+  delegatedSkills: '带入的 Skill',
   older: '加载更早的消息',
   role: '执行角色',
   location: '工作目录',

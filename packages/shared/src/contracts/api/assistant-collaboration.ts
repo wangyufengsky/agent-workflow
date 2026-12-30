@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SKILL_SELECTION_MAX } from '../../constants/limits.ts';
 import { MCP_ASSISTANT_TOOL_PREFIX } from '../../constants/opencode.ts';
 import { AssistantToolName, assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
 import { deckStatusSchema } from '../../enums/deck.ts';
@@ -15,6 +16,7 @@ import { sourceDesignTargetSchema, sourceReviewTabSchema } from './assistant-sou
 import { workspaceChangesSchema } from './assistant-workbench.ts';
 import { attachmentIdsSchema } from './attachments.ts';
 import { questionPayloadSchema } from './inbox.ts';
+import { skillRefSchema } from './skills.ts';
 
 const key = z.string().trim().min(1);
 const businessRefs = [
@@ -100,12 +102,17 @@ export const applyDelegationSchema = z.strictObject({
   revision: key.optional(),
 });
 export type ApplyDelegation = z.infer<typeof applyDelegationSchema>;
-/** 仅 MCP 委派与确认卡携带目标项目、跨项目标记和原消息定位。 */
+/** 自动发现的包成为子会话的必读资料，逐级委派时仍须复核最初的发现权限。 */
+const delegatedSkillSchema = skillRefSchema.extend({ automatic: z.boolean().optional() });
+export type DelegatedSkill = z.infer<typeof delegatedSkillSchema>;
+
+/** 仅 MCP 委派与确认卡携带目标项目、跨项目标记、原消息定位与服务端核实的版本。 */
 export const delegationCallSchema = delegationInputSchema.extend({
   sourceSeq: z.int().positive().optional(),
   targetProjectId: key.optional(),
   crossProject: z.boolean().optional(),
   delegationSource: delegationSource.optional(),
+  skills: z.array(delegatedSkillSchema).min(1).max(SKILL_SELECTION_MAX).optional(),
   title: key.optional(),
 });
 export const sessionMessageSchema = z.object({

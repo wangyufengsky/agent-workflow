@@ -62,6 +62,18 @@ export function agentForScope(agent: DevelopmentAgentDTO | undefined, delegated:
   return agent && delegated ? { ...agent, builtinSkillNames: delegatedSkills.get(agent.role) ?? [] } : agent;
 }
 
+/** 创建及排队后启动时都按子会话范围复核。缺少任一指定版本就中止整项委派。 */
+export function checkDelegatedSkills<T extends SkillRef>(
+  agent: DevelopmentAgentDTO | undefined,
+  refs: SkillRef[],
+  selected: T[],
+) {
+  const scoped = agentForScope(agent, true);
+  if (!scoped || selected.length !== refs.length || selected.some((skill) => !mayUseSkill(skill, scoped)))
+    throw new AppError(ErrorCode.SkillAssistantDisabled, 'A requested skill is unavailable in the child session');
+  return selected;
+}
+
 /** 这里只裁掉当前会话必然无法使用的操作。可显式指定别的项目、对象或申请确认的操作仍按业务参数授权。 */
 export function conversationToolScope(
   { db, databases }: { db: DbExecutor; databases: Pick<DatabasesService, 'linkedIds'> },

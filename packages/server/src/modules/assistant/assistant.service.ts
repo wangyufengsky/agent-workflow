@@ -20,6 +20,7 @@ import {
   assistantToolName,
   type ChartSpec,
   createTaskOp,
+  type DelegatedSkill,
   type DevelopmentProposal,
   DevelopmentRole,
   type DevelopmentSuggestion,
@@ -48,6 +49,7 @@ import {
   type SaveWorkbenchReportDraft,
   type SendAssistantMessageRequest,
   ServerEventType,
+  type SkillRef,
   sshAssistantContracts,
   startGitReviewOp,
   TranscriptEntryKind,
@@ -96,6 +98,7 @@ import type { BusinessDeps } from './assistant.business-work.ts';
 import {
   agentForScope,
   agentName,
+  checkDelegatedSkills,
   conversationToolScope,
   mayCall,
   mayUseSkill,
@@ -224,6 +227,7 @@ type Turn = PeerTurn &
     selectedModel?: OpencodeModel;
     efforts: ModelEffort[];
     source: 'user' | 'app';
+    delegatedSkills?: DelegatedSkill[];
     inbox?: { independent: boolean; fromParent: boolean; fromCondition: boolean; wakeIds: number[] };
     sourceSeq?: number;
     userRequest?: string;
@@ -266,6 +270,11 @@ const titleOf = (text: string) =>
     .trim()
     .replace(/\s*\n[\s\S]*/, '')
     .slice(0, ASSISTANT_TITLE_MAX_CHARS);
+
+const loadedSkillEntry = ({ id, name, version }: SkillRef): NewTranscriptEntry => ({
+  kind: TranscriptEntryKind.System,
+  data: { event: TranscriptSystemEvent.SkillLoaded, skill: { id, name, version } },
+});
 
 /** 主会话的生命周期。运行目录与会话产物目录分开，回合共用原生会话绑定、排队、停止与恢复。 */
 export function createAssistantService(deps: AssistantServiceDeps) {
@@ -909,7 +918,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     if (input.source === 'app') {
       // 只延续同一用户请求的成功确认。不从通知正文、过期选择或混合唤醒中取得脚本资格。
       const receipt = queued.length === 1 ? queued[0] : undefined;
-      if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
+      if (turn.inbox?.fromParent && delegation?.checkout?.skills) {
+        // 只认仍在进行的委派首信和父级补充。独立来信、定时唤醒和已结束的委派不带入能力。
+        const refs = delegation.checkout.skills;
+        turn.skills = turnSkills(checkDelegatedSkills(turn.agent, refs, deps.skills.resumeSelected(refs, c.projectId)));
+        turn.delegatedSkills = refs;
+      } else if (receipt?.confirmationId && repo.successfulConfirmation(id, receipt.confirmationId)) {
         const source = confirmedUserSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
         if (source?.refs.length === 0) turn.sourceSeq = source.seq;
         else if (source) {
@@ -1010,6 +1024,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       turn.outputs = { attached: new Set(), watch: conversationFiles.watchOutputs(id) };
       const startSeq = unit.transact(() => {
         const seq = input.source === 'user' ? input.show() : turn.firstSeq;
+        if (turn.delegatedSkills && pending.some((m) => m.kind === 'peer' && m.sourceId === delegation?.id))
+          transcripts.append(c, turn.delegatedSkills.map(loadedSkillEntry), unit.afterRollback);
         if (turn.checkout && (input.source === 'user' || turn.autoHop))
           history.start(id, turn.id, sessionId, seq, turn.checkout);
         return seq;
@@ -1679,13 +1695,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       directory: turn.directory,
       outputDirectory,
       signal: signal ? AbortSignal.any([signal, turn.delegation.signal]) : turn.delegation.signal,
-      onLoad: ({ id, name, version }) =>
-        record(c, [
-          {
-            kind: TranscriptEntryKind.System,
-            data: { event: TranscriptSystemEvent.SkillLoaded, skill: { id, name, version } },
-          },
-        ]),
+      onLoad: (skill) => record(c, [loadedSkillEntry(skill)]),
       access: {
         mode: c.permissionMode,
         ...state.permissions.skillAccess(),
@@ -1895,7 +1905,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       usage.dispose();
       await terminals.dispose();
     },
-    /** The conversation an assistant MCP call comes from (15 §2). */
+    /** 只按本轮已加载的名称取版本，嵌套时保留自动发现来源。 */
+    delegationSkills(id: string, names: string[], projectId: string, role: DevelopmentRole) {
+      const turn = live.get(id)?.turn;
+      const loaded = turn?.delegatedSkills ?? turn?.skills?.loadedSkills();
+      const refs = [...new Set(names)].map((name) => {
+        const ref = loaded?.find((item) => item.name === name);
+        if (!ref)
+          throw new AppError(ErrorCode.McpToolNotAllowed, 'Only skills loaded in this turn can be delegated', { name });
+        return { id: ref.id, name, version: ref.version, ...(ref.automatic && { automatic: true }) };
+      });
+      const agent = development.agents.find(role, projectId);
+      return checkDelegatedSkills(agent, refs, deps.skills.authorizedSelection(refs, projectId));
+    },
     useSkill(c: Conversation, input: UserSkillInput, signal?: AbortSignal) {
       const { runtime, context } = skillSession(c, signal, input.action === 'run');
       return runtime.use(input, context);
