@@ -187,6 +187,7 @@ opencode 1.19 的已有会话目录不能通过发送参数或 fork 改变。迁
 | 面板材质 | 底 `--frost-sheen` 叠 `--frost`（不透明度 0.8），`backdrop-filter: var(--frost-filter)`（模糊 28px + 饱和度）；顶部 1px `--frost-edge` 高光、1px `--hairline` 外描边、`--frost-shadow`；圆角 `--r-xl`；z-index 35（页面菜单之上、抽屉与对话框之下） |
 | 卡片 | `--frost-card` 底、1px `--line-2` 描边、圆角 `--r-md`；头部为 30px 图标块（accent / danger 色调）+ 弱化的类型小字 + 标题 + 状态胶囊；等待确认的卡片外加 3px `--accent-fill`（critical 为 `--danger-fill`）光圈 |
 | 用户消息 | 右对齐，`--bubble` 浅底，最大宽 86%，圆角 16px（右下 6px） |
+| 长提问 | 已发送的用户正文超过 20 个显示行时默认预览前 20 行，按实际宽度计入自动换行。点「显示更多」展开，点「收起」恢复预览。只折叠正文，附件、引用和操作保持可用。「复制消息」复制全文。见[亮色示例](review/user-message-fold/user-message-codex.png)和[深色示例](review/user-message-fold/user-message-default.png)。 |
 | 助手正文 | 无气泡、全宽 Markdown；知识问答的引用 `[[n]](link)` 显示为数字小胶囊（`aria-label`「引用 n」），点击在应用内打开原文 |
 | 动作条 | 一次工具调用一行：20px 状态图标（完成 ✓ / 失败 ! / 中断 ■ / 运行中旋转的光点）、动作（操作的中文标题，`copy/operations.ts`；助手专用工具与 opencode 原生工具的动词在 `TOOL_COPY`；用户自己的 MCP 工具为「使用外部工具」）、处理的对象（文件名、命令等，等宽弱化）。不需确认的写操作（总是允许）可展开为参数摘要；动作条可就地展开，显示内部工具名与原始输入输出。等待确认的调用（工具返回 `needs_confirmation`，`needsConfirmationOutputSchema`）不单独成行，由确认卡片代表 |
 | 图 | 消息流的 `chart` 条目渲染为卡片：标题、图（柱状纵向 / 横向按标签长度自动选、折线、环形饼图、自上而下的流程图）、口径说明；共用 `components/charts/`，颜色只用主题令牌，每张图附读屏数据表或节点与连线列表；本轮新到达的图从 0 长出，回看时不播放。成功的 `show_chart` / `show_flowchart` 调用折叠到「绘图过程」（35 §5，D138–D142） |

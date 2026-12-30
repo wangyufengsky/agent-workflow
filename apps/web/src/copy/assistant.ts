@@ -37,6 +37,7 @@ export const ASSISTANT_COPY = {
   panel: '应用助手',
   messageUnavailable: '这条消息暂时无法显示。',
   earlierMessages: '加载更早的消息',
+  showMore: '显示更多',
   historyUnavailable: '暂时无法显示这段对话的历史消息。',
   open: `打开助手（${MOD_KEY}J）`,
   shortcut: `${MOD_KEY}J`,

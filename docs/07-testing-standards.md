@@ -153,6 +153,7 @@ Git 审查回传与权限（J24）：`assistant.git-review-specialist.int.test.t
 
 ### 统一工作区（52 · A01–A06）
 
+- `shell-assistant-scroll` 验证长提问的预览行数、分屏换行、键盘访问链接、复制全文和重开后贴底。助手长回复仍完整显示，输入框留在视口内。
 - 旧设置与授权用 `assistant.unified.int.test.ts` 对照新库、旧 simple 和 pro 库。保留旧键可供旧版读取，新版不接受写该键。通过 MCP 列举与调用，验证角色仍约束写操作。真实模型用 `pnpm test:live assistant-branches.live` 在临时仓库中列出新建的随机分支，同时核对工具名和实际结果。
 - 浏览器用 `unified-navigation`、`unified-conversation`、`assistant-tabs` 和 `workspace-acceptance` 逐项验证业务页、项目、消息、快捷键、标签、阅读位置与控件边界。J9 覆盖全部主题。六态路由用契约响应验证，`runtime-status.electron` 单独重启临时应用托管的真实服务，验证状态变化与返回草稿。
 - [59 §3](59-work-continuity.md#pr1) 在 `assistant-environment-drafts` 和 `unified-conversation` 用真实创建、拒绝、排队和延迟响应核对提交快照、接收会话及输入焦点。分别在主页、侧栏核对两次请求的附件和技能。用 `assistant-commands`、`excel-script` 覆盖上传中运行命令、首发时收紧表格范围。主页切换直接开始、AI 拆解和问助手时，核对原任务与下一条消息各自的附件 ID，离开再回来也不会夹带已受理的附件。提交后立即移除卡片时，核对没有删除原件且任务实际接收到该附件。用 `assistant-welcome` 检查空白 Build 会话转交任务，历史先到或在等待状态显示前继续输入时保留新需求。

@@ -1,6 +1,6 @@
 import { EntityKind } from '@aw/shared';
 import { useNavigate } from '@tanstack/react-router';
-import { memo, type ReactNode, useId } from 'react';
+import { memo, type ReactNode, useId, useMemo } from 'react';
 import type { Components } from 'react-markdown';
 import { ROUTES } from '../../app/routes.ts';
 import { ExternalLink } from '../../components/external-link.tsx';
@@ -88,25 +88,28 @@ const components: Components = {
   },
 };
 
-export function MessageText({ text }: { text: string }) {
+/** 会话文件可能晚于消息到达。文件名变成链接时，折叠预览也要更新可聚焦范围。 */
+export function useMessageText(text: string) {
   const { index } = useMessageLinks();
-  let offset = 0;
-  return linkParts(text, index).map(({ kind, value }) => {
-    offset += value.length;
-    if (kind === 'web')
-      return (
-        <BrowserLink key={offset} href={value}>
-          {value}
-        </BrowserLink>
-      );
-    if (kind === 'file')
-      return (
-        <FileLink key={offset} name={value}>
-          {value}
-        </FileLink>
-      );
-    return value;
-  });
+  return useMemo(() => {
+    let offset = 0;
+    return linkParts(text, index).map(({ kind, value }) => {
+      offset += value.length;
+      if (kind === 'web')
+        return (
+          <BrowserLink key={offset} href={value}>
+            {value}
+          </BrowserLink>
+        );
+      if (kind === 'file')
+        return (
+          <FileLink key={offset} name={value}>
+            {value}
+          </FileLink>
+        );
+      return value;
+    });
+  }, [text, index]);
 }
 
 export const ReplyMarkdown = memo(function ReplyMarkdown({ source }: { source: string }) {
