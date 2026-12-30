@@ -1,6 +1,6 @@
 /** Route paths (14 §1); TanStack Router uses `$param`. */
 export const ROUTES = {
-  /** First run only: without any project every shell page leads here (14 §3.1). */
+  /** 首次启动且没有项目时的引导页。浏览器和全局设置等页面可以独立进入（14 §3.1）。 */
   onboarding: '/onboarding',
   /** The same environment checks inside the shell (14 §3.1a). */
   environment: '/environment',
@@ -66,6 +66,7 @@ export const ROUTES = {
   devComponents: '/dev/components',
 } as const;
 export type RoutePath = (typeof ROUTES)[keyof typeof ROUTES];
+export const CA_SETTING_ID = 'setting-ca';
 
 /** Route ids for `getRouteApi`: pages inside the sidebar layout live under the pathless `_shell` route. */
 export const ROUTE_IDS = {

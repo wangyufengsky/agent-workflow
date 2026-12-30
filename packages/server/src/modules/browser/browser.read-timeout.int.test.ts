@@ -88,9 +88,9 @@ it.each(['open', 'initialize'] as const)('整体截止发生在 %s 尚未交付�
       async request(op) {
         const result = await host.request(op);
         if (
-          op.tabId.startsWith('assistant-read:') &&
           ((phase === 'open' && op.kind === 'open') ||
-            (phase === 'initialize' && op.kind === 'cdp' && op.method === 'Page.enable'))
+            (phase === 'initialize' && op.kind === 'cdp' && op.method === 'Page.enable')) &&
+          op.tabId.startsWith('assistant-read:')
         ) {
           opened.resolve();
           await release.promise;

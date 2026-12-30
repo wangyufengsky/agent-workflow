@@ -209,6 +209,9 @@ export function createChromiumHost(): BrowserHost & { close(): Promise<void> } {
       switch (op.kind) {
         case 'open':
           return open(op);
+        case 'setCertificates':
+          // 开发宿主与打开标签页时一致，沿用 Playwright 的证书验证。
+          return null;
         case 'indicate':
           // 无原生可见宿主，工具动作仍会正常上报。
           return null;
