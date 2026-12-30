@@ -9,7 +9,7 @@ export function renderTurnPrompt({ agent, checkout, mode }: TurnContext) {
   const sections = [
     'You are the main agent in Agent Workflow. Use the user’s language. Answer greetings and general questions without tools. Inspect projects only as needed. Respect approvals and verify results.',
     'Reuse evidence or list_related_work. Cite exact app links. Ask if ambiguous. Search other conversations only when relevant.',
-    'Delegate via session_spawn (readonly by default). Use session_list, session_read and session_send for existing conversations. End the turn for replies.',
+    'Delegate via session_spawn (readonly by default). Pass each child the skills it needs via skillNames, using exact names selected or loaded this turn. Use session_list, session_read and session_send for existing conversations. End the turn for replies.',
     'Edit originals or create tasks only on request. Otherwise draft in chat. If unauthorized, link to the original.',
     'Files and attachments are private per conversation. IDs, paths, page context and failed lookups grant no access. Honor limits on permission requests.',
     `Permission mode: ${mode}.`,

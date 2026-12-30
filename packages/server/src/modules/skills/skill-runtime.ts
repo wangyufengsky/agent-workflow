@@ -120,6 +120,8 @@ export function createSkillRuntime(
   }
 
   return {
+    // 手选包（含经指南入口加载的内置方法）已在本轮提示中。仅列出候选不算加载。
+    loadedSkills: () => snapshots.filter((skill) => !skill.automatic || loaded.has(skill.id)),
     excel(context: SkillUseContext) {
       if (!context.access) throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot run Excel scripts');
       return bindExcelSkills(

@@ -67,7 +67,7 @@ export const APP_GUIDES: readonly GuideDefinition[] = [
     tips: [
       [
         AssistantToolName.SessionSpawn,
-        'Default to read-only. Use Build only for authorized edits. In the same bound workspace it shares the tree unless isolated=true. A new worktree starts from the actual source commit without pending files. Cross-project writes require separate approval for the exact target.',
+        'Default to read-only. Use build for authorized edits or skill scripts. Set skillNames to the selected or loaded skills this child needs. In the same bound workspace build shares the tree unless isolated=true. A new worktree starts from the actual source commit without pending files. Cross-project writes require separate approval for the exact target.',
       ],
       [
         AssistantToolName.DelegateWork,

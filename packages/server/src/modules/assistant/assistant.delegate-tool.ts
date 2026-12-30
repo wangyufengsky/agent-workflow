@@ -6,6 +6,7 @@ import {
   delegateConversationOp,
   delegateWorkInputSchema,
   ErrorCode,
+  SKILL_SELECTION_MAX,
 } from '@aw/shared';
 import { z } from 'zod';
 import { denied, sessionCallKey } from './assistant.collaboration-scope.ts';
@@ -19,6 +20,7 @@ const spawn = delegateWorkInputSchema.omit({ expected: true }).extend({
   projectId: key.optional(),
   title: key.max(ASSISTANT_TITLE_MAX_CHARS).optional(),
   expectedOutput: key.optional(),
+  skillNames: z.array(key).max(SKILL_SELECTION_MAX).optional(),
 });
 
 function callIdentity({ conversation, callId }: AssistantToolContext, spawn: boolean) {
@@ -38,7 +40,7 @@ export function delegationTools(
   async function dispatch(
     { role = DevelopmentRole.Readonly, ...args }: z.output<typeof delegateWorkInputSchema>,
     ctx: AssistantToolContext,
-    target?: { targetProjectId: string; title?: string | undefined },
+    target?: { targetProjectId: string; title?: string | undefined; skillNames?: string[] | undefined },
   ) {
     const { id, requestId } = callIdentity(ctx, !!target);
     const write = role === DevelopmentRole.Build;
@@ -55,6 +57,9 @@ export function delegationTools(
     const turn = ctx.conversation.opencodeSessionId
       ? assistant.delegationSignal(id, ctx.conversation.opencodeSessionId)
       : undefined;
+    const skills = target?.skillNames?.length
+      ? assistant.delegationSkills(id, target.skillNames, target.targetProjectId, role)
+      : undefined;
     const checkout = write ? await delegationSource(assistant, id, target?.targetProjectId) : undefined;
     ctx.signal?.throwIfAborted();
     turn?.throwIfAborted();
@@ -63,7 +68,8 @@ export function delegationTools(
       requestId,
       sourceSeq,
       ...args,
-      ...target,
+      ...(target && { targetProjectId: target.targetProjectId, title: target.title }),
+      ...(skills && { skills }),
       ...(checkout && { delegationSource: checkout }),
       ...(crossProject ? { crossProject: true } : {}),
       agentId: role,
@@ -83,9 +89,9 @@ export function delegationTools(
     {
       name: AssistantToolName.SessionSpawn,
       description:
-        'Start a child session in projectId (default: current project) and return immediately. Optional role: readonly (default), plan, or build. For build, isolated: false shares the current workspace only in that same project. Otherwise false requests its main checkout. The default outside this workspace is true, starting a separate Git worktree from the target commit without pending edits. Cross-project writes and direct access outside the current workspace require one-time approval. Only pass material and attachments from this chat. Replies arrive here automatically.',
+        'Start a child session in projectId (default: current project) and return immediately. Optional role: readonly (default), plan, or build. Pass skillNames to give this child specific skills selected or loaded this turn, by exact name. None by default. Only build can run scripts, subject to approval. For build, isolated: false shares the current workspace only in that same project. Otherwise false requests its main checkout. The default outside this workspace is true, starting a separate Git worktree from the target commit without pending edits. Cross-project writes and direct access outside the current workspace require one-time approval. Only pass material and attachments from this chat. Replies arrive here automatically.',
       input: spawn,
-      handler({ projectId, title, expectedOutput, ...args }: z.output<typeof spawn>, ctx) {
+      handler({ projectId, title, expectedOutput, skillNames, ...args }: z.output<typeof spawn>, ctx) {
         const targetProjectId = projectId ?? ctx.conversation.projectId;
         if (!targetProjectId)
           throw new AppError(ErrorCode.ValidationFailed, 'Specify a projectId for the child session');
@@ -93,6 +99,7 @@ export function delegationTools(
         return dispatch({ ...args, expected: expectedOutput ?? '给出有依据的清晰结论' }, ctx, {
           targetProjectId,
           title,
+          skillNames,
         });
       },
     },
