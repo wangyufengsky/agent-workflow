@@ -111,6 +111,22 @@
   font-size: var(--fs-xl);
 }
 
+.certificate {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+  overflow-wrap: anywhere;
+}
+
+.certificate code {
+  background: var(--fill-1);
+  padding: var(--s-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  user-select: text;
+}
+
 .list {
   display: grid;
   gap: var(--s-2);

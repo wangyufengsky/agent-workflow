@@ -1,6 +1,6 @@
 import { X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
-import { BROWSER_UNTRUSTED_ISSUER_REASON, type BrowserNetwork } from '@aw/shared';
+import type { BrowserNetwork } from '@aw/shared';
 import type { Certificate, Request, Session } from 'electron';
 
 /** Chromium's net error for a certificate no trusted root vouches for; any other failure stands. */
@@ -31,19 +31,32 @@ function chainOf(certificate: Certificate): X509Certificate[] {
   return chain;
 }
 
-/**
- * Whether a server certificate Chromium could not tie to a trusted root is vouched for by one of the settings'
- * CAs (D176): the leaf is current, names `hostname` and may serve TLS; each link up is signed by a current CA; the
- * chain ends at a settings certificate, or at a certificate it signed. Revocation is not checked.
- */
-export function vouchedFor(certificate: Certificate, hostname: string, anchors: X509Certificate[], now: Date): boolean {
-  const chain = chainOf(certificate);
-  const [leaf] = chain;
-  if (leaf === undefined || !isCurrent(leaf, now)) return false;
+/** 企业 CA 和用户核对的站点证书都要检查有效期、主机名和服务器用途。 */
+function validServer(leaf: X509Certificate, hostname: string, now: Date): boolean {
+  if (!isCurrent(leaf, now)) return false;
   const host = hostname.replace(/^\[(.*)\]$/, '$1');
   if ((isIP(host) === 0 ? leaf.checkHost(host) : leaf.checkIP(host)) === undefined) return false;
   const usages = leaf.keyUsage;
-  if (usages !== undefined && !usages.includes(SERVER_AUTH) && !usages.includes(ANY_EXTENDED_KEY_USAGE)) return false;
+  return usages === undefined || usages.includes(SERVER_AUTH) || usages.includes(ANY_EXTENDED_KEY_USAGE);
+}
+
+/** 供用户核对的叶证书。服务器提供的链中如有过期或签名不符的证书，也不能选择。 */
+export function reviewableCertificate(certificate: Certificate, hostname: string, now: Date): X509Certificate | null {
+  const chain = chainOf(certificate);
+  const [leaf] = chain;
+  if (!leaf || !validServer(leaf, hostname, now)) return null;
+  for (const [i, current] of chain.entries()) {
+    const issuer = chain[i + 1];
+    if (issuer && !signedBy(current, issuer, now)) return null;
+  }
+  return leaf;
+}
+
+/** 企业 CA 的信任路径按 D176 逐级验签，到达设置中的信任锚即止，不查吊销。 */
+export function vouchedFor(certificate: Certificate, hostname: string, anchors: X509Certificate[], now: Date): boolean {
+  const chain = chainOf(certificate);
+  const [leaf] = chain;
+  if (!leaf || !validServer(leaf, hostname, now)) return false;
   for (const [i, current] of chain.entries()) {
     if (anchors.some((a) => a.fingerprint256 === current.fingerprint256 || signedBy(current, a, now))) return true;
     const next = chain[i + 1];
@@ -99,9 +112,9 @@ export function createPartitionNetwork() {
      * keeps a partition's verifications for the whole run, so a site visited before its CA was added would still fail
      * the verify proc: its `certificate-error` asks this. Chromium then remembers the exception for the partition.
      */
-    vouches(session: Session, error: string, certificate: Certificate, hostname: string): boolean {
+    vouches(session: Session, certificate: Certificate, hostname: string): boolean {
       const anchors = trust.get(session)?.anchors ?? [];
-      return error === BROWSER_UNTRUSTED_ISSUER_REASON && vouchedFor(certificate, hostname, anchors, new Date());
+      return anchors.length > 0 && vouchedFor(certificate, hostname, anchors, new Date());
     },
   };
 }
