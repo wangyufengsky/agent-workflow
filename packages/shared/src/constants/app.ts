@@ -213,6 +213,10 @@ export const CHECK_KIND_ORDER = [
   AcceptanceCheckKind.AiReview,
 ] as const;
 
+/** 证书签发机构不受信任。网页加载事件返回名称，CDP 和 Electron 证书事件返回带前缀的原因。 */
+export const BROWSER_UNTRUSTED_ISSUER = 'ERR_CERT_AUTHORITY_INVALID';
+export const BROWSER_UNTRUSTED_ISSUER_REASON = `net::${BROWSER_UNTRUSTED_ISSUER}`;
+
 /** Keys `browser_press` accepts (29 §6), by their DOM `KeyboardEvent.key` names. */
 export const BROWSER_KEYS = [
   'Enter',

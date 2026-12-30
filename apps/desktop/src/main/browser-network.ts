@@ -1,6 +1,6 @@
 import { X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { BrowserNetwork } from '@aw/shared';
+import { BROWSER_UNTRUSTED_ISSUER_REASON, type BrowserNetwork } from '@aw/shared';
 import type { Certificate, Request, Session } from 'electron';
 
 /** Chromium's net error for a certificate no trusted root vouches for; any other failure stands. */
@@ -67,19 +67,30 @@ function verifyProc(anchors: X509Certificate[]) {
  * CAs besides the system store. Both hold for a whole partition and are applied again only when they changed.
  */
 export function createPartitionNetwork() {
-  const applied = new WeakMap<Session, { key: string; anchors: X509Certificate[] }>();
+  const proxies = new WeakMap<Session, string>();
+  const trust = new WeakMap<Session, { key: string; anchors: X509Certificate[] }>();
+
+  // 证书变更时只更新信任链，避免重设代理、断开其他标签页正在使用的连接。
+  function setCertificates(session: Session, certificates: string[]) {
+    const key = JSON.stringify(certificates);
+    if (trust.get(session)?.key === key) return;
+    const anchors = certificates.map((pem) => new X509Certificate(pem));
+    session.setCertificateVerifyProc(anchors.length === 0 ? null : verifyProc(anchors));
+    trust.set(session, { key, anchors });
+  }
+
   return {
+    setCertificates,
     async apply(session: Session, network: BrowserNetwork): Promise<void> {
-      const key = JSON.stringify(network);
-      if (applied.get(session)?.key === key) return;
-      const anchors = network.certificates.map((pem) => new X509Certificate(pem));
-      applied.set(session, { key, anchors });
+      setCertificates(session, network.certificates);
+      const key = JSON.stringify(network.proxy);
+      if (proxies.get(session) === key) return;
+      proxies.set(session, key);
       await session.setProxy(
         network.proxy === null
           ? { mode: 'system' }
           : { mode: 'fixed_servers', proxyRules: network.proxy.rules, proxyBypassRules: network.proxy.bypassRules },
       );
-      session.setCertificateVerifyProc(anchors.length === 0 ? null : verifyProc(anchors));
       await session.closeAllConnections();
     },
 
@@ -89,8 +100,8 @@ export function createPartitionNetwork() {
      * the verify proc: its `certificate-error` asks this. Chromium then remembers the exception for the partition.
      */
     vouches(session: Session, error: string, certificate: Certificate, hostname: string): boolean {
-      const anchors = applied.get(session)?.anchors ?? [];
-      return error === 'net::ERR_CERT_AUTHORITY_INVALID' && vouchedFor(certificate, hostname, anchors, new Date());
+      const anchors = trust.get(session)?.anchors ?? [];
+      return error === BROWSER_UNTRUSTED_ISSUER_REASON && vouchedFor(certificate, hostname, anchors, new Date());
     },
   };
 }

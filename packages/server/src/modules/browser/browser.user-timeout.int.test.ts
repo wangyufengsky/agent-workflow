@@ -43,7 +43,7 @@ beforeEach(async () => {
       async request(op) {
         const result = await host.request(op);
         // 实际 Chromium 执行后暂缓 CDP 回应，复现页面线程/原生对话框挂起时的等待。
-        if (op.tabId.startsWith('user-preview:') && op.kind === 'cdp' && op.method === holdMethod) {
+        if (op.kind === 'cdp' && op.tabId.startsWith('user-preview:') && op.method === holdMethod) {
           reached.resolve(op.tabId);
           await release.promise;
         }

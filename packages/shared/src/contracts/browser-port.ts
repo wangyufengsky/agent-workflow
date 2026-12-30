@@ -47,6 +47,8 @@ export const browserPortOpSchema = z.discriminatedUnion('kind', [
     /** Set again by each open, like the servers above. */
     network: browserNetworkSchema,
   }),
+  /** 用户补充或移除企业 CA 时，已打开的分区也要更新。 */
+  z.object({ kind: z.literal('setCertificates'), certificates: browserNetworkSchema.shape.certificates }),
   /** The preview's origin changes when it restarts on another port. */
   z.object({ kind: z.literal('setPolicy'), tabId: tabIdSchema, policy: browserPolicySchema }),
   z.object({ kind: z.literal('close'), tabId: tabIdSchema }),
@@ -75,7 +77,7 @@ export const browserPortRequestSchema = z.object({
 export type BrowserPortRequest = z.infer<typeof browserPortRequestSchema>;
 
 export const browserPortResponseSchema = z.discriminatedUnion('ok', [
-  /** `open` / `setPolicy` / `close`: null; `cdp`: the command's result. */
+  /** 仅 `cdp` 返回命令结果，其余成功请求返回 null。 */
   z.object({ type: z.literal('browser.response'), id: z.number().int(), ok: z.literal(true), result: z.unknown() }),
   z.object({ type: z.literal('browser.response'), id: z.number().int(), ok: z.literal(false), error: z.string() }),
 ]);

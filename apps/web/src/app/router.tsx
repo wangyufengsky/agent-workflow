@@ -219,6 +219,7 @@ const shellRoute = createRoute({
     const search: Record<string, unknown> = location.search;
     const standalone =
       location.pathname === ROUTES.browser ||
+      location.pathname === ROUTES.settings ||
       location.pathname === ROUTES.servers ||
       location.pathname === ROUTES.skills ||
       (location.pathname === ROUTES.home &&

@@ -27,9 +27,10 @@ export const BROWSER_CDP_EVENTS = [
   'Network.loadingFailed',
 ] as const;
 
-/** Plain Node outside development has no browser; every use fails explicitly. */
+/** 独立后端没有可更新的浏览器分区，实际使用浏览器时明确失败。 */
 export const unavailableBrowserHost: BrowserHost = {
-  request: async () => {
+  request: async (op) => {
+    if (op.kind === 'setCertificates') return null;
     throw new AppError(ErrorCode.InternalError, 'No browser in this process');
   },
   onEvent: () => () => {},

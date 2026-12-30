@@ -1,6 +1,9 @@
+/// <reference lib="esnext.typedarrays" />
 import { RuntimeStatus, type Settings } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
+import { CA_SETTING_ID } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -9,7 +12,15 @@ import { runtimeQuery, useRestartRuntime } from '../runtime/runtime.queries.ts';
 import { TextSetting } from './setting-inputs.tsx';
 import { SettingsGroup } from './settings-group.tsx';
 
-/** PEM text, saved on blur or when read from a file; empty means none (null). */
+/** .cer 和 .crt 也可能是以 ASN.1 SEQUENCE 开头的单张 DER 证书。转为 PEM 后仍由后端逐张解析。 */
+async function readCertificates(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] !== 0x30) return new TextDecoder().decode(bytes);
+  const body = bytes.toBase64().replace(/.{64}(?=.)/g, '$&\n');
+  return `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----`;
+}
+
+/** 手工编辑在失焦时保存，文件追加到现有证书，清空表示不额外信任任何 CA。 */
 function CertificatesSetting({ value, onCommit }: { value: string | null; onCommit: (pem: string | null) => void }) {
   const [text, setText] = useState(value ?? '');
   const commit = (next: string) => {
@@ -19,7 +30,7 @@ function CertificatesSetting({ value, onCommit }: { value: string | null; onComm
   return (
     <>
       <textarea
-        id="setting-ca"
+        id={CA_SETTING_ID}
         className="textarea mono"
         rows={6}
         placeholder="-----BEGIN CERTIFICATE-----"
@@ -34,13 +45,15 @@ function CertificatesSetting({ value, onCommit }: { value: string | null; onComm
           <input
             className="sr"
             type="file"
-            accept=".pem,.crt,.cer"
-            onChange={(e) => {
+            accept=".pem,.crt,.cer,.der"
+            onChange={async (e) => {
               const [file] = e.target.files ?? [];
-              void file?.text().then((pem) => {
-                setText(pem);
-                commit(pem);
-              });
+              if (!file) return;
+              const added = (await readCertificates(file)).trim();
+              if (!added || text.includes(added)) return;
+              const next = [text.trim(), added].filter(Boolean).join('\n');
+              setText(next);
+              commit(next);
             }}
           />
         </label>
@@ -50,13 +63,14 @@ function CertificatesSetting({ value, onCommit }: { value: string | null; onComm
 }
 
 export function NetworkSettings({ settings, set }: { settings: Settings; set: (patch: Partial<Settings>) => void }) {
+  const showCertificates = useRouterState({ select: (s) => s.location.hash === CA_SETTING_ID });
   const runtime = useQuery(runtimeQuery).data;
   const restart = useRestartRuntime();
   const offline = settings['network.offline'];
   const stale = runtime?.status === RuntimeStatus.Ready && runtime.offline !== offline;
   const noProxy = settings['network.noProxy'].join(',');
   return (
-    <SettingsGroup title={C.network}>
+    <SettingsGroup title={C.network} open={showCertificates}>
       <div className="row">
         <div className="grow col">
           <span className="label" id="offline-label">
@@ -83,7 +97,7 @@ export function NetworkSettings({ settings, set }: { settings: Settings; set: (p
       )}
       {restart.isError && <ErrorState error={restart.error} />}
       <div className="field">
-        <label className="label" htmlFor="setting-ca">
+        <label className="label" htmlFor={CA_SETTING_ID}>
           {C.extraCa}
         </label>
         <CertificatesSetting
