@@ -37,6 +37,29 @@ test('未选项目的对话从正文和文件卡片进入同一预览，定位�
   await expect(page.getByRole('tab', { name: '报告.md' })).toHaveCount(1);
 });
 
+test('提问发出后才生成的文件链接，展开长提问后才可用键盘访问', async ({ page, request }) => {
+  const plan = 'https://example.test/plan';
+  const file = '要点.md';
+  await queueAssistantTurn(request, [
+    { type: 'edit', file, content: '# 复核清单' },
+    { type: 'text', text: '文件准备完毕。' },
+  ]);
+  await page.goto('/?assistant=true');
+  const messages = await send(page, [plan, '复核清单\n'.repeat(40), file].join('\n'));
+  await expect(messages).toContainText('文件准备完毕。');
+  const bubble = messages.getByTestId('assistant-user-message');
+  const more = bubble.getByRole('button', { name: '显示更多', exact: true });
+  await expect(bubble.locator('a', { hasText: file })).toHaveCount(1);
+  await more.press('Shift+Tab');
+  await expect(bubble.getByRole('link', { name: plan })).toBeFocused();
+  await more.press('Enter');
+  await bubble.getByRole('button', { name: '收起', exact: true }).press('Shift+Tab');
+  const generated = bubble.getByRole('link', { name: file, exact: true });
+  await expect(generated).toBeFocused();
+  await generated.press('Enter');
+  await expect(page.getByLabel('文件预览', { exact: true })).toHaveValue('# 复核清单');
+});
+
 test('连续生成的文档可展开、在工作台查看并下载原文，图片按需预览', async ({ page, request }, info) => {
   const files = [
     ['报告.md', '# 汇总'],

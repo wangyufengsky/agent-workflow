@@ -18,7 +18,17 @@ import {
 } from '@aw/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CatchBoundary, type ErrorComponentProps } from '@tanstack/react-router';
-import { Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
@@ -72,7 +82,7 @@ import { fileBundles } from './file-display.ts';
 import { MessageActions, UndoneMessage } from './history-actions.tsx';
 import { PermissionRecord, permissionHistory } from './permission-history.tsx';
 import { locationKey, useReadingPosition } from './reading-position.ts';
-import { MessageText, ReplyMarkdown } from './reply-markdown.tsx';
+import { ReplyMarkdown } from './reply-markdown.tsx';
 import { SelectionQuote } from './selection-quote.tsx';
 import { useSessionTimers } from './session-timers.queries.ts';
 import { type TodoSnapshot, todoCounts, todoSnapshots } from './todo-list.ts';
@@ -80,6 +90,7 @@ import { TodoCard } from './todo-list.tsx';
 import { DelegatedTool, type ToolResult, ToolRow } from './tool-row.tsx';
 import { TurnMinimap } from './turn-minimap.tsx';
 import { TurnResult } from './turn-result.tsx';
+import { UserMessage } from './user-message.tsx';
 import { WorkLinks } from './work-links.tsx';
 import { WorkMenu } from './work-menu.tsx';
 import { useOpenWork, useVisitWorkOwner } from './work-navigation.ts';
@@ -285,6 +296,8 @@ type Rendered = {
   confirmations: ReadonlyMap<string, AssistantConfirmationDTO>;
   results: ReadonlyMap<string, ToolResult>;
   onContinue: (() => void) | null;
+  onPreview: () => void;
+  onMessageToggle: () => void;
   /** Where the latest turn starts: the last user message's `seq`. */
   turnStart: number;
   planSeq: number | undefined;
@@ -321,9 +334,7 @@ function Body({ entry, ctx, fresh }: { entry: TranscriptEntry; ctx: Rendered; fr
     case TranscriptEntryKind.UserMessage:
       return (
         <div className={styles.userTurn}>
-          <div className={styles.user} data-testid="assistant-user-message">
-            <MessageText text={entry.data.text} />
-          </div>
+          <UserMessage text={entry.data.text} onPreview={ctx.onPreview} onToggle={ctx.onMessageToggle} />
           {entry.data.workRefs && <WorkLinks refs={entry.data.workRefs} />}
           {entry.data.attachments !== undefined && <MessageAttachments attachments={entry.data.attachments} />}
           {entry.data.skills !== undefined && <UsedSkills skills={entry.data.skills} />}
@@ -615,6 +626,15 @@ function Stream({
   const work = useMemo(() => workByMessage(entries, items ?? []), [entries, items]);
   const { ordered, bundles } = useMemo(() => fileBundles(entries), [entries]);
   const remote = useMemo(() => commandGroups(ordered, results), [ordered, results]);
+  const lastLength = last !== undefined && 'partId' in last ? last.data.text.length : 0;
+  // 会话往来的正文由协作查询补齐，可能晚于最后一条回复。只在仍跟随最新消息时贴底。
+  const liveCount = entries.filter((entry) => entry.seq > openedThrough).length;
+  // 折叠按钮在正文测量之后才占用高度。首次加载多条长消息时按最终高度贴底。
+  const [previews, onPreview] = useReducer((value: number) => value + 1, 0);
+  const stick = useStickToBottom(
+    `${last?.seq}:${lastLength}:${conversation.busy}:${confirmations?.length ?? 0}:${peers.size}:${previews}`,
+    liveCount,
+  );
   const ctx = useMemo<Rendered>(
     () => ({
       bundles,
@@ -629,6 +649,8 @@ function Stream({
       confirmations: new Map((confirmations ?? []).map((c) => [c.id, c])),
       results,
       onContinue,
+      onPreview,
+      onMessageToggle: stick.onScroll,
       turnStart,
       planSeq,
       latestReplySeq,
@@ -649,6 +671,7 @@ function Stream({
       confirmations,
       results,
       onContinue,
+      stick.onScroll,
       turnStart,
       planSeq,
       latestReplySeq,
@@ -712,13 +735,6 @@ function Stream({
   // Writing text or thinking shows itself and a running call its own shimmer; otherwise the panel shows it is thinking.
   const runningCall = last?.kind === TranscriptEntryKind.ToolCall && !results.has(last.data.callId);
   const thinking = conversation.busy && writingKey === undefined && !runningCall;
-  const lastLength = last !== undefined && 'partId' in last ? last.data.text.length : 0;
-  // 会话往来的正文由协作查询补齐，可能晚于最后一条回复。只在仍跟随最新消息时贴底。
-  const liveCount = entries.filter((entry) => entry.seq > openedThrough).length;
-  const stick = useStickToBottom(
-    `${last?.seq}:${lastLength}:${conversation.busy}:${confirmations?.length ?? 0}:${peers.size}`,
-    liveCount,
-  );
   const scroll = useReadingPosition(conversation.id, stick, pages, loadingConfirmations);
   const anchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const oldest = pages.data?.pages.at(-1);
