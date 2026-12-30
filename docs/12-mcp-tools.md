@@ -849,7 +849,7 @@ OpenCode 1.19.0 的原生工具清单不包含外部 MCP 在模型端可见的�
 
 ## 已选远程服务器（62）
 
-`ssh` 分组只经应用助手的 `app_tools` 和 `app_call` 发现与调用。执行 MCP、委派任务和独立唤醒不继承选择。`ssh_list_servers` 列出当前对话选择，`ssh_exec` 发起独立命令。文件工具 `ssh_list_files`、`ssh_read_file`、`ssh_upload`、`ssh_download` 直接使用现有连接。参数与回执见 [11](11-api.md#ssh-服务器工作台62)。验证时按 [07](07-testing-standards.md#ssh-工作台验收62) 显式选择免费模型，不能依赖默认订阅。
+`ssh` 分组只经应用助手的 `app_tools` 和 `app_call` 发现与调用。执行 MCP、委派任务和独立唤醒不继承选择。`ssh_list_servers` 提供已选的 `items`、其余已保存的 `available` 以及可空的 `currentServerId`。按名称、环境、地址匹配，目标不唯一时先澄清。用 `ssh_use_server({serverId})` 连接并加入当前对话（Critical），只接受已保存的配置标识。凭据、私钥路径和主机确认保留在应用内。再问同一台时直接沿用当前目标。`ssh_exec` 发起独立命令。文件工具 `ssh_list_files`、`ssh_read_file`、`ssh_upload`、`ssh_download` 直接使用现有连接。参数与回执见 [11](11-api.md#ssh-服务器工作台62)。验证时按 [07](07-testing-standards.md#ssh-工作台验收62) 显式选择免费模型，不能依赖默认订阅。
 
 持续交互使用 `ssh_terminal_open`、`ssh_terminal_read`、`ssh_terminal_write`、`ssh_terminal_close`。`ssh_list_servers` 的可选 `shared` 提供本对话终端 ID、输入权和运行状态。用户接管时只读，交回后先读再决定后续输入。一次写入的回执表示已提交，命令结果需从实际回显核实。
 

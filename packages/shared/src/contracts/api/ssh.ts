@@ -45,7 +45,11 @@ export const saveSshServerSchema = z.object({
   forgetSaved: z.boolean().optional(),
 });
 export const testSshServerSchema = sshAuthSchema.extend({ id: z.string().optional(), config: sshConfigSchema });
-export const connectSshServerSchema = sshAuthSchema.extend({ id: z.string(), remember: z.boolean().optional() });
+export const connectSshServerSchema = sshAuthSchema.extend({
+  id: z.string(),
+  remember: z.boolean().optional(),
+  expectedUpdatedAt: z.number().optional(),
+});
 export const sshCapabilitiesSchema = z.object({ shell: z.boolean(), sftp: z.boolean(), hostKey: sshHostKeySchema });
 export type SshCapabilities = z.infer<typeof sshCapabilitiesSchema>;
 export type SaveSshServer = z.infer<typeof saveSshServerSchema>;
@@ -91,6 +95,7 @@ export const sshSharedUpdateSchema = sshSharedRefSchema.extend(
 );
 export type SshSharedUpdate = z.infer<typeof sshSharedUpdateSchema>;
 export const sshSelectionSchema = z.object({
+  currentServerId: z.string().nullable(),
   items: z.array(sshServerSchema),
   activities: z.array(sshActivitySchema),
   terminals: z.array(sshSharedSchema),
@@ -99,10 +104,16 @@ export type SshSelection = z.infer<typeof sshSelectionSchema>;
 const sshIdentity = z
   .object(sshServerSchema.shape)
   .pick({ name: true, environment: true, host: true, port: true, username: true });
-export const sshModelServerSchema = sshIdentity.extend({
+export const sshAvailableServerSchema = sshIdentity.extend({ serverId: z.string(), connected: z.boolean() });
+export const sshUseTargetSchema = sshIdentity.extend({ updatedAt: z.number() });
+export const sshUseServerSchema = z.object({
+  serverId: z.string().min(1).describe('Exact saved serverId from ssh_list_servers.'),
+  profile: sshUseTargetSchema.optional(),
+  promptForLogin: z.literal(true).optional(),
+});
+export type SshUseServer = z.infer<typeof sshUseServerSchema>;
+export const sshModelServerSchema = sshAvailableServerSchema.extend({
   shared: z.object({ terminalId: z.string(), writer: z.enum(SshWriter), running: z.boolean() }).optional(),
-  serverId: z.string(),
-  connected: z.boolean(),
   sftp: z.boolean().nullable(),
   initialDirectory: z.string(),
   notes: z.string(),

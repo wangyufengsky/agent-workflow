@@ -244,3 +244,19 @@
     padding: var(--s-2);
   }
 }
+
+.serverStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+  white-space: nowrap;
+}
+.serverStatus .badge {
+  max-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent-ink);
+  background: var(--accent-fill);
+  border: none;
+}

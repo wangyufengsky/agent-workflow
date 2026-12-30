@@ -12,6 +12,7 @@ import {
   SshState,
   saveWorkbenchReportDraftOp,
   sshResultSchema,
+  sshUseServerOp,
   startGitReviewOp,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -28,6 +29,7 @@ import { SSH_COPY } from '../../copy/ssh.ts';
 import { GitInitSummary } from '../projects/git-init-summary.tsx';
 import { gitInitPreviewQuery, projectsQuery } from '../projects/projects.queries.ts';
 import { CommandProposal } from '../ssh/command-step.tsx';
+import { ConfirmConnection } from '../ssh/confirm-connection.tsx';
 import { FileSummary } from '../ssh/transfer.tsx';
 import { taskDiffQuery } from '../tasks/tasks.queries.ts';
 import { useCancelCall, useConfirmCall } from './assistant.queries.ts';
@@ -91,7 +93,7 @@ function Outcome({ confirmation }: { confirmation: AssistantConfirmationDTO }) {
   if (status === AssistantConfirmationStatus.Cancelled) return <p className={styles.note}>{C.cancelled}</p>;
   if (result === null) return <MissingReceipt confirmation={confirmation} />;
   if (result.ok) {
-    if (isSshOperation(confirmation.operationId)) {
+    if (isSshOperation(confirmation.operationId) && confirmation.operationId !== sshUseServerOp.id) {
       const receipt = sshResultSchema.parse(result.output);
       return (
         <div className={styles.outcome} data-tone={receipt.state === SshState.Completed ? 'ok' : 'danger'}>
@@ -188,6 +190,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
   });
   const awaitsPreview = gitInitPath !== undefined && !gitInit.isSuccess;
   const remote = isSshOperation(confirmation.operationId);
+  const joining =
+    confirmation.operationId === sshUseServerOp.id ? sshUseServerOp.input.parse(confirmation.input) : undefined;
+  const approve = () => confirm.mutate({ id: confirmation.id, alwaysAllow: false });
   if (confirmation.executing && !remote)
     return (
       <section className={styles.outcome} role="status" data-testid="confirmation-card">
@@ -217,7 +222,9 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
           citation={{ kind: 'card', text: [title, C.status[confirmation.status], ...new Set(subject)].join(' · ') }}
         />
       </header>
-      {remote ? (
+      {joining?.profile ? (
+        <p>{SSH_COPY.location(joining.profile)}</p>
+      ) : remote ? (
         <CommandProposal confirmation={confirmation} />
       ) : isGit ? (
         <GitProposal confirmation={confirmation} operation={contractOf(confirmation.operationId)} />
@@ -253,26 +260,32 @@ export function ConfirmationCard({ confirmation }: { confirmation: AssistantConf
       ) : pending ? (
         <>
           <p className={styles.note}>
-            {isBrowser
-              ? ASSISTANT_BROWSER_COPY.confirmation
-              : isMemory
-                ? MEMORY_COPY.approval
-                : isGit && critical
-                  ? gitConfirmationNote(confirmation)
-                  : confirmation.operationId === saveWorkbenchReportDraftOp.id && critical
-                    ? C.updateManualReport
-                    : C.impact[confirmation.risk]}
+            {joining
+              ? SSH_COPY.joinNotice
+              : isBrowser
+                ? ASSISTANT_BROWSER_COPY.confirmation
+                : isMemory
+                  ? MEMORY_COPY.approval
+                  : isGit && critical
+                    ? gitConfirmationNote(confirmation)
+                    : confirmation.operationId === saveWorkbenchReportDraftOp.id && critical
+                      ? C.updateManualReport
+                      : C.impact[confirmation.risk]}
           </p>
           <div className={styles.actions}>
-            <Button
-              variant="primary"
-              size="sm"
-              pending={confirm.isPending && confirm.variables?.alwaysAllow === false}
-              disabled={busy || awaitsPreview}
-              onClick={() => confirm.mutate({ id: confirmation.id, alwaysAllow: false })}
-            >
-              {C.confirm}
-            </Button>
+            {joining ? (
+              <ConfirmConnection {...joining} approve={approve} busy={busy} />
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                pending={confirm.isPending && confirm.variables?.alwaysAllow === false}
+                disabled={busy || awaitsPreview}
+                onClick={approve}
+              >
+                {C.confirm}
+              </Button>
+            )}
             {confirmation.risk === OperationRisk.Write && (
               <Button
                 size="sm"

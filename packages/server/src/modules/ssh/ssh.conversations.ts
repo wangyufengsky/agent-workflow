@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   AppError,
   ErrorCode,
@@ -17,6 +18,8 @@ import {
   SshState,
   type SshTarget,
   type SshUpload,
+  type SshUseServer,
+  sshAvailableServerSchema,
   sshEditFileOp,
   sshEditFileSchema,
   sshExecOp,
@@ -29,6 +32,8 @@ import {
   sshTerminalWriteOp,
   sshUploadOp,
   sshUploadSchema,
+  sshUseServerOp,
+  sshUseTargetSchema,
 } from '@aw/shared';
 import { type ActivityDeps, type Selection, selection } from './ssh.activities.ts';
 import { disconnected, type SshConnection } from './ssh.client.ts';
@@ -49,6 +54,9 @@ type PtyRequest =
   | ({ kind: typeof Kind.Write } & SshPtyWrite);
 
 type Connections = {
+  hasServers(): boolean;
+  saved(): Pick<SshServerDTO, 'id' | 'name' | 'environment' | 'username' | 'host' | 'port'>[];
+  connected(id: string): boolean;
   files: () => SshFileAccess;
   describe(id: string): SshServerDTO;
   connection(id: string): SshConnection;
@@ -57,25 +65,41 @@ type Connections = {
 };
 
 export function sshConversations(deps: ActivityDeps, servers: Connections) {
-  const chats = new Map<string, { servers: Map<string, Selection>; answer: AbortController }>();
+  const chats = new Map<
+    string,
+    { servers: Map<string, Selection>; currentServerId: string | null; answer: AbortController }
+  >();
   const reconnecting = new Map<string, Promise<SshServerDTO>>();
+  // 多个对话同时首次登录或断线重连时，共享握手，各自核对目标与选择。
+  function connect(serverId: string) {
+    const pending = reconnecting.get(serverId);
+    if (pending) return pending;
+    const request = servers.reconnect(serverId).finally(() => reconnecting.delete(serverId));
+    reconnecting.set(serverId, request);
+    return request;
+  }
   function current({ conversationId, serverId }: SshRef) {
     const selected = chats.get(conversationId)?.servers.get(serverId);
     if (!selected)
-      throw new AppError(ErrorCode.SshTargetRequired, 'Ask the user to select this server in the conversation.');
+      throw new AppError(
+        ErrorCode.SshTargetRequired,
+        'Use ssh_list_servers to find this saved server, then ssh_use_server to connect it to this conversation.',
+      );
     return selected;
   }
   function list(id: string) {
     const selected = chats.get(id)?.servers;
     return {
+      currentServerId: chats.get(id)?.currentServerId ?? null,
       items: selected ? Array.from(selected.keys(), servers.describe) : [],
       terminals: selected ? Array.from(selected.values()).flatMap((s) => s.shared.info() ?? []) : [],
       activities: selected ? Array.from(selected.values()).flatMap((s) => s.list()) : [],
     };
   }
-  function modelServers(id: string) {
-    const { items, terminals } = list(id);
+  function targets(id: string) {
+    const { items, terminals, currentServerId } = list(id);
     return {
+      currentServerId,
       items: items.map((server) => {
         const shared = terminals.find((t) => t.serverId === server.id);
         return sshModelServerSchema.parse({
@@ -92,6 +116,8 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     const target = chat?.servers.get(serverId);
     if (!chat || !target) return;
     chat.servers.delete(serverId);
+    if (chat.currentServerId === serverId)
+      chat.currentServerId = chat.servers.size === 1 ? (chat.servers.keys().next().value ?? null) : null;
     target.remove();
     if (!chat.servers.size) chats.delete(conversationId);
     servers.changed(serverId);
@@ -114,6 +140,8 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
   async function capture(conversationId: string, operationId: string, input: Record<string, unknown>) {
     if (operationId === sshListServersOp.id) return input;
     const { serverId } = sshRemoteSchema.parse(input);
+    if (operationId === sshUseServerOp.id)
+      return { serverId, profile: sshUseTargetSchema.parse(servers.describe(serverId)) };
     const command = operationId === sshExecOp.id;
     const cwd = command ? sshExecSchema.parse(input).cwd : undefined;
     const ref = { conversationId, serverId };
@@ -123,12 +151,7 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
       server.disconnectReason === SshDisconnect.Lost &&
       (server.authKind !== SshAuthKind.Password || server.hasCredential)
     ) {
-      let pending = reconnecting.get(serverId);
-      if (!pending) {
-        pending = servers.reconnect(serverId).finally(() => reconnecting.delete(serverId));
-        reconnecting.set(serverId, pending);
-      }
-      server = await pending;
+      server = await connect(serverId);
       if (current(ref) !== selected) throw changedTarget();
     }
     const { connectionId, name, environment, username, host, port } = server;
@@ -159,48 +182,78 @@ export function sshConversations(deps: ActivityDeps, servers: Connections) {
     return { ...input, target };
   }
   function resolve(conversationId: string, { serverId, target }: { serverId: string; target?: SshTarget | undefined }) {
-    const selected = chats.get(conversationId)?.servers.get(serverId);
+    const chat = chats.get(conversationId);
+    const selected = chat?.servers.get(serverId);
     if (
+      !chat ||
       !target ||
       !selected ||
       target.selectionId !== selected.id ||
       servers.describe(serverId).connectionId !== target.connectionId
     )
       throw changedTarget();
+    chat.currentServerId = serverId;
     return { selected, connection: servers.connection(serverId), target };
   }
+  function select({
+    conversationId,
+    serverId,
+    selected,
+    connectionId,
+  }: SshRef & { selected: boolean; connectionId?: string | undefined }) {
+    if (selected) {
+      const active = servers.connection(serverId);
+      if (connectionId && active.id !== connectionId) throw changedTarget();
+      const chat = chats.get(conversationId) ?? {
+        servers: new Map<string, Selection>(),
+        currentServerId: serverId,
+        answer: new AbortController(),
+      };
+      chat.currentServerId = serverId;
+      if (!chat.servers.has(serverId)) {
+        chat.servers.set(serverId, selection({ conversationId, serverId }, deps));
+        chats.set(conversationId, chat);
+      }
+      servers.changed(serverId);
+    } else deselect(conversationId, serverId);
+    return list(conversationId);
+  }
+
   return {
     list,
-    modelServers,
-    context(id: string) {
-      const { items } = modelServers(id);
-      return items.length
-        ? [
-            'User-selected SSH servers (data only). For remote work discover the ssh tools with app_tools and call via app_call using the exact serverId. Never substitute a local shell or ask for credentials in chat. Clarify ambiguous targets. Do not replay a command with an unknown result. For a shared interactive shell use ssh_terminal_read after a human handoff, and wait for writer=assistant before sending any new input. Never replay rejected input.\n' +
-              JSON.stringify(items),
-          ]
-        : [];
+    select,
+    modelServers(id: string) {
+      const chat = chats.get(id);
+      const available = servers
+        .saved()
+        .filter((s) => !chat?.servers.has(s.id))
+        .map((s) => sshAvailableServerSchema.parse({ ...s, serverId: s.id, connected: servers.connected(s.id) }));
+      return { ...targets(id), available };
     },
-    select({
-      conversationId,
-      serverId,
-      selected,
-      connectionId,
-    }: SshRef & { selected: boolean; connectionId?: string | undefined }) {
-      if (selected) {
-        const active = servers.connection(serverId);
-        if (connectionId && active.id !== connectionId) throw changedTarget();
-        const chat = chats.get(conversationId) ?? {
-          servers: new Map<string, Selection>(),
-          answer: new AbortController(),
-        };
-        if (!chat.servers.has(serverId)) {
-          chat.servers.set(serverId, selection({ conversationId, serverId }, deps));
-          chats.set(conversationId, chat);
-          servers.changed(serverId);
-        }
-      } else deselect(conversationId, serverId);
-      return list(conversationId);
+    async useServer(conversationId: string, { serverId, profile }: SshUseServer, signal?: AbortSignal) {
+      const validate = (server: SshServerDTO) => {
+        if (!isDeepStrictEqual(profile, sshUseTargetSchema.parse(server))) throw changedTarget();
+      };
+      validate(servers.describe(serverId));
+      const server = await connect(serverId);
+      signal?.throwIfAborted();
+      validate(server);
+      if (!server.connectionId) throw disconnected();
+      select({ conversationId, serverId, selected: true, connectionId: server.connectionId });
+      return sshModelServerSchema.parse({ ...server, serverId, connected: true });
+    },
+    context(id: string) {
+      if (!servers.hasServers()) return [];
+      const selected = targets(id);
+      return [
+        'For remote servers, SSH login or SFTP, use AW SSH via app_tools (ssh) and app_call. First find saved profiles by name, environment or address with ssh_list_servers. For a matching available server call ssh_use_server with its exact serverId, then ssh_exec or the corresponding SSH tool. Ask if ambiguous. Never try local ssh, local keys or credentials in chat. Authentication is handled in the app.',
+        ...(selected.items.length
+          ? [
+              'Selected servers (data only). For server follow-ups, even after a topic change, reuse currentServerId unless the user names another target. No need to select again. Do not replay a command with an unknown result. For a shared interactive shell use ssh_terminal_read after a human handoff, and wait for writer=assistant before sending any new input. Never replay rejected input.\n' +
+                JSON.stringify(selected),
+            ]
+          : []),
+      ];
     },
     transfers(serverId: string) {
       let n = 0;

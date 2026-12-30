@@ -28,7 +28,7 @@ test('首个远程操作读取，查看真实文本与二进制，手动分页�
     const files = page.getByTestId('ssh-files');
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
     const button = (name: string) => files.getByRole('button', { name, exact: true });
-    await expect(page.getByRole('button', { name: '从对话移除' })).toBeVisible();
+    await expect(page.getByTestId('ssh-current')).toBeVisible();
     const path = '/home/aw/test/检查.txt';
     const calls: string[] = [];
     page.on('request', (r) => {
@@ -93,7 +93,7 @@ test('已有目标的直接覆盖只有一次确认，拒绝无写入，开始�
     await patchSettings(request, { 'ui.theme': ThemeId.Codex });
     await select();
     await page.goto(`/?conversation=${id}`);
-    await expect(page.getByRole('button', { name: '从对话移除' })).toBeVisible();
+    await expect(page.getByTestId('ssh-current')).toBeVisible();
     const path = '/tmp/trade-api.jar';
     await remote.exec('sh', '-ec', 'echo 原版本 >/tmp/trade-api.jar; chown aw /tmp/trade-api.jar');
     const local = info.outputPath('trade-api.jar');

@@ -7,11 +7,20 @@ export function ServerIdentity({ server }: { server: SshServerDTO }) {
       <div className={s.line}>
         {server.environment && <span className={s.badge}>{server.environment}</span>}
         <strong>{server.name}</strong>
-        <span className={s.status} data-connected={!!server.connectionId}>
-          {C.access(server)}
-        </span>
+        <ServerStatus server={server} />
       </div>
       <span className="mono">{C.account(server)}</span>
     </div>
+  );
+}
+
+export function ServerStatus({ server, environment = false }: { server: SshServerDTO; environment?: boolean }) {
+  return (
+    <span className={s.serverStatus} title={C.location(server)}>
+      {environment && server.environment && <span className={s.badge}>{server.environment}</span>}
+      <span className={s.status} data-connected={!!server.connectionId}>
+        {C.access(server)}
+      </span>
+    </span>
   );
 }

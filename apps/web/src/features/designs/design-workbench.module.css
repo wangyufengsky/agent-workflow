@@ -482,20 +482,7 @@
   padding-block: 5px;
 }
 .code {
-  --syntax-foreground: var(--design-code-ink);
-  --syntax-background: var(--design-code-bg);
-  --syntax-token-keyword: var(--design-code-keyword);
-  --syntax-token-string: var(--design-code-string);
-  --syntax-token-string-expression: var(--design-code-string);
-  --syntax-token-comment: var(--design-code-muted);
-  --syntax-token-constant: var(--design-code-number);
-  --syntax-token-function: var(--design-code-function);
-  --syntax-token-parameter: var(--design-code-ink);
-  --syntax-token-punctuation: var(--design-code-muted);
-  --syntax-token-link: var(--design-code-keyword);
-  --syntax-token-inserted: var(--design-code-string);
-  --syntax-token-deleted: var(--design-code-error);
-  --syntax-token-changed: var(--design-code-number);
+  composes: dark from "../../components/highlighted-code.module.css";
   background: var(--design-code-bg);
   color: var(--syntax-foreground);
   border: 1px solid var(--design-code-line);

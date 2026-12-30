@@ -1076,14 +1076,16 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 个人操作仅供经过认证的 UI 使用，参见 [SSH 契约](../packages/shared/src/operations/ssh.ts)。以下路径相对 `/api/v1`。
 
 - `GET /ssh/servers` 返回配置、凭据是否存在、Agent 可用性、连接与使用情况。`POST /ssh/servers` 接收 `{id?,config,secret?,forgetSaved?}`，保存时才传需保留的秘密，`DELETE /ssh/servers/:id` 删除配置。
-- `POST /ssh/test` 接收 `{id?,config,secret?,trustedHost?}`，检查 Shell 和 SFTP 后释放。`POST /ssh/servers/:id/connect` 接收 `{secret?,remember?,trustedHost?}`。未核实的主机和指纹变化均在认证前中止，UI 核实后带上算法和指纹重试。`POST /ssh/servers/:id/disconnect` 结束整条连接。
+- `POST /ssh/test` 接收 `{id?,config,secret?,trustedHost?}`，检查 Shell 和 SFTP 后释放。`POST /ssh/servers/:id/connect` 接收 `{secret?,remember?,trustedHost?,expectedUpdatedAt?}`。登录表单带配置更新时间，变更后拒绝继续。优先核对应用已保存或用户本次确认的指纹，无记录时自动比对本机 `~/.ssh/known_hosts` 对应主机和端口的公钥。命中撤销记录拒绝连接。缺少可信记录或指纹变化均在认证前中止，用户核实后带上算法和指纹重试。`POST /ssh/servers/:id/disconnect` 结束整条连接。
 - `GET / POST /ssh/servers/:id/terminals` 列出或新建个人终端。在此路径下用 `PATCH /:terminalId` 更新标题或尺寸，`DELETE /:terminalId` 关闭，`POST /:terminalId/input` 有序写入按键。`GET /:terminalId/output` 经认证先读有界尾部再读实时流。输入和输出不进入 SSE 和会话历史。
 
 **会话选择和独立命令。** 以下会话路由均以 `/ssh/conversations/:conversationId` 为前缀。
 
-- `GET` 返回已选目标与近期活动摘要。`POST /servers/:serverId` 接收 `{selected,connectionId?}`，选择时校验当前连接，移除时结束本对话的使用。不会关闭个人终端。
+- `GET` 返回已选目标、可空的 `currentServerId`、共享终端与近期活动摘要。`POST /servers/:serverId` 接收 `{selected,connectionId?}`，选择时校验当前连接，移除时结束本对话的使用。不会关闭个人终端。
 - `GET /servers/:serverId/output` 返回经认证的 NDJSON。`record` 恢复近期现场并更新状态，`output` 按操作 ID 追加两条流按到达顺序合并的文本。`POST /servers/:serverId/operations/:operationId/stop` 单独中止操作。`ssh.activity` 只通知状态，SSH 确认变更通过 `assistant.confirmation` 通知会话和卡片 ID，远程工具调用和结果在 `assistant.transcript` 只发 `refresh: true`，正文由所属会话原查询读取。
-- 主会话通过 `app_tools` 发现 `ssh` 组。`ssh_list_servers`（Read）只返回所选目标摘要。`ssh_exec`（Critical）接收 `{serverId,command,cwd?}`，返回实际目标、目录、操作 ID、退出码或信号、有界的 stdout 和 stderr 以及截断标记。独立通道无 PTY。操作通过 `app_call` 的会话身份执行，普通 HTTP 请求不能指定调用者。
+- 主会话通过 `app_tools` 发现 `ssh` 组。`ssh_list_servers`（Read）返回 `{items,available,currentServerId}`。`items` 是已选目标，`available` 只含其他配置的 `serverId`、名称、环境、账号、主机、端口与连接状态。
+- `ssh_use_server`（Critical）只向模型开放 `{serverId}`。服务端从保存的配置生成 `profile`，按原权限核对目标、复用连接或登录，成功后选入调用方对话，返回已选目标摘要。需要核实身份或补充凭据时走确认卡和连接表单。自动认证失败的卡片携带 `promptForLogin`，避免重试旧口令。用户在应用完成连接后沿用审批回传。
+- `ssh_exec`（Critical）接收 `{serverId,command,cwd?}`，返回实际目标、目录、操作 ID、退出码或信号、有界的 stdout 和 stderr 以及截断标记。独立通道无 PTY。操作通过 `app_call` 的会话身份执行，普通 HTTP 请求不能指定调用者。
 
 **SFTP。** 服务器摘要的 `sftp` 与 `safeReplace` 来自当前连接的能力公告。个人浏览与传输接口以 `/ssh/servers/:id` 为前缀，均使用现有客户端认证。
 

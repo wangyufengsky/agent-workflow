@@ -18,17 +18,10 @@ import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { host } from '../../core/platform.ts';
 import type { CredentialsService } from '../credentials/index.ts';
-import {
-  agentAvailable,
-  checkSftp,
-  disconnected,
-  login,
-  matchesHost,
-  openPty,
-  type SshConnection,
-} from './ssh.client.ts';
+import { agentAvailable, checkSftp, disconnected, login, openPty, type SshConnection } from './ssh.client.ts';
 import { sshConversations } from './ssh.conversations.ts';
 import { personalFiles, type SshFileAccess } from './ssh.files.ts';
+import { matchesHost } from './ssh.host.ts';
 import { type StoredServer, sshRepo } from './ssh.repo.ts';
 import { createSshTerminals } from './ssh.terminals.ts';
 
@@ -66,7 +59,16 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
 
   const conversations = sshConversations(
     { clock, unit },
-    { files, describe: (id) => describe(repo.get(id)), connection, changed, reconnect: (id) => connect({ id }) },
+    {
+      files,
+      hasServers: repo.hasServers,
+      saved: repo.list,
+      connected: (id) => connections.has(id),
+      describe: (id) => describe(repo.get(id)),
+      connection,
+      changed,
+      reconnect: (id) => connect({ id }),
+    },
   );
   const personal = personalFiles({ clock, unit }, (id) => describe(repo.get(id)), connection, conversations.current);
   function disconnect(id: string, reason: SshDisconnect = SshDisconnect.User) {
@@ -138,7 +140,7 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
   ) {
     const stored = previous && sameIdentity(previous, config) ? previous : undefined;
     const value = secret ?? (stored?.credentialId ? await credentials.reveal(stored.credentialId) : undefined);
-    return login(config, value, socket(), trustedHost ?? stored?.hostKey ?? null);
+    return login(config, value, socket(), trustedHost ?? stored?.hostKey ?? null, host.homeDir(env));
   }
   async function test({ config, id, secret, trustedHost }: TestSshServer) {
     const previous = id ? repo.get(id) : undefined;
@@ -157,8 +159,10 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
     }
   }
 
-  async function connect({ id, secret, trustedHost, remember }: ConnectSshServer) {
+  async function connect({ id, secret, trustedHost, remember, expectedUpdatedAt }: ConnectSshServer) {
     const previous = repo.get(id);
+    if (expectedUpdatedAt !== undefined && previous.updatedAt !== expectedUpdatedAt)
+      throw new AppError(ErrorCode.SshTargetChanged, 'SSH profile changed while the login dialog was open');
     if (connections.has(id)) return describe(previous);
     const attempt = randomUUID();
     connecting.set(id, attempt);
@@ -169,7 +173,7 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
         connecting.get(id) === attempt &&
         previous.hostKey &&
         error instanceof AppError &&
-        error.code === ErrorCode.SshHostUnverified
+        (error.code === ErrorCode.SshHostUnverified || error.code === ErrorCode.SshHostRevoked)
       )
         disconnect(id, SshDisconnect.Changed);
       throw error;

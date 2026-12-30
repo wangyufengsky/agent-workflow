@@ -29,6 +29,7 @@ import {
   sshTerminalReadOp,
   sshTerminalWriteOp,
   sshUploadOp,
+  sshUseServerOp,
   terminalRefSchema,
   testSshServerOp,
   transferSshOp,
@@ -56,6 +57,9 @@ export function createSshModule(deps: SshDeps) {
     service,
     operations: [
       implement(sshListServersOp, (_, execution) => service.conversations.modelServers(owner(execution))),
+      implement(sshUseServerOp, (input, execution) =>
+        service.conversations.useServer(owner(execution), input, execution?.signal),
+      ),
       implement(sshExecOp, (input, execution) =>
         service.conversations.exec(owner(execution), input, execution?.signal),
       ),

@@ -23,6 +23,7 @@ import {
   ServerEventType,
   saveWorkbenchNoteOp,
   saveWorkbenchReportDraftOp,
+  sshUseServerOp,
   startGitReviewOp,
   transition,
   updateSlideOp,
@@ -49,6 +50,13 @@ import { reviewScope, scopeReview } from './assistant.review-scope.ts';
 import { isBusinessCreation } from './assistant.search.ts';
 import type { AssistantService } from './assistant.service.ts';
 import type { TaskRelay } from './assistant.tasks.ts';
+
+const loginRequired = new Set<ErrorCode>([
+  ErrorCode.SshHostUnverified,
+  ErrorCode.SshAuthenticationFailed,
+  ErrorCode.CredentialLocked,
+  ErrorCode.CredentialLost,
+]);
 
 const collaborationKinds = new Set<EntityKind>([EntityKind.Task, EntityKind.KnowledgeConversation, EntityKind.Deck]);
 const isCreation = (impl: OperationImpl) =>
@@ -258,14 +266,23 @@ export function createConfirmations(deps: ConfirmationsDeps) {
       if (previous && previous.status !== AssistantConfirmationStatus.Pending)
         return previous.result?.ok ? previous.result.output : { status: previous.status, confirmation_id: previous.id };
       if (!previous && approved) {
-        const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
-        const output = linked
-          ? await checkouts.guarded(linked, conversationId, approval, true, lifetime).run(input)
-          : await deps.run(conversationId, checkouts.guarded(impl, conversationId, approval, true, lifetime), input);
-        delivered?.(output);
-        if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
-        if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
-        return deferred ? deferred(conversationId, output) : output;
+        try {
+          const linked = deps.linkedTool(impl, { id: conversationId, seq: sourceSeq });
+          const output = linked
+            ? await checkouts.guarded(linked, conversationId, approval, true, lifetime).run(input)
+            : await deps.run(conversationId, checkouts.guarded(impl, conversationId, approval, true, lifetime), input);
+          delivered?.(output);
+          if (!linked) conversations.recordProduced(conversationId, impl.contract, output, sourceSeq);
+          if (requestId) return deps.delegationProgress(conversationId, requestId) ?? output;
+          return deferred ? deferred(conversationId, output) : output;
+        } catch (error) {
+          // 完全访问可直接使用已保存的连接。需要用户补充凭据或核实主机时，沿用原确认卡和续跑流程。
+          if (operationId !== sshUseServerOp.id || !(error instanceof AppError) || !loginRequired.has(error.code))
+            throw error;
+          // 自动登录失败后直接打开口令表单，避免再次提交失效的凭据。
+          if (error.code === ErrorCode.SshAuthenticationFailed) input = { ...input, promptForLogin: true };
+          lifetime?.throwIfAborted();
+        }
       }
       const id = requestId ?? randomUUID();
       if (!previous) {

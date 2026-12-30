@@ -80,6 +80,7 @@ describe('操作清单的标注（M5-10）', () => {
         'roles.delete',
         'schedules.delete',
         'skills.delete',
+        'ssh.use_server',
         'ssh.exec',
         'ssh.edit_file',
         'ssh.saveText',

@@ -48,10 +48,13 @@ test('在真实桌面核实主机并操作独立 SSH 终端，退出释放连接
     }
     await form.getByLabel('结算服务').check();
     await button('测试连接').click();
-    const verification = page.getByRole('dialog', { name: '核实主机身份' });
+    const verification = page.getByRole('dialog', { name: '首次连接此服务器' });
     await expect(verification).toContainText(`${config.host}:${config.port}`);
-    await expect(verification).toContainText((await target.fingerprint()) ?? 'missing');
-    await button('核对无误，继续').click();
+    const fingerprint = verification.getByText((await target.fingerprint()) ?? 'missing', { exact: false });
+    await expect(fingerprint).toBeHidden();
+    await verification.getByText('查看服务器指纹').click();
+    await expect(fingerprint).toBeVisible();
+    await button('信任并测试').click();
     await expect(form).toContainText('Shell 可用 · SFTP 可用');
     const list = async () => listSshServersOp.output.parse(await read('/ssh/servers')).items;
     expect(await list()).toHaveLength(0);
