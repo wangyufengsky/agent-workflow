@@ -43,6 +43,8 @@ const toScope = ({ projectId, workflowKey, roleIds }: SkillBindingRow): Workflow
   roleIds,
 });
 
+type AssistantSelection = SkillRef & Pick<SkillSnapshot, 'automatic'>;
+
 type PromptScope = {
   sessionId: string;
   directory: string;
@@ -98,6 +100,21 @@ export function createSkillsService(deps: {
       return skill;
     });
   };
+  // 一次核对整组选用资格。版本和正文仍由原消息决定，不能用库中同名的新版本替代。
+  function eligiblePackages(refs: AssistantSelection[], projectId: string | null) {
+    const ids = refs.map((ref) => ref.id).filter((id) => !id.startsWith('builtin:'));
+    const records = new Map((ids.length ? repo.many(ids) : []).map((skill) => [skill.id, skill]));
+    for (const { id, automatic } of refs) {
+      const skill = records.get(id);
+      if (
+        !skill?.assistantEnabled ||
+        (skill.projectId !== undefined && skill.projectId !== projectId) ||
+        (automatic && !skill.assistantAuto)
+      )
+        records.delete(id);
+    }
+    return records;
+  }
   const content = (source: string, id: string) => {
     const header = parseSkillMarkdown(source);
     const taken = repo.byName(header.name);
@@ -408,24 +425,19 @@ export function createSkillsService(deps: {
         .map((skill) => ({ ...snapshotSkill(skill), automatic: true })),
     selected: selectedForAssistant,
     /** 排队期间可能停用或收回自动发现。只检查选定时的范围，不把新版正文混入原消息。 */
-    authorizedSelection(snapshots: SkillSnapshot[], projectId: string | null) {
+    authorizedSelection<T extends AssistantSelection>(snapshots: T[], projectId: string | null) {
+      const allowed = eligiblePackages(snapshots, projectId);
       return snapshots.filter((snapshot) => {
-        if (snapshot.id.startsWith('builtin:')) return true;
-        const current = repo.find(snapshot.id);
-        if (
-          current?.assistantEnabled &&
-          (current.projectId === undefined || current.projectId === projectId) &&
-          (!snapshot.automatic || current.assistantAuto)
-        )
-          return true;
+        if (snapshot.id.startsWith('builtin:') || allowed.has(snapshot.id)) return true;
         if (snapshot.automatic) return false;
         throw new AppError(ErrorCode.SkillAssistantDisabled, 'Selected skill is no longer authorized', {
           id: snapshot.id,
         });
       });
     },
-    /** 审批跨轮时复核当前资格，并且只读取原消息引用的版本。 */
-    resumeSelected(refs: SkillRef[], projectId: string | null) {
+    /** 跨轮或委派时复核当前资格，并且只读取原消息引用的版本。 */
+    resumeSelected(refs: AssistantSelection[], projectId: string | null) {
+      const allowed = eligiblePackages(refs, projectId);
       const snapshots: SkillSnapshot[] = [];
       for (const ref of refs) {
         if (ref.id.startsWith('builtin:')) {
@@ -434,8 +446,8 @@ export function createSkillsService(deps: {
           snapshots.push(builtin);
           continue;
         }
-        const skill = repo.find(ref.id);
-        if (!skill?.assistantEnabled || (skill.projectId !== undefined && skill.projectId !== projectId)) return [];
+        const skill = allowed.get(ref.id);
+        if (!skill) return [];
         const source = versions.instructions(ref);
         const header = parseSkillMarkdown(source);
         if (header.name !== ref.name) return [];

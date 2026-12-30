@@ -6,6 +6,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { DEVELOPMENT_COPY } from '../../copy/development.ts';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { UsedSkills } from '../skills/used-skills.tsx';
 import { conversationsQuery } from './assistant.queries.ts';
 import styles from './cards.module.css';
 
@@ -57,6 +58,14 @@ export function DelegationProposal({ input }: { input: Record<string, unknown> }
         <dt>{C.access}</dt>
         <dd>{job.allowWrite ? (job.isolated ? C.write : direct ? C.directWrite : C.sharedWrite) : C.onlyRead}</dd>
       </div>
+      {job.skills && (
+        <div className={styles.param}>
+          <dt>{C.delegatedSkills}</dt>
+          <dd>
+            <UsedSkills skills={job.skills} label="" />
+          </dd>
+        </div>
+      )}
       {job.material && (
         <div className={styles.param}>
           <dt>{C.material}</dt>

@@ -195,20 +195,49 @@ test('子会话内含失败的探索卡默认收起，回复和刷新后仍停�
   await expect(stream).not.toContainText(reply);
 });
 
-test('跨项目写入的确认卡展示目标仓库，取消不创建子会话', async ({ page, request }) => {
+test('跨项目写入的确认卡展示目标仓库和指定的 Skill 版本，取消不创建子会话', async ({ page, request }) => {
   const current = await project(request, '客户服务');
   const previous = await project(request, '协议库');
+  const name = 'protocol-docs';
+  const created = await request.post(`${API_BASE}/skills`, {
+    headers: AUTH,
+    data: { source: `---\nname: ${name}\ndescription: 协议文档核对\n---\n逐条核对错误码含义。` },
+  });
+  await expect(created).toBeOK();
+  const { id }: { id: string } = await created.json();
   await queueAssistantTurn(request, [
-    appTool(Tool.SessionSpawn, { projectId: previous.id, role: 'build', goal: '完善错误码说明' }),
+    appTool(Tool.SessionSpawn, { projectId: previous.id, role: 'build', goal: '完善错误码说明', skillNames: [name] }),
   ]);
   await page.goto(`/?assistantProjectId=${current.id}`);
   await expect(page.getByRole('button', { name: '会话项目' })).toHaveAccessibleDescription('客户服务');
+  await page.getByRole('textbox', { name: '告诉助手，或开始任务' }).fill(`/${name}`);
+  await page.getByRole('option', { name: /protocol-docs/ }).click();
   await send(page, '请修改协议库的文档');
   const card = page.getByTestId('confirmation-card');
   await expect(card).toContainText('协议库');
   await expect(card).toContainText(previous.repoPath);
   await expect(card).not.toContainText(current.repoPath);
   await expect(card).toContainText('独立工作区');
+  const version = card.getByRole('button', { name: 'protocol-docs · v1' });
+  await expect(version).toBeVisible();
+  const dir = process.env.AW_ASSISTANT_HISTORY_SCREENSHOTS;
+  if (dir) {
+    for (const theme of ['codex', 'default']) {
+      await patchSettings(request, { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await card.screenshot({
+        path: join(dir, `delegated-skill-${theme}.png`),
+        animations: 'disabled',
+        mask: [card.getByText(previous.repoPath, { exact: true })],
+        maskColor: '#798397',
+      });
+    }
+  }
+  await version.click();
+  const dialog = page.getByRole('dialog', { name: 'protocol-docs · v1' });
+  await expect(dialog).toContainText('逐条核对错误码含义。');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   await card.getByRole('button', { name: '引用卡片' }).click();
   const citation = page.getByRole('button', { name: '查看 引用卡片.txt' });
   await expect(citation).toContainText('完善错误码说明');
@@ -218,4 +247,5 @@ test('跨项目写入的确认卡展示目标仓库，取消不创建子会话',
   await card.getByRole('button', { name: '取消', exact: true }).click();
   await expect(card).toContainText('已取消');
   await expect(page.getByTestId('home-messages').getByRole('link', { name: /发给 ·/ })).toHaveCount(0);
+  await expect(await request.delete(`${API_BASE}/skills/${id}`, { headers: AUTH })).toBeOK();
 });
