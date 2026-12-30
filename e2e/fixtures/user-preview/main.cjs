@@ -1,12 +1,16 @@
-// 真实后端、renderer、preload 与 WebContentsView；只把 opencode 换成既有 FakeOpencode。
+// 真实后端、renderer、preload 与 WebContentsView，使用 FakeOpencode，隔离系统凭据。
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve, delimiter } = require('node:path');
 const { app, BrowserWindow, ipcMain, session, utilityProcess } = require('electron');
 const { serveBrowserRequests } = require('../../../apps/desktop/src/main/browser.ts');
 const { createBrowserPrompts } = require('../../../apps/desktop/src/main/browser-prompts.ts');
-const { serveCredentialRequests } = require('../../../apps/desktop/src/main/credentials.ts');
-const { browserRectSchema, browserWatchZoomSchema, personalBrowserActionSchema } = require('@aw/shared');
+const {
+  browserRectSchema,
+  browserWatchZoomSchema,
+  credentialPortRequestSchema,
+  personalBrowserActionSchema,
+} = require('@aw/shared');
 
 const dataDir = process.env.AW_PERSONAL_TEST_DIR ?? mkdtempSync(join(tmpdir(), 'aw-preview-electron-'));
 app.setPath('userData', dataDir);
@@ -38,7 +42,17 @@ globalThis.previewHarness = {
       openExternal: () => {},
       prompts: createBrowserPrompts(() => win ?? null),
     });
-    serveCredentialRequests(child);
+    // 临时 userData 不隔离系统钥匙串。欢迎页查状态时也不能让预览测试弹出系统对话框。
+    child.on('message', (message) => {
+      const request = credentialPortRequestSchema.safeParse(message);
+      if (!request.success) return;
+      child.postMessage({
+        type: 'credential.response',
+        id: request.data.id,
+        ok: false,
+        error: 'System credentials are unavailable in preview tests',
+      });
+    });
     const port = await new Promise((resolve, reject) => {
       child.once('exit', (code) => reject(new Error(`Preview backend exited: ${code}`)));
       child.on('message', (message) => {

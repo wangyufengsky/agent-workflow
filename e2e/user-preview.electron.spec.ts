@@ -13,6 +13,14 @@ test.afterEach(async () => {
   await app.close();
 });
 
+test('预览测试隔离系统凭据，首次检测结束后可直接使用助手', async () => {
+  app = await electron.launch({ args: ['e2e/fixtures/user-preview/main.cjs'] });
+  const page = await app.firstWindow();
+  await expect(page.getByTestId('check-凭据存储')).toContainText('不可用');
+  await page.getByRole('link', { name: '先用助手' }).click();
+  await expect(page.getByLabel('告诉助手，或开始任务')).toBeVisible();
+});
+
 test('我的预览：真实原生视图、只放可见部分、原生页里 ⌘J 回到界面、助手与预览并排且仍可读、离开页签解除关联', async ({
   request,
 }) => {
