@@ -1,15 +1,13 @@
-import { Children, Fragment, isValidElement, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Children, isValidElement, type ReactNode, useEffect, useRef, useState } from 'react';
 import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { COMMON_COPY } from '../copy/common.ts';
-import { highlightCode, type ThemedToken } from './diff/highlight.ts';
 import { ErrorState } from './error-state.tsx';
 import { ExternalLink } from './external-link.tsx';
+import { HighlightedCode } from './highlighted-code.tsx';
 import { Icon } from './icon.tsx';
 import styles from './markdown.module.css';
 
-const FONT_ITALIC = 1;
-const FONT_BOLD = 2;
 const COPY_RESET_MS = 1500;
 
 function readProp(value: unknown, key: string): unknown {
@@ -43,30 +41,6 @@ function extractCodeBlock(children: ReactNode): {
   const language = match?.[1];
   const text = textOf(readProp(child.props, 'children'));
   return { className, language, text };
-}
-
-function renderTokens(lines: readonly ThemedToken[][]): ReactNode {
-  return lines.map((line, lineIndex) => (
-    // Line order is fixed by the tokenized text.
-    // biome-ignore lint/suspicious/noArrayIndexKey: line index is the line's identity
-    <Fragment key={lineIndex}>
-      {line.map((token, tokenIndex) => (
-        <span
-          // Tokens of a line never reorder.
-          // biome-ignore lint/suspicious/noArrayIndexKey: position is the token's identity
-          key={tokenIndex}
-          style={{
-            color: token.color,
-            fontStyle: (token.fontStyle ?? 0) & FONT_ITALIC ? 'italic' : undefined,
-            fontWeight: (token.fontStyle ?? 0) & FONT_BOLD ? 600 : undefined,
-          }}
-        >
-          {token.content}
-        </span>
-      ))}
-      {lineIndex < lines.length - 1 ? '\n' : null}
-    </Fragment>
-  ));
 }
 
 function CopyButton({ text, onError }: { text: string; onError: (error: unknown) => void }) {
@@ -113,24 +87,7 @@ function CopyButton({ text, onError }: { text: string; onError: (error: unknown)
 
 function CodeBlock({ children }: { children: ReactNode }) {
   const { className, language, text } = extractCodeBlock(children);
-  const tokenKey = language === undefined ? undefined : `${language}\0${text}`;
-  const [highlighted, setHighlighted] = useState<{ key: string; tokens: ThemedToken[][] } | null>(null);
   const [copyError, setCopyError] = useState<unknown>(null);
-
-  useEffect(() => {
-    if (language === undefined || tokenKey === undefined) return;
-    let cancelled = false;
-    const load = async () => {
-      const result = await highlightCode(language, text);
-      if (!cancelled && result !== null) setHighlighted({ key: tokenKey, tokens: result });
-    };
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [language, text, tokenKey]);
-
-  const tokens = tokenKey !== undefined && highlighted?.key === tokenKey ? highlighted.tokens : null;
   const copyText = text.endsWith('\n') ? text.slice(0, -1) : text;
 
   return (
@@ -141,7 +98,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
       </div>
       {copyError !== null && <ErrorState error={copyError} message={COMMON_COPY.copyFailed} />}
       <pre>
-        <code className={className}>{tokens === null ? text : renderTokens(tokens)}</code>
+        <HighlightedCode className={className} language={language} text={text} />
       </pre>
     </div>
   );

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PermissionMode, sshSelectionSchema, TranscriptEntryKind, transcriptPageSchema } from '@aw/shared';
 import { expect, test } from '@playwright/test';
 import { sshDesktop } from './ssh-live.ts';
 
@@ -16,12 +17,7 @@ test('真实免费模型经按需入口在所选 Linux 发命令，首段可见�
     );
     await input.press('ControlOrMeta+Enter');
     const panel = page.getByTestId('ssh-panel');
-    await expect(
-      panel
-        .getByText(/REMOTE_STARTED/)
-        .filter({ hasNotText: /echo/ })
-        .last(),
-    ).toBeVisible({ timeout: 180_000 });
+    await expect(panel.getByTestId('ssh-command-output').first()).toContainText('REMOTE_STARTED', { timeout: 180_000 });
     await expect(panel).toContainText(command);
     await expect(panel).toContainText(remote.config.initialDirectory);
     await expect(panel).toContainText('执行中');
@@ -35,6 +31,89 @@ test('真实免费模型经按需入口在所选 Linux 发命令，首段可见�
     const { activities } = await read(`/ssh/conversations/${id}`);
     expect(activities).toMatchObject([{ state: 'completed', exitCode: 0 }]);
     await page.screenshot({ path: info.outputPath('ssh-live-complete.png') });
+  } finally {
+    await dispose();
+  }
+});
+
+test('真实免费模型用自然语言找到未选的服务器，自动核实指纹，换话题后再取新编号', async ({ request }, info) => {
+  test.setTimeout(8 * 60_000);
+  const { page, remote, input, dispose, id, read, serverId } = await sshDesktop(request, PermissionMode.Full, 'known');
+  try {
+    const panel = page.getByTestId('ssh-panel');
+    const messages = page.getByTestId('home-messages');
+    const selection = async () => sshSelectionSchema.parse(await read(`/ssh/conversations/${id}`));
+    const ask = async (prompt: string, answer: string) => {
+      await input.fill(prompt);
+      await input.press('ControlOrMeta+Enter');
+      await expect(messages.getByText(answer, { exact: true }).last()).toBeVisible({ timeout: 180_000 });
+    };
+    const replace = async () => {
+      const code = randomUUID();
+      await remote.exec('sh', '-c', `echo '${code}' > /tmp/receipt.txt`);
+      return code;
+    };
+    expect((await selection()).items).toHaveLength(0);
+    await ask('帮我登录 SIT 的发布验证服务器，看看 /tmp/receipt.txt 里的验收编号，只回复编号。', await replace());
+    await expect(panel).toBeVisible();
+    const first = await selection();
+    expect(first).toMatchObject({
+      currentServerId: serverId,
+      items: [{ connectionId: expect.any(String), hostKey: { fingerprint: await remote.fingerprint() } }],
+    });
+    expect(first.activities.length).toBeGreaterThan(0);
+    const log = transcriptPageSchema.parse(await read(`/assistant/conversations/${id}/transcript`));
+    const calls = log.entries.flatMap((e) => (e.kind === TranscriptEntryKind.ToolCall ? [e.data.tool] : []));
+    expect(calls).toContainEqual(expect.stringMatching(/ssh_list_servers$/));
+    expect(calls).toContainEqual(expect.stringMatching(/ssh_use_server$/));
+    await page.getByRole('button', { name: '收起工作台', exact: true }).first().click();
+    await expect(page.getByTestId('ssh-current')).toBeVisible();
+    await ask('帮我算一下 337 加 184，只回答数字。', '521');
+    await expect(panel).toHaveCount(0);
+    expect((await selection()).activities).toHaveLength(first.activities.length);
+    await ask('再看看刚才那台服务器，刚才那个文件中的编号更新了，再读一次，只回复新编号。', await replace());
+    await expect(panel).toBeVisible();
+    const after = await selection();
+    expect(after).toMatchObject({ currentServerId: serverId, items: [{ connectionId: first.items[0]?.connectionId }] });
+    expect(after.activities.length).toBeGreaterThan(first.activities.length);
+    await page.screenshot({ path: info.outputPath('ssh-natural.png'), animations: 'disabled', scale: 'css' });
+  } finally {
+    await dispose();
+  }
+});
+
+test('真实免费模型发起登录，用户只在应用里输入密码并确认新主机后继续读取', async ({ request }) => {
+  test.setTimeout(7 * 60_000);
+  const { page, remote, input, dispose, id, read, serverId } = await sshDesktop(
+    request,
+    PermissionMode.Full,
+    'password',
+  );
+  try {
+    const code = randomUUID();
+    await remote.exec('sh', '-c', `echo '${code}' > /tmp/receipt.txt`);
+    await input.fill('登录发布验证服务器，告诉我 /tmp/receipt.txt 文件中的编号是多少。只回复编号。');
+    await input.press('ControlOrMeta+Enter');
+    const messages = page.getByTestId('home-messages');
+    const card = messages.getByTestId('confirmation-card').last();
+    await expect(card).toContainText('发布验证', { timeout: 180_000 });
+    await expect(page.getByTestId('ssh-panel')).toHaveCount(0);
+    await card.getByRole('button', { name: '连接并继续' }).click();
+    const login = page.getByRole('dialog', { name: '连接「发布验证」' });
+    await login.getByLabel('密码', { exact: true }).fill(remote.password);
+    await login.getByRole('button', { name: '连接并继续' }).click();
+    const trust = page.getByRole('dialog', { name: '首次连接此服务器' });
+    await expect(trust).toContainText(`${remote.config.host}:${remote.config.port}`);
+    await trust.getByText('查看服务器指纹').click();
+    await expect(trust).toContainText((await remote.fingerprint()) ?? 'missing');
+    await trust.getByRole('button', { name: '信任并连接' }).click();
+    await expect(messages.getByText(code, { exact: true }).last()).toBeVisible({ timeout: 180_000 });
+    await expect(page.getByTestId('ssh-panel')).toBeVisible();
+    const current = sshSelectionSchema.parse(await read(`/ssh/conversations/${id}`));
+    expect(current.currentServerId).toBe(serverId);
+    expect(current.activities.some((a) => a.serverId === serverId && a.state === 'completed')).toBe(true);
+    const log = transcriptPageSchema.parse(await read(`/assistant/conversations/${id}/transcript`));
+    expect(JSON.stringify(log)).not.toContain(remote.password);
   } finally {
     await dispose();
   }

@@ -45,7 +45,7 @@ export async function desktop(
   profile: string,
   site: string,
   request: APIRequestContext,
-  live: boolean | { model: string } = false,
+  live: boolean | { model: string; home?: string } = false,
 ) {
   const config = join(root, 'opencode.json');
   writeFileSync(
@@ -79,6 +79,7 @@ export async function desktop(
     env: {
       ...process.env,
       OPENCODE_CONFIG: config,
+      ...(typeof live === 'object' && live.home ? { HOME: live.home, USERPROFILE: live.home } : {}),
       // 实模沿用 J10 的本机 OpenCode 登录。受控旅程连同模型目录和数据库都隔离。
       ...(live ? {} : { OPENCODE_DB: join(root, 'oc.db'), XDG_DATA_HOME: join(root, 'xdg') }),
     },

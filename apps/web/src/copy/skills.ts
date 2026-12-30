@@ -270,7 +270,7 @@ export const BUILTIN_SKILL_COPY: Readonly<
   },
   'aw-remote-operations': {
     title: '远程服务器操作',
-    description: '核对已选 SSH 目标和项目说明，比较多环境配置，操作共享终端和传输文件。',
+    description: '查找并连接已配置的服务器，核对多环境配置，操作共享终端和传输文件。',
     trigger: '用户要求远程检查、对比配置、修改文件或交接操作时。',
   },
   'aw-workbench': {

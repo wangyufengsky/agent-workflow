@@ -440,7 +440,7 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 
 `pnpm build` 后执行 `pnpm exec playwright test ssh.electron --project electron`。设置 `AW_E2E_EXECUTABLE` 可直接验证打包产物。个人终端用例不请求模型。需要推理的用例只用核过免费且支持工具的模型，显式设置测试变量，见 [62 验收和环境记录](62/plan.md#实际验收记录)。
 
-`pnpm test:int commands.ssh.int` 和 `pnpm exec playwright test ssh-commands.browser --project browser` 以远端文件放行验证前后两段输出，核实双对话、断网、审批失效、后台及下一轮跟随。Linux CI 预建 SSH 镜像。桌面实模运行 `pnpm exec playwright test ssh-live.electron --project electron`，显式设置已核实免费的 `AW_OC_TEST_MODEL`。只在模型通过 SSH 读取后才要求它答出随机编号。不得把远程口令写入模型提示。
+`pnpm test:int commands.ssh.int` 和 `pnpm exec playwright test ssh-commands.browser --project browser` 以远端文件放行验证前后两段输出，核实双对话、断网、审批失效、后台及下一轮跟随。Linux CI 预建 SSH 镜像。桌面实模运行 `pnpm exec playwright test ssh-live.electron --project electron`，显式设置已核实免费的 `AW_OC_TEST_MODEL`。自然语言用例使用隔离的主目录、临时私钥和已知主机记录，只保存配置，不预选服务器。让模型读出远端随机编号，穿插无关话题并改变文件内容，再用「刚才那台」追问。核对查找和连接工具、主机指纹、前后连接标识与新回执。不得把远程口令写入模型提示。
 
 文件往返用 `pnpm test:int files.ssh.int` 和 `pnpm exec playwright test ssh-files.browser --project browser`。临时服务可关闭 SFTP 或关闭 OpenSSH 的安全替换扩展，覆盖同名写入、拒绝、停止和断网。桌面额外用 `ssh.electron` 检验个人文件和终端。设置已核实免费的 `AW_OC_TEST_MODEL`、备好 JDK 的 `jar` 命令并构建后，运行 `pnpm exec playwright test ssh-files-live.electron --project electron`。实测用带随机标识的未压缩 JAR，完成前核对进度，完成后比较字节、原始报告、工具输入、卡片数量和下一轮跟随。哈希只用于测试。
 

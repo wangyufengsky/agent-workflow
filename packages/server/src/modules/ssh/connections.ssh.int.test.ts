@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -174,6 +174,54 @@ it('Agent 缺失提示可换认证方式，独立测试 Agent 仅持有本次临
   } finally {
     await t.close();
     await run('ssh-agent', ['-k'], { env });
+    await target.stop();
+  }
+});
+
+it('只信任 known_hosts 中地址、端口和公钥都匹配的记录，支持散列地址，已记住的指纹优先', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw ssh-home-'));
+  const file = join(home, '.ssh', 'known_hosts');
+  await mkdir(join(home, '.ssh'));
+  const t = await createTestApp({ env: { ...emptyAgent, HOME: home, USERPROFILE: home } });
+  const target = await startSsh();
+  const { config, password: secret } = target;
+  try {
+    const {
+      body: { id },
+    } = await t.call(saveSshServerOp, { config });
+    const connect = () => t.call(connectSshServerOp, { id, secret });
+    const key = await target.exec('cat', '/tmp/hostkey.pub');
+    const address = `[${config.host}]:${config.port}`;
+    await writeFile(file, `${config.host} ${key}`);
+    expect((await connect()).raw.json().error.code).toBe(ErrorCode.SshHostUnverified);
+    await writeFile(file, `${address} ${key}`);
+    await run('ssh-keygen', ['-H', '-f', file]);
+    const original = await readFile(file, 'utf8');
+    expect(original).not.toContain(config.host);
+    const fingerprint = await target.fingerprint();
+    expect((await connect()).body).toMatchObject({ hostKey: { fingerprint }, connectionId: expect.any(String) });
+    expect(await readFile(file, 'utf8')).toBe(original);
+    await t.call(disconnectSshServerOp, { id });
+    await target.exec(
+      'sh',
+      '-ec',
+      "mv /tmp/hostkey /tmp/oldkey; ssh-keygen -q -t ed25519 -N '' -f /tmp/hostkey; kill -HUP 1",
+    );
+    const current = await target.exec('cat', '/tmp/hostkey.pub');
+    await writeFile(file, `${address} ${current}`);
+    expect((await connect()).raw.json().error).toMatchObject({
+      code: ErrorCode.SshHostUnverified,
+      details: { previous: fingerprint, fingerprint: await target.fingerprint() },
+    });
+    const test = () => t.call(testSshServerOp, { config, secret });
+    await writeFile(file, `${address} ${key}`);
+    expect((await test()).raw.json().error.details.previous).toBe(fingerprint);
+    await writeFile(file, `@cert-authority ${address} ${current}`);
+    expect((await test()).raw.json().error.code).toBe(ErrorCode.SshHostUnverified);
+    await writeFile(file, `${address} ${current}@revoked ${address} ${current}`);
+    expect((await test()).raw.json().error.code).toBe(ErrorCode.SshHostRevoked);
+  } finally {
+    await t.close();
     await target.stop();
   }
 });

@@ -36,10 +36,16 @@ test('同名目标分开编辑、对比真实版本，冲突保留草稿和引�
     const text = editor.getByLabel('编辑远程文件');
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
     const form = input.locator('xpath=ancestor::form');
-    const target = (env: string) => form.getByRole('button', { name: new RegExp(env + ' · 发布验证') });
+    const picker = async () => {
+      await page.getByRole('button', { name: '添加资料与上下文' }).click();
+      await page.getByRole('menuitem', { name: '选择服务器' }).click();
+    };
+    const target = (env: string) =>
+      page.getByTestId('ssh-targets').getByRole('button', { name: new RegExp(env + ' · 发布验证') });
     const button = (name: string) => panel.getByRole('button', { name, exact: true });
     const diff = editor.getByTestId('ssh-diff');
     async function open(env: string, expected: string) {
+      await picker();
       await target(env).click();
       await button('文件').click();
       const address = panel.getByLabel('远程路径');
@@ -49,7 +55,7 @@ test('同名目标分开编辑、对比真实版本，冲突保留草稿和引�
       await button('编辑远程文件').click();
       await expect(text).toHaveValue(expected);
     }
-    await expect(target('UAT')).toBeVisible();
+    await expect(page.getByTestId('ssh-current')).toHaveAccessibleName(/UAT/);
     await input.fill('核对两个环境，只在 UAT 调整日志级别');
     await open('SIT', first);
     await text.fill(first + 'local=unsaved\n');
@@ -71,10 +77,12 @@ test('同名目标分开编辑、对比真实版本，冲突保留草稿和引�
         await page.screenshot({ path: info.outputPath(`editing-${theme}.png`), animations: 'disabled' });
     }
     await button('编辑').click();
+    await picker();
     await target('SIT').click();
     await expect(text).toHaveValue(first + 'local=unsaved\n');
     await button('关闭文件').click();
     await page.getByRole('button', { name: '继续编辑' }).click();
+    await picker();
     await target('UAT').click();
     await expect(text).toHaveValue(mine);
     await button('查看差异').click();
@@ -100,6 +108,7 @@ test('同名目标分开编辑、对比真实版本，冲突保留草稿和引�
     await expect(editor).toContainText('已保存并核对远端内容');
     expect(await uat.remote.exec('cat', path)).toBe(mine);
     expect(await sit.remote.exec('cat', path)).toBe(first);
+    await picker();
     await target('SIT').locator('..').getByRole('button', { name: '从对话移除' }).click();
     await expect(target('SIT')).toHaveCount(0);
     await expect(button('对比同路径')).toHaveCount(0);
@@ -126,7 +135,7 @@ test('助手编辑显示原始差异，批准前无写入，首个实际修改�
     await store(target, 'level=debug\n');
     await select();
     await page.goto('/?conversation=' + id);
-    await expect(page.getByRole('button', { name: '从对话移除' })).toBeVisible();
+    await expect(page.getByTestId('ssh-current')).toBeVisible();
     const panel = page.getByTestId('ssh-panel');
     const history = page.getByTestId('home-messages');
     const input = page.getByLabel('告诉助手，或开始任务', { exact: true });

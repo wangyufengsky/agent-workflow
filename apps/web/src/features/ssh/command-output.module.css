@@ -1,0 +1,184 @@
+.terminal {
+  composes: dark from "../../components/highlighted-code.module.css";
+  --ink: var(--design-code-ink);
+  --sub: var(--design-code-muted);
+  --muted: var(--sub);
+  --accent: var(--design-code-focus-mark);
+  --ok: var(--design-code-string);
+  --warn: var(--design-code-number);
+  --danger: var(--design-code-error);
+  --line: color-mix(in srgb, var(--design-code-line) 55%, transparent);
+  --line-2: var(--design-code-line);
+  --line-3: var(--sub);
+  --panel: var(--design-code-bg);
+  --fill-3: var(--design-code-focus);
+  --fill-4: var(--line-2);
+  --scrollbar: var(--line-2);
+  --terminal-pad: var(--s-4);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  color-scheme: dark;
+  container-type: inline-size;
+}
+.host,
+.foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-inline: var(--terminal-pad);
+  min-height: var(--s-10);
+  color: var(--sub);
+}
+.account,
+.dir,
+.workingDir {
+  font: var(--fs-sm) / 1.5 var(--font-mono);
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.account {
+  color: var(--design-code-function);
+  font-weight: 550;
+  flex-shrink: 0;
+  max-width: 60%;
+}
+.dir::before {
+  content: "/";
+  margin-right: var(--s-2);
+  color: var(--sub);
+}
+.kind,
+.fold {
+  margin-left: auto;
+  flex: none;
+}
+.log {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overflow-anchor: none;
+  padding-inline: var(--terminal-pad);
+}
+.entry {
+  padding-block: var(--s-3);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.command {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+.input,
+.output {
+  color: var(--ink);
+  font: var(--fs-sm) / 1.6 var(--font-mono);
+  margin: 0;
+  user-select: text;
+  tab-size: 4;
+}
+.input {
+  min-width: 0;
+  flex: 1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.input code {
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+.output {
+  white-space: pre;
+  overflow-x: auto;
+  margin-top: var(--s-2);
+}
+.output:empty {
+  margin: 0;
+}
+.entry[data-state="running"] .output:not([hidden])::after {
+  content: "";
+  display: inline-block;
+  vertical-align: text-bottom;
+  width: 0.55em;
+  height: 1.1em;
+  background: var(--design-code-function);
+}
+.workingDir {
+  margin-bottom: var(--s-1);
+}
+.result,
+.prompt,
+.state,
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: var(--s-5);
+  font-variant-numeric: tabular-nums;
+}
+.prompt {
+  color: var(--design-code-function);
+}
+.prompt[aria-expanded="false"] {
+  color: var(--sub);
+}
+.prompt:hover,
+.fold:hover {
+  color: var(--ink);
+}
+.result {
+  color: var(--sub);
+  max-width: 45%;
+  font-family: var(--font-mono);
+}
+.result svg,
+.state[data-state="completed"] svg {
+  color: var(--ok);
+}
+.prompt[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.entry:is([data-state="running"], [data-state="stopping"]) .result {
+  color: var(--accent);
+}
+.entry:is([data-state="unknown"], [data-state="failed"]) .result,
+.state:is([data-state="unknown"], [data-state="failed"]) {
+  color: var(--danger);
+}
+.foot {
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.fold {
+  color: var(--sub);
+  padding-block: var(--s-2);
+}
+.terminal > :last-child:not(.foot) {
+  padding: var(--s-2) var(--terminal-pad);
+}
+@container (max-width: 410px) {
+  .kind {
+    display: none;
+  }
+  .command {
+    flex-wrap: wrap;
+  }
+  .command .input {
+    flex-basis: 80%;
+  }
+  .result {
+    margin-left: var(--s-5);
+    max-width: 100%;
+  }
+}

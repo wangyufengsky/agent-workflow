@@ -115,3 +115,11 @@
 - Chromium 在未添加本地项目时可从「先用助手」进入服务器页并选择目标。连接临时服务器，分别编辑两个草稿，再比较实际文件。五套主题下都能看到环境、账号与差异。切换时保留草稿，冲突后同时显示最新远端内容和待写内容，引用带目标与行号。验证了审批前无写入、第一项真实修改自动展示、批准后冲突和重新读取。见[亮色](evidence/editing-codex.png)与[暗色](evidence/editing-default.png)。
 - macOS arm64 开发构建与打包应用分别通过真实模型旅程。显式使用 `opencode/deepseek-v4.1-flash-free`，助手先读 SIT、再读 UAT，只经一次批准编辑 UAT 的日志级别。回复准确包含两个未写入请求的随机编号。直接读取两台机器核实其余内容未变，侧栏保持在首台服务器，点击「查看现场」可核对另一台。移除 UAT 后，在 SIT 再次写入新的随机值，下一轮助手实际读回。测试账本费用为零。
 - 对应测试为 [集成](../../packages/server/src/modules/ssh/editing.ssh.int.test.ts)、[交互](../../e2e/ssh-editing.browser.spec.ts)和[真实桌面](../../e2e/ssh-editing-live.electron.spec.ts)。打包验证针对 macOS arm64，Windows 与 Linux 系统桌面及真实企业服务器环境未在本机实测。
+
+### 会话直接使用服务器与深色终端
+
+- 本机临时 OpenSSH 服务器验证了系统 `known_hosts` 中的散列地址、非默认端口、应用已保存的指纹、首次信任、指纹变更和撤销。主会话按需查找已保存的配置，复用现有权限、确认卡和连接。未选服务器不提供凭据、密钥路径、备注或终端内容。
+- macOS arm64 开发构建中，使用免费的 `opencode/deepseek-v4.1-flash-free` 直接说「帮我登录 SIT 的发布验证服务器」，没有点「＋」。核对工具记录中的 `ssh_list_servers`、`ssh_use_server` 和实际读取的随机编号。收起工作台，聊了一轮算术后替换远程文件，再说「再看看刚才那台服务器」，确认同一连接读回**新**编号、侧栏自动展开。另测首次连接时只在应用内输入密码、信任新主机并继续原任务，核对对话记录不含该密码。
+- 免费模型服务在两次复测中出现 TLS 证书校验错误。保留证书校验，以上两条旅程均有独立成功记录。输入密码的场景也用免费的 `opencode/mimo-v2.6-flash-free` 复验通过，测试账本费用为零。
+- 通过真实 OpenSSH 回归独立命令分段输出、86 MiB 文件传输及进度、共享终端接管与多环境编辑。浏览器覆盖「＋」选择后清空输入区、切回原会话、移除目标和折叠输出。终端效果见[亮色应用](evidence/session-codex.png)与[深色应用](evidence/session-default.png)。退出应用后仍只恢复已保存的服务器配置，连接和当前选择不跨进程恢复。
+- 对应测试为[连接](../../packages/server/src/modules/ssh/connections.ssh.int.test.ts)、[会话与权限](../../packages/server/src/modules/ssh/commands.ssh.int.test.ts)、[工作台](../../e2e/ssh-commands.browser.spec.ts)与[真实桌面](../../e2e/ssh-live.electron.spec.ts)。使用隔离数据和临时服务器，未访问个人或企业服务器。

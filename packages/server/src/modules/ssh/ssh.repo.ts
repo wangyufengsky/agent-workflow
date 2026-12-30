@@ -12,6 +12,7 @@ export function sshRepo(db: Db) {
   };
   return {
     get,
+    hasServers: () => !!db.select({ id: servers.id }).from(servers).limit(1).get(),
     list: () => db.select().from(servers).orderBy(asc(servers.createdAt)).all(),
     projects: (id: string) =>
       db

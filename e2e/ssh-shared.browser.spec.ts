@@ -113,7 +113,7 @@ test('提交前展示完整输入和终端，审批时接管再交回不重发�
       await send(text);
       await expect(card.getByRole('button', { name: '确认', exact: true })).toBeVisible();
     };
-    await expect(page.getByRole('button', { name: '从对话移除' })).toBeVisible();
+    await expect(page.getByTestId('ssh-current')).toBeVisible();
     await ask('ssh_terminal_open', {}, '开启终端');
     await expect(panel).toHaveCount(0);
     await confirm();

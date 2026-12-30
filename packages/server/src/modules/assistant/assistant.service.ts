@@ -873,7 +873,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             head: status.head,
           }
         : undefined;
-    const pending = conditions.prepare(bindTurnMessages(id, turn, workspace && jobFor(db, id)));
+    const delegation = workspace && jobFor(db, id);
+    const pending = conditions.prepare(bindTurnMessages(id, turn, delegation));
     const { messages: queued, cursors } = prepareHandoffs(deps, pending, (messageId, error) => {
       unit.transact(() => {
         repo.acknowledgeMessages([messageId]);
@@ -1061,7 +1062,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       references: [
         ...turnReferences(facts, pageInfo, memory),
         ...updates,
-        ...(turn.inbox?.independent ? [] : deps.ssh.conversations.context(id)),
+        ...(turn.inbox?.independent || delegation ? [] : deps.ssh.conversations.context(id)),
       ],
       section,
       images,

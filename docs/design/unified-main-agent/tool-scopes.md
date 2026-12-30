@@ -28,7 +28,7 @@
 
 | 注册工具短名 | 目标 | 调用约束 | 核查入口 |
 | --- | --- | --- | --- |
-| `ssh_list_servers`、`ssh_exec`、`ssh_list_files`、`ssh_read_file`、`ssh_edit_file`、`ssh_upload`、`ssh_download`、`ssh_terminal_open`、`ssh_terminal_read`、`ssh_terminal_write`、`ssh_terminal_close` | 主会话选择的远程服务器 | 目标只由用户选入，按对话和实际连接校验。委派、定时和条件唤醒不继承。只读角色可浏览、读取和下载到新会话文件。命令、上传、远程编辑、共享终端开启、输入和关闭走 Critical，指定工作区下载还要写入授权。 | [SSH](../../../packages/server/src/modules/ssh/index.ts) |
+| `ssh_list_servers`、`ssh_use_server`、`ssh_exec`、`ssh_list_files`、`ssh_read_file`、`ssh_edit_file`、`ssh_upload`、`ssh_download`、`ssh_terminal_open`、`ssh_terminal_read`、`ssh_terminal_write`、`ssh_terminal_close` | 主会话选择的远程服务器 | 主会话可按需查询已保存配置，用 Critical 操作登录并加入，也可由用户选入。后续按对话和实际连接校验。委派、定时和条件唤醒不继承。只读角色可浏览、读取和下载到新会话文件。命令、上传、远程编辑、共享终端开启、输入和关闭走 Critical，指定工作区下载还要写入授权。 | [SSH](../../../packages/server/src/modules/ssh/index.ts) |
 | `projects_list`、`projects_get`、`projects_update`、`projects_setDbConnections`、`projects_removeAllowedBash`、`projects_clearHosting`、`projects_delete` | 项目 | 配置、关联、删除均用项目记录。删除前复查活跃工作区、后台任务及既有阻断条件。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
 | `projects_create`、`projects_previewGitInit`、`projects_initGit` | 用户指定目录 | 委派不可发现或执行。其他会话保留明确的项目导入和 Git 初始化路径契约、预览与确认。不能把会话产物目录自动用作初始化路径。 | [projects](../../../packages/server/src/modules/projects/projects.service.ts) |
 | `projects_modules`、`projects_rediscoverModules`、`projects_defaultModuleConfiguration` | 项目默认基线 | 项目模块清单按默认分支的提交发现，配置挂在项目。若新增当前工作树发现，另标来源并分隔缓存。 | [project-modules](../../../packages/server/src/modules/project-modules/index.ts) |

@@ -17,8 +17,10 @@ import {
   PermissionMode,
   SshState,
   saveSshServerOp,
+  setConversationPermissionModeOp,
   sshExecOp,
   sshFrameSchema,
+  sshUseServerOp,
   stopSshActivityOp,
   updateConversationOp,
 } from '@aw/shared';
@@ -152,11 +154,13 @@ it('对话、角色和私人终端互不继承，移除与归档释放授权，�
   const calls = await ask(
     script()
       .callDeferredTool('ssh_list_servers', {})
+      .callDeferredTool('ssh_use_server', { serverId: ref.serverId })
       .callDeferredTool('ssh_exec', { serverId: ref.serverId, command: 'pwd' }),
     readonly.id,
   );
   expect(calls).toMatchObject([
     { result: { items: [{ serverId: ref.serverId }] } },
+    { result: { code: ErrorCode.McpToolNotAllowed } },
     { result: { code: ErrorCode.McpToolNotAllowed } },
   ]);
   await select(false);
@@ -251,4 +255,82 @@ it.each([PermissionMode.Full, PermissionMode.Ask])('%s 事件不广播命令、�
   } finally {
     unsubscribe();
   }
+});
+
+it('主会话按需发现新配置，用保存的凭据连接。换话题后保留目标，切换和移除只影响当前会话', async () => {
+  await t.app.services.credentials.setupMasterPassword(randomUUID());
+  const { id, ref, select, run, ask } = await sshChat(t, target);
+  await select(false);
+  const config = { ...target.config, environment: 'UAT', notes: '选入后才需要的说明' };
+  const { body: other } = await t.call(saveSshServerOp, { config, secret: target.password });
+  expect((await t.call(sshUseServerOp, { serverId: other.id })).status).toBe(403);
+  const discovered = await run('ssh_list_servers', {});
+  expect(discovered).toMatchObject({
+    items: [],
+    available: expect.arrayContaining([
+      expect.objectContaining({ serverId: ref.serverId, connected: true, environment: 'SIT' }),
+      expect.objectContaining({ serverId: other.id, connected: false, environment: 'UAT' }),
+    ]),
+  });
+  expect(JSON.stringify(discovered)).not.toContain(config.notes);
+  expect(JSON.stringify(discovered)).not.toMatch(/keyPath|credential|hostKey|connectionId|secret|password/i);
+  expect(await run('ssh_exec', { serverId: other.id, command: 'pwd' })).toMatchObject({
+    code: ErrorCode.SshTargetRequired,
+  });
+  const trustedHost = { algorithm: 'ssh-ed25519', fingerprint: (await target.fingerprint()) as string };
+  await t.call(connectSshServerOp, { id: other.id, trustedHost });
+  await t.call(disconnectSshServerOp, { id: other.id });
+  expect(await run('ssh_use_server', { serverId: other.id })).toMatchObject({
+    serverId: other.id,
+    connected: true,
+    notes: config.notes,
+  });
+  await ask(script().text('联调通知已经写好。'));
+  expect(t.app.services.ssh.conversations.context(id).join(' ')).toContain(other.id);
+  expect(await run('ssh_exec', { serverId: other.id, command: 'whoami' })).toMatchObject({ stdout: 'aw\n' });
+  expect(await run('ssh_use_server', {})).toMatchObject({ serverId: ref.serverId, connected: true });
+  expect(await run('ssh_list_servers', {})).toMatchObject({ currentServerId: ref.serverId, available: [] });
+  await run('ssh_exec', { serverId: other.id, command: 'pwd' });
+  expect(await run('ssh_list_servers', {})).toMatchObject({ currentServerId: other.id });
+  await select(false);
+  expect((await t.call(listSelectedSshOp, { conversationId: id })).body.items).toMatchObject([{ id: other.id }]);
+});
+
+it('加入目标复用审批，拒绝和配置改变不会越权。完全访问缺凭据也回到登录表单', async () => {
+  const { id, ref, select, run, pending } = await sshChat(t, target, PermissionMode.Ask);
+  await select(false);
+  const use = () => run('ssh_use_server', {});
+  expect(await use()).toMatchObject({ status: 'needs_confirmation' });
+  const rejected = await pending();
+  expect(rejected.input).toMatchObject({
+    serverId: ref.serverId,
+    profile: { host: target.config.host, port: target.config.port },
+  });
+  await t.call(cancelAssistantCallOp, { id: rejected.id });
+  await t.fake.settled();
+  expect(t.app.services.ssh.conversations.list(id).items).toEqual([]);
+  await use();
+  const stale = await pending();
+  await t.call(saveSshServerOp, { id: ref.serverId, config: { ...target.config, username: 'changed' } });
+  const old = await t.call(connectSshServerOp, {
+    id: ref.serverId,
+    expectedUpdatedAt: sshUseServerOp.input.parse(stale.input).profile?.updatedAt,
+  });
+  expect(old.raw.json().error.code).toBe(ErrorCode.SshTargetChanged);
+  const confirm = async (card: { id: string }) => {
+    const { body } = await t.call(confirmAssistantCallOp, { id: card.id });
+    await t.fake.settled();
+    return body.result;
+  };
+  expect(await confirm(stale)).toMatchObject({ ok: false, error: { code: ErrorCode.SshTargetChanged } });
+  await t.call(saveSshServerOp, { id: ref.serverId, config: target.config });
+  await t.call(setConversationPermissionModeOp, { id, permissionMode: PermissionMode.Full });
+  expect(await use()).toMatchObject({ status: 'needs_confirmation' });
+  const login = await pending();
+  expect(login.input).toMatchObject({ promptForLogin: true });
+  expect(JSON.stringify(login)).not.toContain(target.password);
+  const trustedHost = { algorithm: 'ssh-ed25519', fingerprint: (await target.fingerprint()) as string };
+  await t.call(connectSshServerOp, { id: ref.serverId, secret: target.password, trustedHost });
+  expect(await confirm(login)).toMatchObject({ ok: true, output: { serverId: ref.serverId, connected: true } });
+  expect(t.app.services.ssh.conversations.list(id).items).toHaveLength(1);
 });

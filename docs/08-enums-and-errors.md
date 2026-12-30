@@ -888,7 +888,8 @@ class AppError extends Error {
 | 错误 | HTTP | 用户可采取的操作 |
 |---|---|---|
 | `SSH_TARGET_REQUIRED` | 403 | 需要在调用方对话中选择目标 |
-| `SSH_TARGET_CHANGED` | 409 | 原选择或原连接已经失效，重新核对和申请 |
+| `SSH_TARGET_CHANGED` | 409 | 登录表单或审批中的配置、原选择或原连接已失效，重新核对和申请 |
+| `SSH_HOST_REVOKED` | 403 | 本机已撤销本次收到的主机公钥，拒绝连接 |
 | `SSH_HOST_UNVERIFIED` | 409 | 核对主机、端口、算法、指纹和可选的旧指纹 |
 | `SSH_AUTHENTICATION_FAILED` | 403 | 核对账号、密码、私钥路径及口令 |
 | `SSH_AGENT_UNAVAILABLE` | 409 | 加载密钥、刷新或换认证方式 |

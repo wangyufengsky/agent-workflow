@@ -33,11 +33,11 @@ export function useServerChoice(
     ? (selection.data?.items ?? [])
     : (all.data?.items.filter((server) => draft?.some((d) => d.id === server.id)) ?? []);
   const pinned = (server: SshServerDTO) => Number(!!projectId && server.projectIds.includes(projectId));
-  function matches(needle: string) {
+  function matches(needle: string, includeSelected = false) {
     return (all.data?.items ?? [])
       .filter(
         (server) =>
-          !chosen.some((i) => i.id === server.id) &&
+          (includeSelected || !chosen.some((i) => i.id === server.id)) &&
           [C.title, 'ssh', server.name, server.environment, C.account(server)].some((v) =>
             v.toLowerCase().includes(needle.toLowerCase()),
           ),
@@ -60,8 +60,13 @@ export function useServerChoice(
         updateWorkbench(draftId, { sshDraft: pending });
       }
     },
-    onSuccess: () => {
+    onSuccess: (_, { item, select }) => {
       close();
+      if (select && c && chosen.some((s) => s.id === item.id)) {
+        showServer(c.id, item.id, item.name);
+        if (window.location.pathname !== ROUTES.home)
+          void navigate({ to: ROUTES.home, search: { conversation: c.id } });
+      }
       useUiStore.getState().focusHomeInput();
     },
   });
@@ -69,53 +74,48 @@ export function useServerChoice(
   const login = useServerLogin(select, close);
   const candidates = matches(filter);
   const menu = enabled ? { label: C.choose, icon: 'server' as const, onSelect: () => show('choose') } : undefined;
+  const targets = chosen.length > 0 && (
+    <div className={s.targets} data-testid="ssh-targets">
+      {chosen.map((item) => {
+        const active = selection.data?.activities.find((r) => r.serverId === item.id && sshActive(r.state));
+        return (
+          <div key={item.id} className={s.chip} data-offline={!item.connectionId || undefined}>
+            <button
+              type="button"
+              title={C.account(item)}
+              onClick={() => {
+                if (!c) return show('choose');
+                void login.connect(item);
+              }}
+            >
+              <Icon name="server" size="sm" />
+              <strong>{[item.environment, item.name].filter(Boolean).join(' · ')}</strong>
+              <span>{C.account(item)}</span>
+              {!item.connectionId ? <span>{C.offline}</span> : active ? <span>{C.state[active.state]}</span> : null}
+            </button>
+            <button
+              type="button"
+              title={C.removeFromChat}
+              aria-label={C.removeFromChat}
+              disabled={change.isPending}
+              onClick={() => change.mutate({ item, select: false })}
+            >
+              <Icon name="x" size="sm" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
   return {
     menu,
-    suggestions: enabled && mention ? matches(mention.slice(1)).map((server) => ({ server })) : [],
+    suggestions: enabled && mention ? matches(mention.slice(1), !!c).map((server) => ({ server })) : [],
     choose(server: SshServerDTO) {
       void login.connect(server);
     },
     panel: enabled && (
       <>
-        {chosen.length > 0 && (
-          <div className={s.targets}>
-            {chosen.map((item) => {
-              const active = selection.data?.activities.find((r) => r.serverId === item.id && sshActive(r.state));
-              return (
-                <div key={item.id} className={s.chip} data-offline={!item.connectionId || undefined}>
-                  <button
-                    type="button"
-                    title={C.account(item)}
-                    onClick={() => {
-                      if (!c) return show('choose');
-                      showServer(c.id, item.id, item.name);
-                      if (window.location.pathname !== ROUTES.home)
-                        void navigate({ to: ROUTES.home, search: { conversation: c.id } });
-                    }}
-                  >
-                    <Icon name="server" size="sm" />
-                    <strong>{[item.environment, item.name].filter(Boolean).join(' · ')}</strong>
-                    <span>{C.account(item)}</span>
-                    {!item.connectionId ? (
-                      <span>{C.offline}</span>
-                    ) : active ? (
-                      <span>{C.state[active.state]}</span>
-                    ) : null}
-                  </button>
-                  <button
-                    type="button"
-                    title={C.removeFromChat}
-                    aria-label={C.removeFromChat}
-                    disabled={change.isPending}
-                    onClick={() => change.mutate({ item, select: false })}
-                  >
-                    <Icon name="x" size="sm" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {!c && targets}
         {dialog === 'choose' ? (
           <Dialog
             open
@@ -128,6 +128,7 @@ export function useServerChoice(
             }
           >
             <p className="sub">{C.chooseHint}</p>
+            {c && targets}
             <input
               className="input"
               value={filter}
@@ -149,7 +150,9 @@ export function useServerChoice(
                   </Button>
                 </div>
               ))}
-              {!candidates.length && all.data && <p className="sub">{all.data.items.length ? C.noMatches : C.empty}</p>}
+              {!candidates.length && all.data && (!chosen.length || !!filter) && (
+                <p className="sub">{all.data.items.length ? C.noMatches : C.empty}</p>
+              )}
             </div>
             {all.error && <ErrorState error={all.error} />}
             {change.error && <ErrorState error={change.error} />}

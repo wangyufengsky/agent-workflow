@@ -28,9 +28,7 @@ test('免费模型核对两台同名主机的随机标识，经一次审批编�
     });
     await input.fill('@UAT');
     await page.getByRole('option', { name: /发布验证/ }).click();
-    const form = input.locator('xpath=ancestor::form');
-    const remove = form.getByRole('button', { name: '从对话移除' });
-    await expect(remove).toHaveCount(2);
+    await expect(page.getByTestId('ssh-current')).toHaveAccessibleName(/UAT/);
     const panel = page.getByTestId('ssh-panel');
     const history = page.getByTestId('home-messages');
     const cards = page.getByTestId('confirmation-card');
@@ -69,13 +67,21 @@ test('免费模型核对两台同名主机的随机标识，经一次审批编�
     await expect(panel.getByTestId('ssh-preview')).toContainText(b);
     await expect(panel.getByTestId('ssh-preview')).toContainText('verbosity=normal');
     await page.screenshot({ path: info.outputPath('ssh-edit-receipt.png') });
-    await form
+    await page.getByRole('button', { name: '添加资料与上下文' }).click();
+    await page.getByRole('menuitem', { name: '选择服务器' }).click();
+    const targets = page.getByTestId('ssh-targets');
+    await expect(targets.getByRole('button', { name: '从对话移除' })).toHaveCount(2);
+    await targets
       .getByRole('button', { name: /UAT · 发布验证/ })
       .locator('..')
       .getByRole('button', { name: '从对话移除' })
       .click();
-    await expect(remove).toHaveCount(1);
-    expect((await selected()).items.map((s) => s.id)).toEqual([serverId]);
+    // 工作台已回到 SIT，顶部无需再重复显示快捷入口。
+    const rail = page.getByRole('complementary', { name: '服务器', exact: true });
+    await expect(rail.getByText('SIT', { exact: true })).toBeVisible();
+    await expect(rail).toContainText(`aw@127.0.0.1:${remote.config.port}`);
+    await expect(page.getByTestId('ssh-current')).toHaveCount(0);
+    expect(await selected()).toMatchObject({ currentServerId: serverId, items: [{ id: serverId }] });
     const marker = randomUUID();
     await remote.exec('sh', '-ec', 'printf "%s" "$1" > "$2"', 'write', marker, path);
     await send(

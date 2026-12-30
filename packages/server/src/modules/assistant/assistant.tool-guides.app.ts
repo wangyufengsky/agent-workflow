@@ -52,9 +52,9 @@ const TEAM_EVIDENCE =
 export const APP_GUIDES: readonly GuideDefinition[] = [
   {
     name: 'ssh',
-    description: 'Work on the remote SSH servers selected in this conversation',
+    description: 'Find saved servers, log in with configured credentials, and work on remote SSH servers',
     aliases:
-      '远程 服务器 运维 Linux 执行命令 SSH 终端 远端 登录 检查 发布 部署 工作目录 目标机 上传 下载 安装包 传输 SFTP 目录 日志 接管 交回 共享终端 PTY 交互 编辑远程配置 比较多台服务器 多环境对比',
+      '远程 服务器 运维 Linux 执行命令 SSH 终端 远端 登录 登陆 已配置 连接 查找 主机 检查 发布 部署 工作目录 目标机 上传 下载 安装包 传输 SFTP 目录 日志 接管 交回 共享终端 PTY 交互 编辑远程配置 比较多台服务器 多环境对比',
     tools: sshAssistantContracts,
     skill: [SkillName.RemoteOperations, '远程服务器操作'],
   },

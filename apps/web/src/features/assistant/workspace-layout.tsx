@@ -28,6 +28,7 @@ import { InboxCard } from '../inbox/inbox-card.tsx';
 import { MyPreview } from '../preview/my-preview.tsx';
 import { previewQuery } from '../preview/preview.queries.ts';
 import { CommandPanel } from '../ssh/command-panel.tsx';
+import { ServerStatus } from '../ssh/identity.tsx';
 import { selectionQuery } from '../ssh/servers.queries.ts';
 import { taskQuery, tasksQuery } from '../tasks/tasks.queries.ts';
 import { AttemptLinks, AttemptView } from './browser-activity.tsx';
@@ -140,7 +141,8 @@ export function WorkspaceRail({ conversation: c }: Props) {
   const view = useWorkbench(c.id);
   const tab = currentTab(view);
   const scroll = useTabScroll(c.id);
-  const pane = usePane('browser', Math.round(window.innerWidth * 0.39), 320, 960);
+  // 首次打开服务器时给常见的 80 列终端留足空间，手动调过的工作台宽度照旧优先。
+  const pane = usePane('browser', Math.round(window.innerWidth * (tab?.kind === 'server' ? 0.45 : 0.39)), 320, 960);
   const wide = useWide(1040);
   const list = useTerminals(
     c.id,
@@ -150,6 +152,7 @@ export function WorkspaceRail({ conversation: c }: Props) {
   const names = new Map(list.data?.map((t) => [t.id, t.title]));
   const chosen = useQuery({ ...selectionQuery(c.id), enabled: view.tabs.some((t) => t.kind === 'server') });
   const targets = chosen.data?.items ?? [];
+  const serverTab = tab?.kind === 'server' ? targets.find((server) => server.id === tab.id) : undefined;
   for (const server of targets) {
     const same = targets.filter((item) => item.name === server.name);
     const title =
@@ -212,6 +215,14 @@ export function WorkspaceRail({ conversation: c }: Props) {
       <WorkspaceTabs
         id={c.id}
         names={names}
+        status={
+          serverTab && (
+            <ServerStatus
+              server={serverTab}
+              environment={!targets.some((other) => other.id !== serverTab.id && other.name === serverTab.name)}
+            />
+          )
+        }
         refresh={['files', 'changes', 'tools', 'context'].includes(panel) ? refresh : undefined}
         close={close}
       />

@@ -7,34 +7,30 @@ import {
   type SshRef,
   type SshServerDTO,
   type SshShared,
-  SshState,
   sshActive,
   sshFrameSchema,
-  sshInteractive,
   sshTransfer,
   transferSshOp,
 } from '@aw/shared';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiToken, callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { SSH_COPY as C } from '../../copy/ssh.ts';
 import { TERMINAL_COPY as T } from '../../copy/terminal.ts';
-import { useUiStore } from '../../state/ui.store.ts';
-import { prefillTextDraft } from '../../state/use-text-draft.ts';
-import { useComposerFiles } from '../assistant/conversation-references.tsx';
 import { type ServerPanel, serverPanel, showServer } from '../assistant/workspace-state.ts';
 import s from './command.module.css';
+import { CommandOutput } from './command-output.tsx';
 import { ConnectServer } from './connection-dialog.tsx';
 import { FilePanel } from './file-panel.tsx';
-import { ServerIdentity } from './identity.tsx';
 import { PersonalTerminal } from './personal-terminal.tsx';
 import { RemoteEditor } from './remote-editor.tsx';
 import { useRemoteFiles } from './remote-files.ts';
 import { selectionQuery } from './servers.queries.ts';
 import { SharedTerminal } from './shared-terminal.tsx';
-import { StopSsh, Transfer } from './transfer.tsx';
+import { Transfer } from './transfer.tsx';
 
 /** 短命令也可从首帧恢复，切页只释放订阅。输出不进入全局状态。 */
 function useOutput(serverId: string, conversationId?: string) {
@@ -102,135 +98,13 @@ function useOutput(serverId: string, conversationId?: string) {
 }
 
 type Change = (panel: ServerPanel, operationId?: string) => void;
-function Output({
-  conversationId,
-  records,
-  name,
-  change,
-}: {
-  name: string;
-  conversationId: string;
-  records: SshRecord[];
-  change: Change;
-}) {
-  const bottom = useRef(true);
-  const [paused, pause] = useState(false);
-  const [selection, choose] = useState<{ text: string; directory: string }>();
-  const scroll = useRef<HTMLDivElement>(null);
-  const draft = useComposerFiles(conversationId);
-  const copy = useMutation({ mutationFn: (text: string) => navigator.clipboard.writeText(text) });
-  function latest() {
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-    bottom.current = true;
-    pause(false);
-  }
-  useLayoutEffect(() => {
-    if (bottom.current && records.length && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [records]);
-  return (
-    <>
-      <div
-        className={s.log}
-        ref={scroll}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          bottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 12;
-          pause(!bottom.current);
-        }}
-      >
-        {records.length === 0 && <p className="hint">{C.ready}</p>}
-        {records.map((record) =>
-          sshInteractive(record.kind) ? (
-            <div className={s.entry} key={record.operationId}>
-              <Button size="sm" variant="ghost" onClick={() => change('shared')}>
-                {C.action[record.kind]} · {C.receipt(record)} · {C.view}
-              </Button>
-            </div>
-          ) : record.file ? (
-            <div className={s.entry} key={record.operationId}>
-              {sshTransfer(record.kind) && <Transfer record={record} compact />}
-              <Button size="sm" variant="ghost" onClick={() => change(serverPanel(record.kind), record.operationId)}>
-                {C.action[record.kind]} · {record.file.path} · {C.view}
-              </Button>
-            </div>
-          ) : (
-            <section key={record.operationId} className={s.entry} data-state={record.state}>
-              <div className={s.row}>
-                <time>{new Date(record.startedAt).toLocaleTimeString()}</time>
-                <span className="mono">{record.directory || C.initial}</span>
-              </div>
-              <pre className={s.input}>{record.command}</pre>
-              {record.truncated && <small>{C.recent}</small>}
-              <pre
-                className={s.output}
-                onPointerUp={(event) => {
-                  const sel = window.getSelection();
-                  if (
-                    sel &&
-                    event.currentTarget.contains(sel.anchorNode) &&
-                    event.currentTarget.contains(sel.focusNode) &&
-                    sel.toString()
-                  )
-                    choose({ text: sel.toString(), directory: record.directory });
-                  else choose(undefined);
-                }}
-              >
-                {record.output}
-              </pre>
-              <div className={s.row}>
-                <strong className={s.result}>{C.receipt(record)}</strong>
-                {sshActive(record.state) && <StopSsh activity={record} />}
-              </div>
-              {record.state === SshState.Unknown && (
-                <div className={s.row}>
-                  <span>{C.noResult}</span>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      prefillTextDraft(`assistant:${conversationId}`, C.checkPrompt(name), true);
-                      useUiStore.getState().focusHomeInput();
-                    }}
-                  >
-                    {C.check}
-                  </Button>
-                </div>
-              )}
-            </section>
-          ),
-        )}
-      </div>
-
-      {paused && (
-        <Button size="sm" onClick={latest}>
-          {C.latest}
-        </Button>
-      )}
-      {selection && (
-        <div className={s.row}>
-          <Button size="sm" onClick={() => copy.mutate(selection.text)}>
-            {copy.isSuccess ? T.copied : T.copy}
-          </Button>
-          <Button
-            size="sm"
-            disabled={draft.full}
-            onClick={() => {
-              draft.addFiles([
-                new File([name, ' · ', selection.directory || C.initial, '\n', selection.text], C.outputFile(name), {
-                  type: 'text/plain',
-                }),
-              ]);
-              choose(undefined);
-              useUiStore.getState().focusHomeInput();
-            }}
-          >
-            {C.excerpt}
-          </Button>
-          {copy.error && <ErrorState error={copy.error} />}
-        </div>
-      )}
-    </>
-  );
-}
+const tabIcons = {
+  terminal: 'terminal',
+  shared: 'users',
+  files: 'folder',
+  editor: 'edit',
+  transfers: 'download',
+} as const;
 type Panel = { panel: ServerPanel; operationId?: string | undefined };
 function ServerTools({
   server,
@@ -239,6 +113,7 @@ function ServerTools({
   conversationId,
   panel,
   operationId,
+  close,
   change,
 }: {
   server: SshServerDTO;
@@ -246,6 +121,7 @@ function ServerTools({
   shared?: SshShared | undefined;
   conversationId?: string;
   change: Change;
+  close?: (() => void) | undefined;
 } & Panel) {
   const files = useRemoteFiles(server, conversationId);
   const { records, lost, reconnect } = useOutput(server.id, conversationId);
@@ -273,27 +149,29 @@ function ServerTools({
   return (
     <>
       <section className={s.bar} aria-label={C.operations}>
-        <div className={s.controls}>
+        <div className={s.tabs}>
           {(['terminal', 'shared', 'files', 'editor', 'transfers'] as const).map((key) =>
             (key === 'shared' && !shared && panel !== 'shared') || (key === 'editor' && !files.docs.length) ? null : (
-              <Button
-                size="sm"
-                variant={panel === key ? 'secondary' : 'ghost'}
-                aria-pressed={panel === key}
-                key={key}
-                onClick={() => change(key)}
-              >
+              <button type="button" aria-pressed={panel === key} key={key} onClick={() => change(key)}>
+                <Icon name={tabIcons[key]} size="sm" />
                 {key === 'transfers' && count ? C.moreTransfers(count) : C.panels[key]}
-              </Button>
+              </button>
             ),
           )}
         </div>
-        {panel === 'terminal' && conversationId && <span>{C.observing}</span>}
+        {panel === 'terminal' && conversationId && <span className={s.observe}>{C.observing}</span>}
+        {close && (
+          <div className={s.back}>
+            <Button size="sm" onClick={close}>
+              {C.back}
+            </Button>
+          </div>
+        )}
       </section>
       {lost && <Button onClick={reconnect}>{C.lostStream}</Button>}
       {panel === 'terminal' ? (
         conversationId ? (
-          <Output conversationId={conversationId} records={records} name={server.name} change={change} />
+          <CommandOutput conversationId={conversationId} records={records} server={server} change={change} />
         ) : (
           <PersonalTerminal id={server.id} />
         )
@@ -372,16 +250,14 @@ export function CommandPanel({
   if (!server) return selected.isPending ? null : <p className="hint">{C.removed}</p>;
   return (
     <div className={s.panel} data-testid="ssh-panel">
-      <div className={s.head}>
-        <ServerIdentity server={server} />
-        <div className={s.back}>
-          <Button size="sm" onClick={close}>
-            {C.back}
-          </Button>
+      {(!server.connectionId || panel !== 'terminal') && (
+        <div className={s.head}>
+          <span className="mono">{C.account(server)}</span>
+          {!server.connectionId && <ConnectServer server={server} done={() => void selected.refetch()} />}
         </div>
-        {!server.connectionId && <ConnectServer server={server} done={() => void selected.refetch()} />}
-      </div>
+      )}
       <ServerTools
+        close={close}
         key={server.id}
         servers={selected.data?.items}
         shared={selected.data?.terminals.find((t) => t.serverId === serverId)}

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useId, useLayoutEffect, useRef } from 'react';
 import { Icon, type IconName } from '../../components/icon.tsx';
 import { IconButton } from '../../components/icon-button.tsx';
 import { DEV_COPY as D } from '../../copy/assistant-workbench.ts';
@@ -58,7 +58,9 @@ export function WorkspaceTabs({
   refresh,
   close,
   names,
+  status,
 }: {
+  status?: ReactNode;
   id: string;
   refresh?: (() => void) | undefined;
   close: () => void;
@@ -150,6 +152,7 @@ export function WorkspaceTabs({
           );
         })}
       </div>
+      {status}
       <IconButton icon="plus" label={C.new} onClick={() => newWorkspaceTab(id)} />
       <span className="grow" />
       <IconButton icon="chevDown" popoverTarget={menu} label={C.all} />

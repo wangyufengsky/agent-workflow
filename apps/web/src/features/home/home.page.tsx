@@ -20,6 +20,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
 import { HOME_COPY as C } from '../../copy/home.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
+import { SSH_COPY } from '../../copy/ssh.ts';
 import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { TABS_COPY as T } from '../../copy/workspace-tabs.ts';
 import { usePendingForm, useUiStore } from '../../state/ui.store.ts';
@@ -45,12 +46,14 @@ import {
   newWorkspaceTab,
   openPanel,
   restoreWorkspace,
+  showServer,
   toggleWorkspace,
   useAutoOpenDiff,
   useWorkbench,
 } from '../assistant/workspace-state.ts';
 import { attachmentQuery } from '../attachments/attachments.api.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { selectionQuery } from '../ssh/servers.queries.ts';
 import styles from './home.module.css';
 import { HomeComposer } from './home-composer.tsx';
 
@@ -79,7 +82,10 @@ function HomeConversation({
     ? conversations.find((item) => item.id === conversation.delegationParentId)
     : undefined;
   const browser = view.open && currentTab(view)?.kind === 'browser';
-  const activeKind = view.open ? currentTab(view)?.kind : undefined;
+  const activeTab = view.open ? currentTab(view) : undefined;
+  const activeKind = activeTab?.kind;
+  const selected = useQuery(selectionQuery(conversation.id)).data;
+  const current = selected?.items.find((item) => item.id === selected.currentServerId);
   const collabLabel = count > 0 ? `${T.collaboration} ${count}` : T.collaboration;
   const browserLabel = browser ? WORKBENCH_COPY.closeBrowser : WORKBENCH_COPY.splitBrowser;
   const toggleLabel = view.open ? D.close : T.open;
@@ -132,6 +138,20 @@ function HomeConversation({
                   <DevelopmentControls ref={development} conversation={conversation} placement="header" />
                 </div>
                 <div className={styles.headerCapsule}>
+                  {current && (activeTab?.kind !== 'server' || activeTab.id !== current.id) && (
+                    <button
+                      type="button"
+                      className={styles.capsulePill}
+                      data-testid="ssh-current"
+                      title={SSH_COPY.location(current)}
+                      aria-label={SSH_COPY.view + ' · ' + SSH_COPY.location(current) + ' · ' + SSH_COPY.access(current)}
+                      onClick={() => showServer(conversation.id, current.id, current.name)}
+                    >
+                      <span className={styles.serverDot} data-connected={!!current.connectionId} />
+                      <Icon name="server" size="sm" />
+                      <span className={`${styles.capsuleLabel} ${styles.serverName} ellipsis`}>{current.name}</span>
+                    </button>
+                  )}
                   {(conversation.workspace || conversation.projectId) && (
                     <button
                       type="button"

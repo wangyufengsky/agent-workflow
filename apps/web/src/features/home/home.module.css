@@ -587,6 +587,18 @@
   background: var(--fill-3);
   color: var(--ink);
 }
+.serverName {
+  max-width: 8rem;
+}
+.serverDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--sub);
+}
+.serverDot[data-connected="true"] {
+  background: var(--ok);
+}
 .headerCapsule {
   display: inline-flex;
   align-items: center;

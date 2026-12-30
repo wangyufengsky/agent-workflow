@@ -4,6 +4,7 @@ import { terminalRefSchema, terminalUpdateSchema } from '../contracts/api/assist
 import {
   connectSshServerSchema,
   saveSshServerSchema,
+  sshAvailableServerSchema,
   sshBrowseSchema,
   sshCapabilitiesSchema,
   sshControlSchema,
@@ -32,6 +33,7 @@ import {
   sshSharedWriteSchema,
   sshTerminalSchema,
   sshUploadSchema,
+  sshUseServerSchema,
   testSshServerSchema,
 } from '../contracts/api/ssh.ts';
 import { OperationRisk } from '../enums/system.ts';
@@ -204,11 +206,29 @@ export const sshListServersOp = defineOperationContract({
   id: 'ssh.list_servers',
   title: 'op.ssh.list_servers',
   description:
-    'List only servers selected by the user in this conversation, including their IDs and current connection status',
+    'Discover saved SSH servers. items are selected in this conversation, available are other saved profiles. Use ssh_use_server with the matching serverId to connect.',
   input: z.object({}),
-  output: z.object({ items: z.array(sshModelServerSchema) }),
+  output: z.object({
+    items: z.array(sshModelServerSchema),
+    available: z.array(sshAvailableServerSchema),
+    currentServerId: z.string().nullable(),
+  }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/ssh/actions/servers' },
+});
+
+export const sshUseServerOp = defineOperationContract({
+  ...common,
+  expose: { palette: false, assistant: true },
+  id: 'ssh.use_server',
+  title: 'op.ssh.use_server',
+  description:
+    'Connect to a saved SSH server using its configured credentials and remember it for this conversation. Reuse the returned serverId for SSH tools. Authentication stays in the app.',
+  assistantOmit: ['profile', 'promptForLogin'],
+  input: sshUseServerSchema,
+  output: sshModelServerSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: '/ssh/actions/use-server' },
 });
 
 export const sshExecOp = defineOperationContract({
@@ -435,6 +455,7 @@ export const inputSharedSshOp = defineOperationContract({
 
 export const sshAssistantContracts = [
   sshListServersOp,
+  sshUseServerOp,
   sshExecOp,
   sshListFilesOp,
   sshReadFileOp,
