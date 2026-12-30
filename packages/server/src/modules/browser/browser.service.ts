@@ -806,6 +806,11 @@ export function createBrowserService({
   }
 
   events.subscribe((event) => {
+    if (event.type === ServerEventType.SettingsUpdated && event.data.keys.includes('network.extraCaCerts')) {
+      host
+        .request({ kind: 'setCertificates', certificates: network().certificates })
+        .catch((err: unknown) => log.error({ err }, 'browser certificate update failed'));
+    }
     if (
       event.type === ServerEventType.SettingsUpdated &&
       event.data.keys.some((key) => key === 'browser.sites' || key === 'browser.loginUrlPatterns')

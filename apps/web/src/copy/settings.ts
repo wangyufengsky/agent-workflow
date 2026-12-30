@@ -57,9 +57,9 @@ export const SETTINGS_COPY = {
   // 网络：企业 CA 与代理（D164、D165、D174–D176）；离线环境见上
   network: '网络',
   extraCa: '额外信任的 CA 证书',
-  extraCaFile: '从文件读取…',
+  extraCaFile: '从文件添加…',
   extraCaHint:
-    '在内置根证书与系统证书库之外再信任这些 CA：后端访问 GitHub / GitLab 与数据库（MySQL / GoldenDB、PostgreSQL / openGauss、SQL Server）、git 推送与拉取、内置浏览器打开网站都用它，保存后立即生效；opencode 在下次启动时生效（运行环境页可重启）。ClickHouse 与 Oracle 的 JDBC 桥接使用 Java 信任库。粘贴 PEM 格式的证书，可以多张。',
+    '请仅添加经单位 IT 确认的 CA 公共证书。可以粘贴多张 PEM 证书，也可以从文件添加 PEM 或单张 DER 证书（.pem、.cer、.crt、.der）。添加后回到内置浏览器刷新网页，移除后请重启应用。GitHub / GitLab、git 和数据库连接（MySQL / GoldenDB、PostgreSQL / openGauss、SQL Server）立即生效。opencode 在下次启动时生效。ClickHouse 与 Oracle 的 JDBC 桥接使用 Java 信任库。',
   proxy: '代理地址',
   proxyHint:
     '形如 http://proxy.corp.example:8080，不能包含账号密码。留空则使用环境变量 HTTPS_PROXY / HTTP_PROXY / NO_PROXY，内置浏览器跟随系统代理。填写后后端、opencode、git 与内置浏览器都用它。opencode 启动时已有代理的，改动立即生效；从没有代理到有代理（或反过来）要重启 opencode。',

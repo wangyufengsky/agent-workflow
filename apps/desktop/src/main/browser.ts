@@ -385,6 +385,9 @@ export function createBrowserTabs({ window, emit, openExternal, prompts }: Brows
       switch (op.kind) {
         case 'open':
           return open(op);
+        case 'setCertificates':
+          for (const partition of configured) network.setCertificates(partition, op.certificates);
+          return null;
         case 'indicate': {
           const tab = tabs.get(op.tabId);
           if (!tab) return null;

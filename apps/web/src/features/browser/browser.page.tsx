@@ -1,15 +1,20 @@
 import {
+  BROWSER_UNTRUSTED_ISSUER,
+  BROWSER_UNTRUSTED_ISSUER_REASON,
   bookmarkPersonalPageOp,
   closeUserTabOp,
+  ErrorCode,
   navigatePersonalTabOp,
   openPersonalTabOp,
   type PersonalTab,
   readWebsiteRequestSchema,
 } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { callOperation } from '../../api/client.ts';
+import { ApiError, callOperation } from '../../api/client.ts';
+import { CA_SETTING_ID, ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ExternalLink } from '../../components/external-link.tsx';
@@ -71,7 +76,8 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
     if (id && !workspace?.tabId && currentId && !requested) select(currentId);
   }, [id, workspace?.tabId, currentId, requested, select]);
   const grant = state.data?.access;
-  const visible = current !== undefined && current.url !== '' && !current.detached;
+  const untrusted = current?.error === BROWSER_UNTRUSTED_ISSUER && current.url !== '';
+  const visible = current !== undefined && current.url !== '' && !current.detached && !untrusted;
   usePlacedTab(visible ? current.tabId : null, area, split);
 
   const refresh = () => qc.invalidateQueries({ queryKey: personalTabsQuery.queryKey });
@@ -111,7 +117,13 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
     mutationFn: (tabId: string) => callOperation(bookmarkPersonalPageOp, { action: { kind: 'add', tabId } }),
     onSuccess: () => setLibrary('bookmarks'),
   });
-  const error = state.error ?? visitError ?? remove.error ?? bookmark.error;
+  // 桌面端由原生标签报告证书失败和刷新结果，地址栏请求的错误不会随原生刷新清除。
+  const reportedByTab =
+    browser !== undefined &&
+    visitError instanceof ApiError &&
+    visitError.code === ErrorCode.BrowserReadFailed &&
+    visitError.details?.reason === BROWSER_UNTRUSTED_ISSUER_REASON;
+  const error = state.error ?? (reportedByTab ? null : visitError) ?? remove.error ?? bookmark.error;
   const go = (url: string) => {
     const result = readWebsiteRequestSchema.safeParse({ url: /^[^/:]+:(?!\d)/.test(url) ? url : `https://${url}` });
     setInvalid(!result.success);
@@ -249,10 +261,25 @@ export function BrowserPage({ split, onToggleSplit, onShare, workspace }: Props)
       </div>
       {workspace?.tabId && state.isSuccess && !current && <p role="status">{TABS_COPY.closedPage}</p>}
       {invalid && <p role="alert">{C.invalid}</p>}
-      {current?.error && <p role="alert">{C.failed(current.error)}</p>}
+      {current?.error && !untrusted && <p role="alert">{C.failed(current.error)}</p>}
       {error !== null && <ErrorState error={error} />}
       <div ref={area} className={styles.area}>
-        {current?.detached ? (
+        {untrusted ? (
+          <div role="alert" className={styles.blank}>
+            <h2>{C.certificateTitle}</h2>
+            <p>{C.certificateIssuer(new URL(current.url).host)}</p>
+            <p className="hint">{C.certificateHelp}</p>
+            <Link
+              className="btn primary"
+              to={ROUTES.settings}
+              hash={CA_SETTING_ID}
+              hashScrollIntoView={{ block: 'center' }}
+            >
+              {C.certificateSettings}
+            </Link>
+            <code className="hint">{current.error}</code>
+          </div>
+        ) : current?.detached ? (
           <p>{C.detached}</p>
         ) : current === undefined || current.url === '' ? (
           <div className={styles.blank}>
