@@ -389,6 +389,10 @@ AI 遇到拿不准的事会提问，给出选项也可以自由回答；回答�
 
 复用时，AW 按会话提供角色、工具、Skill 和上下文管理。原服务的代理、证书、原生压缩及其他启动设置保持不变。需要让 AW 管理整个进程的环境时，可选择「由 AW 启动」。
 
+切换服务后，两个服务共用会话库时可以直接续聊。若找不到原会话，选「切回原服务」设置原来的连接，或选「基于历史继续」另开一个对话。后者会保留原对话，把可见消息和历史附件复制到分支。新对话沿用当前工作区，操作权限回到询问。输入框里的文字会带到分支，确认后再发送。
+
+遇到同名 MCP 被其他客户端接手时，AW 会保留对方的连接。请检查服务名称和所属工作区，处理冲突后再重连。离线设置在重新连接后也适用于已有对话，恢复在线仍遵循宿主原有的搜索权限。
+
 ### 2. 开始一个任务
 
 1. 在主页输入框下方点「直接开始」，选一个流程（例如「修 Bug」）。
@@ -443,16 +447,16 @@ Linux 上用 `Ctrl` 代替 `⌘`。
 
 ## 安装
 
-在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.1.1** 的安装包如下。
+在 [Releases](https://github.com/wangyufengsky/agent-workflow/releases/latest) 下载对应平台的安装包。**v2.2.0** 的安装包如下。
 
 | 平台 | 文件 |
 | --- | --- |
-| macOS（Apple 芯片） | `agent-workflow-2.1.1-arm64.dmg` |
-| Linux x64（Ubuntu / Debian） | `agent-workflow_2.1.1_amd64.deb` |
-| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.1.1_arm64.deb` |
-| Linux x64（其他发行版） | `agent-workflow-2.1.1-x86_64.AppImage` |
-| Linux arm64（其他发行版） | `agent-workflow-2.1.1-arm64.AppImage` |
-| Windows 10 / 11 x64 | `agent-workflow-2.1.1-setup-x64.exe` |
+| macOS（Apple 芯片） | `agent-workflow-2.2.0-arm64.dmg` |
+| Linux x64（Ubuntu / Debian） | `agent-workflow_2.2.0_amd64.deb` |
+| Linux arm64（Ubuntu / Debian） | `agent-workflow_2.2.0_arm64.deb` |
+| Linux x64（其他发行版） | `agent-workflow-2.2.0-x86_64.AppImage` |
+| Linux arm64（其他发行版） | `agent-workflow-2.2.0-arm64.AppImage` |
+| Windows 10 / 11 x64 | `agent-workflow-2.2.0-setup-x64.exe` |
 
 可以用同一页的 `SHA256SUMS.txt` 校验下载的文件：
 
@@ -501,7 +505,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 **deb（推荐 Ubuntu / Debian）**：
 
 ```bash
-sudo apt install ./agent-workflow_2.1.1_amd64.deb
+sudo apt install ./agent-workflow_2.2.0_amd64.deb
 ```
 
 arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `/usr/bin/agent-workflow` 指向它，菜单项在 `/usr/share/applications/agent-workflow.desktop`），用户数据在 `~/.config/Agent Workflow/`。之后在应用菜单中打开，或运行 `agent-workflow`；第一次启动时应用会在桌面放一个快捷方式（只放一次，删掉后不再出现）。卸载：`sudo apt remove agent-workflow`。
@@ -509,8 +513,8 @@ arm64 机器换成 `_arm64.deb`。应用装在 `/opt/Agent Workflow/`（命令 `
 **AppImage（其他发行版）**：
 
 ```bash
-chmod +x agent-workflow-2.1.1-x86_64.AppImage
-./agent-workflow-2.1.1-x86_64.AppImage
+chmod +x agent-workflow-2.2.0-x86_64.AppImage
+./agent-workflow-2.2.0-x86_64.AppImage
 ```
 
 - AppImage 不安装，放在哪里就从哪里运行（建议先移到固定位置，如 `~/Applications/`）；第一次启动时在桌面放一个指向它当前位置的快捷方式，之后移动文件需要删掉快捷方式重新放。
