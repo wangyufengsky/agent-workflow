@@ -61,6 +61,10 @@ function baseline(branch: string | null, commit: string | null) {
   return JSON.stringify([branch, commit]);
 }
 
+function forkable(entry: TranscriptEntry) {
+  return entry.kind === TranscriptEntryKind.UserMessage || entry.kind === TranscriptEntryKind.Text;
+}
+
 export function createAssistantHistory(deps: Deps) {
   const { db, unit, repo, clock, opencode, get, publish, transcripts, workspaceOf, runDirectory, liveOf } = deps;
   const store = createHistoryRepo(db);
@@ -184,7 +188,7 @@ export function createAssistantHistory(deps: Deps) {
       : { turnId: null, files: [] };
   }
 
-  async function fork({ id, seq, isolatedRef, title }: ForkAssistantMessage) {
+  async function fork({ id, seq, isolatedRef, title, fromHistory }: ForkAssistantMessage) {
     const source = prepare(id);
     const live = idle(id);
     const include = effective(source);
@@ -197,11 +201,7 @@ export function createAssistantHistory(deps: Deps) {
         if (include(entry.seq)) entries.push(entry);
       }
       const last = entries.at(-1);
-      if (
-        !last ||
-        last.seq !== seq ||
-        (last.kind !== TranscriptEntryKind.UserMessage && last.kind !== TranscriptEntryKind.Text)
-      )
+      if (!last || last.seq !== seq || !forkable(last))
         throw new AppError(ErrorCode.ValidationFailed, 'Select a completed message');
       const childId = randomUUID();
       const now = clock.now();
@@ -212,7 +212,7 @@ export function createAssistantHistory(deps: Deps) {
           throw new AppError(ErrorCode.AssistantWorkspaceUnavailable, 'A project is required');
         workspaceId = (await deps.createWorkspace({ projectId: source.projectId, kind: 'isolated', ref: isolatedRef }))
           .id;
-      } else if (workspaceId && source.opencodeSessionId) {
+      } else if (!fromHistory && workspaceId && source.opencodeSessionId) {
         // 原生 fork 是开区间。只在能精确定位到该条消息最后一段时交付原生工具历史。
         const directory = runDirectory(id);
         const sessionId = source.opencodeSessionId;
@@ -245,7 +245,7 @@ export function createAssistantHistory(deps: Deps) {
             variant: source.variant,
             agentId: source.agentId,
             projectId: source.projectId,
-            permissionMode: isolatedRef || !workspaceId ? PermissionMode.Ask : source.permissionMode,
+            permissionMode: isolatedRef || !workspaceId || fromHistory ? PermissionMode.Ask : source.permissionMode,
             workspaceId,
             opencodeSessionId: session,
             createdAt: now,
@@ -258,7 +258,7 @@ export function createAssistantHistory(deps: Deps) {
             attached,
             source.projectId,
           );
-          // 通用助手和另选基准的分支必须从自己的目录启动，不能复用旧会话的目录或授权。
+          // 本地历史分支只继承可见消息和附件，不能把旧服务的工具授权带到另一会话库。
           if (!session) {
             const text = visibleAssistantMessages(entries)
               .map((m) => `${m.role}: ${m.text}`)
@@ -274,10 +274,7 @@ export function createAssistantHistory(deps: Deps) {
               { kind: 'context' },
             );
           }
-          transcripts.append(
-            child,
-            entries.filter((e) => e.kind === TranscriptEntryKind.UserMessage || e.kind === TranscriptEntryKind.Text),
-          );
+          transcripts.append(child, entries.filter(forkable));
         });
       } catch (error) {
         transcripts.remove(child);
@@ -465,6 +462,10 @@ export function createAssistantHistory(deps: Deps) {
     fork,
     prepare,
     effective,
+    lastForkPoint(source: Conversation) {
+      // 长轮次可能在最近的可见消息后还有数百条工具或思考记录。
+      return transcripts.tail(source, 1, effective(source), forkable)[0]?.seq;
+    },
     tail(source: Conversation) {
       return transcripts.tail(source, ASSISTANT_RECOVERY_ENTRIES, effective(source));
     },

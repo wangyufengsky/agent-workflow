@@ -1,8 +1,6 @@
 import {
-  ASSISTANT_TITLE_MAX_CHARS,
   type AssistantConversationDTO,
   type AssistantHistoryState,
-  forkAssistantMessageOp,
   getAssistantHistoryOp,
   previewAssistantHistoryOp,
   redoAssistantTurnOp,
@@ -26,7 +24,8 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { HISTORY_COPY as C } from '../../copy/history-actions.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
 import { useTextDraft } from '../../state/use-text-draft.ts';
-import { conversationsQuery, updateConversation, useAssistantHistory } from './assistant.queries.ts';
+import { conversationsQuery, useAssistantHistory } from './assistant.queries.ts';
+import { Fork } from './conversation-fork.tsx';
 import styles from './history-actions.module.css';
 import { locateMessage, originalSession } from './reading-position.ts';
 import { StartCollaboration } from './session-start.tsx';
@@ -39,73 +38,6 @@ type Close = { close(): void };
 const key = (id: string) => ['assistant-edits', id];
 export const useEdits = (id: string) =>
   useQuery({ queryKey: key(id), queryFn: () => callOperation(getAssistantHistoryOp, { id }), staleTime: Infinity });
-
-function Fork({ conversation: c, seq, close }: MessageProps & Close) {
-  const [title, setTitle] = useState(() => C.branchTitle(c.title).slice(0, ASSISTANT_TITLE_MAX_CHARS));
-  const [isolate, setIsolate] = useState(false);
-  const [ref, setRef] = useState(c.workspace?.baseSha ?? '');
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-  const fork = useMutation({
-    mutationFn: () =>
-      callOperation(forkAssistantMessageOp, { id: c.id, seq, title, ...(isolate && { isolatedRef: ref }) }),
-    async onSuccess(child) {
-      await updateConversation(qc, child);
-      close();
-      await navigate({ to: ROUTES.home, search: { conversation: child.id } });
-    },
-  });
-  return (
-    <Dialog
-      open
-      onOpenChange={close}
-      title={C.fork}
-      description={C.notice}
-      footer={
-        <>
-          <Button onClick={close} disabled={fork.isPending}>
-            {COMMON_COPY.cancel}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={!title.trim() || (isolate && !ref.trim())}
-            pending={fork.isPending}
-            onClick={() => fork.mutate()}
-          >
-            {C.create}
-          </Button>
-        </>
-      }
-    >
-      <label>
-        {C.name}
-        <input
-          className="input"
-          maxLength={ASSISTANT_TITLE_MAX_CHARS}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </label>
-      {c.workspace && (
-        <>
-          <p className="hint">{C.shared}</p>
-          <code className={styles.file}>{c.workspace.directory}</code>
-          <label className={styles.row}>
-            <input type="checkbox" checked={isolate} onChange={(e) => setIsolate(e.target.checked)} />
-            {C.isolated}
-          </label>
-          {isolate && (
-            <label>
-              {C.ref}
-              <input className="input" value={ref} onChange={(e) => setRef(e.target.value)} />
-            </label>
-          )}
-        </>
-      )}
-      {fork.isError && <ErrorState error={fork.error} />}
-    </Dialog>
-  );
-}
 
 export function Preview({ conversation: c, turnId, redo, close }: Props & Close & { turnId: number; redo: boolean }) {
   const id = c.id;

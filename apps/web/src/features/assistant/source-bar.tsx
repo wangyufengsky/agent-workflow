@@ -15,6 +15,7 @@ import { SOURCE_COPY as C } from '../../copy/source-handoff.ts';
 import { useQuestionReply } from '../inbox/inbox.queries.ts';
 import styles from './assistant.module.css';
 import { useAssistantHistory } from './assistant.queries.ts';
+import { SendError } from './conversation-fork.tsx';
 import { useReturnToSource } from './source-location.ts';
 import { useAsk } from './use-ask.ts';
 
@@ -112,7 +113,7 @@ function BoundSource({
           </Button>
         ))}
       </div>
-      {ask.error && <ErrorState error={ask.error} />}
+      {ask.error && <SendError error={ask.error} conversation={conversation} />}
       {back.isError && !missing && <ErrorState error={back.error} />}
     </section>
   );
