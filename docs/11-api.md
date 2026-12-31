@@ -995,9 +995,11 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | POST C/terminals/:terminalId/input、DELETE C/terminals/:terminalId | 写入交互输入、结束终端。高风险 |
 | GET C/terminals/:terminalId/output | 认证后读取该终端二进制输出流，不缓存。断开显示不关闭进程 |
 | GET C/edits、GET C/edits/diff | 父对话、可撤销轮次、撤销区间、恢复与中断信息，或最近有效开发轮次的逐文件差异。读 |
-| POST C/edits/fork | 指定消息序号、可选标题和独立基准。返回新对话。写 |
+| POST C/edits/fork | 指定消息序号、可选标题和独立基准。可选 `fromHistory: true` 仅复制本地有效消息和历史附件，跳过原生 fork，权限重置为询问。返回新对话。写 |
 | POST C/edits/preview | 指定起始轮和方向，返回范围、提示、Diff、冲突与版本。读 |
 | POST C/edits/undo、POST C/edits/redo | 提交起始轮与预览版本。重新核对后更新文件和上下文。高风险 |
+
+已有对话发送时，若 `session.get` 明确报告原生会话不存在，返回 409 `ASSISTANT_SESSION_MISSING`，详情含对话 `id` 和可选的历史分支起点 `seq`。原服务关联不变。仅当有起点且用户确认时，客户端才提交 `fromHistory: true`。其他服务错误仍按原错误码处理。
 
 普通会话在收到开发建议后可直接发送肯定答复，服务端按上一轮提议首次绑定开发工作区，响应保留原会话 ID。发送 Build 消息可带本轮确认的 `delivery`。计划实施和提交对话框同时提交 `deliverySource`，包含选择时的 `workspaceId`、`branch` 和 `commit`。后两者为工作区变更查询返回的可空值。服务端在排队前核对，旧客户端省略时仍在接收时记录检出。不在创建分支且缺少显式来源的请求不能自动合并或推送。出队时若来源变化则返回或记录 `ASSISTANT_WORKSPACE_UNAVAILABLE`。其中 `mode` 取 `local`、`commit`、`push`、`merge` 或 `mergePush`，后两种另传目标分支 `target`。本次工作区文件编辑与指定的 Git 交付授权随轮次结束，普通追问、撤销草稿及转任务均不继承。详见 [52](52-assistant-workspace.md)。
 

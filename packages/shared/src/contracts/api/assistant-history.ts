@@ -21,6 +21,7 @@ export const forkAssistantMessageSchema = z.strictObject({
   seq,
   title: z.string().trim().min(1).max(ASSISTANT_TITLE_MAX_CHARS).optional(),
   isolatedRef: z.string().trim().min(1).optional(),
+  fromHistory: z.literal(true).optional(),
 });
 export type ForkAssistantMessage = z.infer<typeof forkAssistantMessageSchema>;
 export const historySelectionSchema = z.strictObject({ id: z.string(), turnId: seq, redo: z.boolean() });

@@ -10,7 +10,10 @@ import { CONNECTION_COPY } from './runtime.ts';
 
 /** 复用服务已连接时，具体工作目录仍可能缓存了安装插件之前的配置。 */
 export function errorMessage(error: Pick<ErrorInfo, 'code' | 'details'>) {
-  if (error.code === ErrorCode.OpencodeRequestFailed && error.details?.operation === 'bridge.prepare') {
+  if (
+    (error.code === ErrorCode.OpencodeRequestFailed && error.details?.operation === 'bridge.prepare') ||
+    (error.code === ErrorCode.AssistantWorkspaceToolUnavailable && error.details?.issue)
+  ) {
     const issue = opencodeIssueSchema.safeParse(error.details.issue);
     if (issue.success) return CONNECTION_COPY.issues[issue.data];
   }
@@ -110,6 +113,8 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.AssistantSourceWriteFailed]: '来源对话的记录写入失败，未创建协作。请检查存储空间和写入权限后重试。',
   [ErrorCode.AssistantConfirmationNotFound]: '这条确认不存在，可能所在的对话已被删除。',
   [ErrorCode.AssistantModelUnavailable]: '所选模型或思考强度已不可用，请在输入框重新选择。',
+  [ErrorCode.AssistantSessionMissing]:
+    '当前 OpenCode 服务找不到原会话。可切回原服务后重发，或从本地历史新建对话。原对话会保留。',
   [ErrorCode.AssistantWorkspaceUnavailable]: '工作目录已不可用，请核对项目路径或选择其他工作区。',
   [ErrorCode.AssistantWorkspaceBusy]: '工作区仍有未保存的更改或正在使用，请先查看占用详情。',
   [ErrorCode.AssistantAgentUnavailable]: '所选开发助手已不可用，请重新选择。',

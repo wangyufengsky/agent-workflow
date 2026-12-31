@@ -12,11 +12,11 @@ import { type RefObject, useState } from 'react';
 import { callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
-import { ErrorState } from '../../components/error-state.tsx';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMAND_COPY as C } from '../../copy/commands.ts';
 import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import styles from './commands.module.css';
+import { SendError } from './conversation-fork.tsx';
 import { type ComposerSubmission, useAsk, useDraftPermission } from './use-ask.ts';
 
 export type CommandAction = keyof typeof C.actions;
@@ -163,7 +163,7 @@ export function useCommands(
           {blocked && <p role="alert">{C.blocked}</p>}
           {submission.attachmentsBlocked && <p role="status">{ATTACHMENTS_COPY.notReady}</p>}
           {c?.busy && <p role="alert">{C.busy}</p>}
-          {send.error && <ErrorState error={send.error} />}
+          {send.error && <SendError error={send.error} conversation={c} />}
         </Dialog>
       </>
     ),

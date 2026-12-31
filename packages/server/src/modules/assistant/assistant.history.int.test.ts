@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AppError,
   ASSISTANT_RECOVERY_ENTRIES,
   ATTACHMENT_NAME_HEADER,
   abortAssistantOp,
@@ -100,6 +101,55 @@ it('从通用助手的指定回复分支，删除来源与重启后仍只保留�
   expect(text).toContain('保留的问句');
   expect(text).toContain('first.txt');
   expect(text).not.toMatch(/later.txt|隐藏的问句/);
+});
+
+it('开发工作区只在会话确实缺失时提示恢复，从历史分支重新询问授权', async () => {
+  const { project } = await addProject(t);
+  await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+  const { body: source } = await t.call(openDevelopmentConversationOp, {
+    projectId: project.id,
+    agentId: DevelopmentRole.Build,
+    kind: DevelopmentWorkspaceKind.Direct,
+    permissionMode: PermissionMode.Full,
+  });
+  const { id } = source;
+  expect(source.permissionMode).toBe(PermissionMode.Full);
+  const long = script().text('已确认开发需求');
+  for (let i = 0; i < ASSISTANT_RECOVERY_ENTRIES; i++) long.think('后续检查');
+  t.fake.enqueue(long);
+  await send(id, '保留已有需求', [await upload('scope.txt')]);
+  const assistant = t.app.services.assistant;
+  const original = assistant.contextSource(id);
+  const anchor = assistant.transcript(id, 0).entries.findLast((e) => e.kind === TranscriptEntryKind.Text);
+  if (!anchor) throw new Error('Missing assistant answer');
+  const error = (sessionMissing: boolean) =>
+    new AppError(ErrorCode.OpencodeRequestFailed, 'session error', { operation: 'session.get', sessionMissing });
+  vi.spyOn(t.fake, 'sessionRules').mockRejectedValueOnce(error(false)).mockRejectedValueOnce(error(true));
+  const input = message(id, '未发出的变更');
+  expect((await t.call(sendAssistantMessageOp, input)).status).toBe(502);
+  const missing = await t.call(sendAssistantMessageOp, input);
+  expect(missing.status).toBe(409);
+  expect(missing.raw.json()).toMatchObject({
+    error: { code: ErrorCode.AssistantSessionMissing, details: { id, seq: anchor.seq } },
+  });
+  const native = vi.spyOn(t.fake, 'sessionMessages').mockRejectedValueOnce(error(true));
+  const result = await t.call(forkAssistantMessageOp, { id, seq: anchor.seq, fromHistory: true });
+  expect(result.status, JSON.stringify(result.body)).toBe(201);
+  expect(native).not.toHaveBeenCalled();
+  native.mockRestore();
+  expect(result.body).toMatchObject({
+    permissionMode: PermissionMode.Ask,
+    agent: { role: DevelopmentRole.Build },
+    workspace: { directory: source.workspace?.directory },
+  });
+  await send(result.body.id, '新服务继续');
+  const text = t.fake.prompts.at(-1)?.text;
+  expect(text).toContain('保留已有需求');
+  expect(text).toContain('已确认开发需求');
+  expect(text).toContain('scope.txt');
+  expect(text).not.toContain('未发出的变更');
+  expect(assistant.contextSource(id)).toEqual(original);
+  expect(assistant.contextSource(result.body.id).sessionId).not.toBe(original.sessionId);
 });
 
 it.each(['切换分支', '同分支前进', '检查 Git 时撤权'])(

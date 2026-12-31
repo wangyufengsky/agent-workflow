@@ -363,6 +363,7 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     home
       ? {
           preferences,
+          env,
           directory: join(config.dataDir, 'opencode-bridge'),
           prepare: prepareOpencode,
           plugin: createLocalPlugin({

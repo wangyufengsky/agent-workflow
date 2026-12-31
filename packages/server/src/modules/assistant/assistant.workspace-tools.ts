@@ -167,7 +167,8 @@ export function createWorkspaceTools(
           await enable(id, name, directory, key);
         } else {
           const config = await opencode.workspaceIntegrations(directory);
-          if (!config.mcp[name]) throw workspaceToolUnavailable();
+          // 复用时，已被替换的同名服务不再投影 AW 配置。让原连接核验并明确报告归属冲突。
+          if (!config.mcp[name] && (!config.controllableMcp || action === 'inspect')) throw workspaceToolUnavailable();
           if (action === 'inspect') {
             const servers = await opencode.mcpStatus(directory);
             if (servers[name]?.status !== Status.Connected) throw workspaceToolUnavailable();

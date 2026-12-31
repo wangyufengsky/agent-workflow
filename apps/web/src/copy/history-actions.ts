@@ -1,5 +1,12 @@
 export const HISTORY_COPY = {
   fork: '从这里分支',
+  switchService: '切回原服务',
+  switchHint: '选择原先的启动方式和端口，连接后回到原对话重新发送。更改连接会影响所有对话。',
+  recover: '基于历史继续',
+  recoverNotice:
+    '将本地可见的消息和历史附件复制到新对话。下次发送时，历史会作为上下文交给当前服务。原对话和未发送的草稿会保留。',
+  recoverWorkspace: '新对话共用当前工作区，操作权限重置为每次询问。',
+  recoverTitle: (title: string) => `续聊 · ${title}`,
   latest: '从最近消息分支',
   parent: '返回分支起点',
   name: '分支对话名称',

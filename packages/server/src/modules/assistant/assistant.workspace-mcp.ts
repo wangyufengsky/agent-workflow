@@ -1,14 +1,11 @@
-import { resolve } from 'node:path';
 import { AppError, DevelopmentRole, ErrorCode, type PermissionRule, ExternalMcpStatus as Status } from '@aw/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { Db } from '../../core/db/database.ts';
 import { measureDefinition } from '../../core/tool-definition.ts';
-import { toolEnvironment } from '../../core/tool-environment.ts';
 import {
+  createMcpTransport,
   type McpServerState,
   type OpencodeClient,
   OpencodeEventType,
@@ -38,27 +35,8 @@ async function inspect(
 ) {
   if (!('type' in config)) throw workspaceToolUnavailable();
   const client = new Client({ name: 'agent-workflow-workspace', version: '1.0.0' });
-  function local(command: string[], cwd?: string, environment?: Record<string, string>) {
-    const [file, ...args] = command;
-    if (!file) throw workspaceToolUnavailable();
-    const values: Record<string, string> = {};
-    for (const [k, v] of Object.entries(toolEnvironment({ ...env, ...environment })))
-      if (v !== undefined) values[k] = v;
-    return new StdioClientTransport({
-      command: file,
-      args,
-      cwd: resolve(directory, cwd ?? '.'),
-      env: values,
-      stderr: 'ignore',
-    });
-  }
   // 只需协议收发接口，HTTP 传输的可选 sessionId 与 SDK 通用接口的声明不同。
-  const transport: Omit<Transport, 'sessionId'> =
-    config.type === 'remote'
-      ? new StreamableHTTPClientTransport(new URL(config.url), {
-          requestInit: config.headers ? { headers: config.headers } : {},
-        })
-      : local(config.command, config.cwd, config.environment);
+  const transport: Omit<Transport, 'sessionId'> = createMcpTransport(config, directory, env);
   try {
     const options = config.timeout === undefined ? {} : { timeout: config.timeout };
     await client.connect(transport, options);

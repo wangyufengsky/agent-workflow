@@ -2,12 +2,12 @@ import type { AssistantConversationDTO } from '@aw/shared';
 import { useRouterState } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { ROUTES } from '../../app/routes.ts';
-import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
 import { ASSISTANT_COPY as C } from '../../copy/assistant.ts';
 import { HOME_COPY } from '../../copy/home.ts';
 import { Character } from '../companion/character.tsx';
 import styles from './assistant.module.css';
+import { SendError } from './conversation-fork.tsx';
 import { WorkChoices } from './session-start.tsx';
 import { useAsk } from './use-ask.ts';
 
@@ -59,7 +59,7 @@ function PanelWelcome({ conversation, projectId }: Props) {
           </button>
         ))}
       </div>
-      {error !== null && <ErrorState error={error} />}
+      {error !== null && <SendError error={error} conversation={conversation} />}
     </div>
   );
 }

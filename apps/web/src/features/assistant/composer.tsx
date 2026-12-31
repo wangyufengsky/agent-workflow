@@ -18,6 +18,7 @@ import styles from './assistant.module.css';
 import { useAbortAssistant } from './assistant.queries.ts';
 import { useBrowserShare } from './browser-surface.tsx';
 import { useContextAttachments } from './context-attachments.tsx';
+import { SendError } from './conversation-fork.tsx';
 import { useConversationModel } from './conversation-model.tsx';
 import { ConversationProjectSelect } from './conversation-project-select.tsx';
 import { useComposerFiles, useComposerReferences } from './conversation-references.tsx';
@@ -98,7 +99,7 @@ export function Composer({
   return (
     <form className={styles.composer} onSubmit={submit} {...citations.drop}>
       {citations.feedback}
-      {error !== null && <ErrorState error={error} />}
+      {error !== null && <SendError error={error} conversation={conversation} draft={text} />}
       {conversation?.excelProgress && (
         <span className="hint" role="status">
           {EXCEL_COPY.progress(conversation.excelProgress)}

@@ -467,7 +467,8 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
   async function restorePermissionRules(attempt: Attempt, resume: ResumeInput, research?: PermissionRule[]) {
     if (!attempt.opencodeSessionId) return;
     const request = { sessionId: attempt.opencodeSessionId, directory: attempt.directory };
-    const saved = await opencode.sessionRules(request);
+    const policy = await opencode.sessionPolicy(request);
+    const saved = policy.applied;
     if (mustFind(attempt.id).status !== attempt.status) return;
     const agent = resume.functionalTest ? OPENCODE_FUNCTIONAL_TEST_AGENT : OPENCODE_AGENT_NAME[resume.agent];
     const hidden = deps.hiddenTools(toDto(attempt), agent);
@@ -481,10 +482,10 @@ export function createAttemptsService(deps: AttemptsServiceDeps) {
     const permission = attemptRestrictions(attempt.kind, hidden, saved);
     if (upgrade) permission.push(...scopedRules(saved));
     if (research) permission.push(...researchChanges(saved, research));
-    if (!permission.length) return;
+    // 重新规划和重启后回答问题也会复用原会话，业务规则没有变化时仍需校验离线开关。
     if (upgrade) repo.setSession(attempt.id, request.sessionId, saved);
     try {
-      await opencode.setPermissions({ ...request, permission });
+      await opencode.setPermissions({ ...request, permission, sync: { ...policy, agent } });
     } catch (error) {
       if (upgrade) repo.setSession(attempt.id, request.sessionId, null);
       throw error;

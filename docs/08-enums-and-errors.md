@@ -822,6 +822,7 @@ class AppError extends Error {
 - `TranscriptSystemEvent.SkillLoaded` 为 `skill_loaded`，记录任务绑定或本轮自动加载的名称和版本。自动加载时，系统消息的 skill 含固定包的 id、name 和 version。手动选择沿用用户消息的 `skills`。脚本在原权限事件中使用 `skill_script`，不新增审批状态。
 - `ServerEventType.PersonalBrowserUpdated` 为 `browser.personal_updated`，载荷为空对象，仅提示刷新个人页面或下载列表。操作不通过助手 MCP 暴露。
 - `McpToolName.UserSkill` 为 `user_skill`，见 [12](12-mcp-tools.md)。包处理错误沿用 `SKILL_INVALID`。入口最多 1,048,576 个字符。ZIP 本身和展开后的文件总大小各限 128 MiB，最多 2,048 个文件。预览、保存和更新包的 HTTP 请求体上限为 256 MiB，以容纳 Base64 与元数据。生成草稿的文本请求上限仍为 64 MiB。
+- `ASSISTANT_SESSION_MISSING`（409）表示当前 OpenCode 找不到对话原生会话。保留原绑定和草稿。`details.id` 是对话 ID，若有可分支的本地消息，`details.seq` 是最近一条有效消息的序号。用户可切回原服务，或确认后基于历史另开对话。
 - `ASSISTANT_MODEL_UNAVAILABLE`（409）表示所选模型或强度在会话目录不可用。重新选择后再发送，不代用户改换模型。
 
 ## 项目开发（50 · 07–14）
@@ -856,6 +857,8 @@ class AppError extends Error {
 | `ASSISTANT_DELEGATION_MISSING` | 404 | 此委派已移除或不属于指定对话 |
 | `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 服务不存在或未连接时核对配置。读取工具清单失败或工具重名时，按下文的服务名定位。 |
 | `SKILL_GENERATION_INVALID` | 422 | 模型未生成有效的单份 Skill 包，修订材料或生成要求 |
+
+复用服务中，若 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` 带有 `details.issue = conflict`，表示无法确认同名 MCP 仍由 AW 控制。保留原连接，核对服务归属或改名后重连。
 
 工作区的外部 MCP 分开显示物理连接、工具清单和本对话授权。检查或启用时按以下方式解释 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE`，失败均不改写已有授权。
 

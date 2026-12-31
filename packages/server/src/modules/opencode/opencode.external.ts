@@ -26,9 +26,11 @@ import { DEFAULT_OPENCODE_SERVER_PASSWORD } from '../credentials/index.ts';
 import type { OpencodePreferences } from '../settings/index.ts';
 import { buildOpencodeConfig, type OpencodeConfigInput } from './opencode.config.ts';
 import type { LocalPlugin } from './opencode.plugin.ts';
+import { createRegistrationServer } from './opencode.registration.ts';
 
 export type ExternalDeps = {
   preferences: OpencodePreferences;
+  env: NodeJS.ProcessEnv;
   plugin: LocalPlugin;
   directory: string;
   prepare(version: string): Promise<{ input: OpencodeConfigInput; headers: Record<string, string> }>;
@@ -183,7 +185,7 @@ export async function attachLocal(
     : {};
   const receipt = (dir: string, name: string) =>
     createHash('sha256')
-      .update(JSON.stringify([url, dir, name]))
+      .update(JSON.stringify(['released', url, dir, name]))
       .digest('hex');
   const client = createOpencodeClient({
     baseUrl: url,
@@ -196,7 +198,9 @@ export async function attachLocal(
   const sessions = new Map<string, string>();
   const busy = new Set<string>();
   const terminals = new Map<string, string>();
-  const registrations = new Map<string, Set<string>>();
+  type Registration = ReturnType<Awaited<ReturnType<typeof createRegistrationServer>>['create']> & { instance: string };
+  type Entries = Map<string, Registration>;
+  const registrations = new Map<string, Entries>();
   const pending = new Map<string, Promise<void>>();
   const builtins = [MCP_SERVER_NAME, MCP_ASSISTANT_SERVER_NAME];
   const expected = buildOpencodeConfig(input);
@@ -239,30 +243,109 @@ export async function attachLocal(
     return instance;
   }
 
-  async function register(dir: string) {
-    const options = {
+  type Options = { signal: AbortSignal; throwOnError: true };
+  async function add(dir: string, name: string, registered: Entries, instance: string, options: Options) {
+    const config = mcp[name];
+    if (!config) unavailable(OpencodeIssue.Conflict);
+    const channel = registrar.create(config, dir);
+    delete receipts[receipt(dir, name)];
+    try {
+      await client.mcp.add({ directory: dir, name, config: channel.target }, options);
+      registered.set(name, { ...channel, instance });
+    } catch (error) {
+      await channel.close();
+      throw error;
+    }
+  }
+
+  // 回执只在原客户端应答、且确实完成释放后产生。曾经登记过同一个名字不能作为断开依据。
+  async function release(dir: string, name: string, registered: Entries, instance: string, options: Options) {
+    const channel = registered.get(name);
+    if (!channel || channel.instance !== instance || !(await channel.confirm(options.signal))) return false;
+    await client.mcp.disconnect({ directory: dir, name }, options);
+    registered.delete(name);
+    receipts[receipt(dir, name)] = instance;
+    await channel.close();
+    return true;
+  }
+
+  function activeOptions(): Options {
+    return {
       throwOnError: true,
       signal: AbortSignal.any([events.signal, AbortSignal.timeout(OPENCODE_START_TIMEOUT_MS)]),
-    } as const;
+    };
+  }
+
+  async function register(dir: string) {
+    const options = activeOptions();
     const instance = verify((await client.config.get({ directory: dir }, options)).data);
     const { data: existing } = await client.mcp.status({ directory: dir }, options);
     if (Object.keys(existing).some((name) => !Object.hasOwn(mcp, name) && conflicts(name)))
       unavailable(OpencodeIssue.Conflict);
-    const registered = registrations.get(dir) ?? new Set<string>();
+    const registered = registrations.get(dir) ?? new Map<string, Registration>();
     for (const name of Object.keys(mcp)) {
-      if (!existing[name] || registered.has(name)) continue;
+      const channel = registered.get(name);
+      if (!existing[name] || (channel?.instance === instance && channel.connected())) continue;
       if (existing[name].status !== 'disabled' || receipts[receipt(dir, name)] !== instance)
         unavailable(OpencodeIssue.Conflict);
     }
     registrations.set(dir, registered);
-    for (const [name, config] of Object.entries(mcp)) {
+    for (const name of Object.keys(mcp)) {
       if (registered.has(name) && existing[name]?.status === 'connected') continue;
-      await client.mcp.add({ directory: dir, name, config }, options);
-      registered.add(name);
-      receipts[receipt(dir, name)] = instance;
+      await add(dir, name, registered, instance, options);
     }
     const { data: result } = await client.mcp.status({ directory: dir }, options);
     if (!builtins.every((name) => result[name]?.status === 'connected')) unavailable(OpencodeIssue.Integration);
+  }
+
+  function conflict(name: string) {
+    return new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP registration no longer belongs to AW', {
+      name,
+      issue: OpencodeIssue.Conflict,
+    });
+  }
+
+  async function targets(directory: string) {
+    const dir = resolve(directory);
+    const registered = registrations.get(dir);
+    if (!registered) unavailable(OpencodeIssue.Disconnected);
+    // 用户在 AW 中主动停用后，其他客户端也可能接手同名服务。一旦观察到接手就作废旧回执。
+    const status =
+      registered.size < Object.keys(mcp).length
+        ? (await client.mcp.status({ directory: dir }, activeOptions())).data
+        : undefined;
+    return Object.fromEntries(
+      Object.entries(mcp).filter(([name]) => {
+        const channel = registered.get(name);
+        if (channel) return !channel.detached();
+        const key = receipt(dir, name);
+        if (status?.[name]?.status !== 'disabled') delete receipts[key];
+        return Object.hasOwn(receipts, key);
+      }),
+    );
+  }
+
+  async function control(directory: string, name: string, connect: boolean) {
+    const dir = resolve(directory);
+    const options = activeOptions();
+    const registered = registrations.get(dir);
+    if (!registered || !Object.hasOwn(mcp, name)) throw conflict(name);
+    const instance = verify((await client.config.get({ directory: dir }, options)).data);
+    if (!connect) {
+      if (!(await release(dir, name, registered, instance, options))) throw conflict(name);
+      return;
+    }
+    const current = registered.get(name);
+    if (current) {
+      if (current.instance === instance && (await current.confirm(options.signal))) return;
+      throw conflict(name);
+    }
+    const status = (await client.mcp.status({ directory: dir }, options)).data[name];
+    if (status?.status !== 'disabled' || receipts[receipt(dir, name)] !== instance) {
+      delete receipts[receipt(dir, name)];
+      throw conflict(name);
+    }
+    await add(dir, name, registered, instance, options);
   }
 
   async function prepare(dir: string, id?: string) {
@@ -279,6 +362,10 @@ export async function attachLocal(
     await ready;
     events.signal.throwIfAborted();
     if (id) {
+      // 目录已初始化不代表同名工具仍是当初的连接。转交模型前再次检查，不把授权沿用到替代服务。
+      const owned = await targets(key);
+      for (const name of Object.keys(mcp)) if (!Object.hasOwn(owned, name)) throw conflict(name);
+      events.signal.throwIfAborted();
       sessions.set(id, key);
       busy.add(id);
     }
@@ -293,6 +380,8 @@ export async function attachLocal(
       // 宿主自行重载目录后原来的动态 MCP 已不存在。下次访问按新配置重新校验。
       const key = resolve(properties.directory);
       pending.delete(key);
+      for (const registration of registrations.get(key)?.values() ?? [])
+        void registration.close().catch(() => log.warn('could not close OpenCode MCP transport'));
       registrations.delete(key);
       return false;
     }
@@ -315,6 +404,10 @@ export async function attachLocal(
     ).data,
   );
   const closePipe = await plugin.connect(settings.port, input, headers, owns);
+  const registrar = await createRegistrationServer(log, deps.env).catch(async (error: unknown) => {
+    await closePipe();
+    throw error;
+  });
   async function close(disconnected = false) {
     events.abort();
     await Promise.allSettled(pending.values());
@@ -330,11 +423,11 @@ export async function attachLocal(
     for (const [directory, names] of registrations) {
       if (!names.size) continue;
       const instance = client.config.get({ directory }, options).then(({ data }) => verify(data));
-      for (const name of names) {
+      for (const name of names.keys()) {
         work.push(
           instance.then(async (current) => {
-            if (receipts[receipt(directory, name)] === current)
-              await client.mcp.disconnect({ directory, name }, options);
+            if (!(await release(directory, name, names, current, options)))
+              log.warn('left unverified OpenCode MCP registration untouched');
           }),
         );
       }
@@ -350,8 +443,20 @@ export async function attachLocal(
         log.warn('could not save OpenCode MCP registrations');
       }
     }
-    await closePipe();
+    await Promise.all([registrar.close(), closePipe()]);
   }
-  return { client, events, close, accepts, prepare, mcp, auth, directory, terminals, offline: input.offline };
+  return {
+    client,
+    events,
+    close,
+    accepts,
+    prepare,
+    control,
+    targets,
+    auth,
+    directory,
+    terminals,
+    offline: input.offline,
+  };
 }
 export type LocalConnection = Awaited<ReturnType<typeof attachLocal>>;

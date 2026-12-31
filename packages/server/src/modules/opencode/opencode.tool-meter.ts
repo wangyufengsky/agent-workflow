@@ -2,7 +2,7 @@ import { type ContextToolSizes, MCP_ASSISTANT_TOOL_PREFIX, MCP_TOOL_PREFIX, type
 import { compareToolName, measureDefinition } from '../../core/tool-definition.ts';
 import { type OpencodeClient, parseModelRef } from './opencode.client.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
-import { lastToolRule } from './opencode.recall.ts';
+import { lastToolRule } from './opencode.permission-rules.ts';
 
 type Definition = { name: string; description?: string | undefined; inputSchema: Record<string, unknown> };
 type ToolMeterInput = {

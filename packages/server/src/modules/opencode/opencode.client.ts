@@ -31,6 +31,12 @@ import {
   parseGlobalEvent,
   visiblePart,
 } from './opencode.events.ts';
+import {
+  reconcilePermissions,
+  type SessionPolicy,
+  searchMetadata,
+  sessionPermissions,
+} from './opencode.permission-rules.ts';
 import { terminalClient } from './opencode.pty.ts';
 import type { OpencodeRuntime } from './opencode.runtime.ts';
 
@@ -126,7 +132,10 @@ export type OpencodeClient = {
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
   sessionRules(input: SessionRequest): Promise<PermissionRule[]>;
-  setPermissions(input: SessionRequest & { permission: PermissionRule[] }): Promise<void>;
+  sessionPolicy(input: SessionRequest): Promise<SessionPolicy>;
+  setPermissions(
+    input: SessionRequest & { permission: PermissionRule[]; sync?: SessionPolicy & { agent: string } },
+  ): Promise<void>;
   /** Sends a message and returns at once (`prompt_async`); progress arrives as events. */
   prompt(input: PromptInput): Promise<void>;
   runCommand(
@@ -283,10 +292,11 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       throw new AppError(ErrorCode.AssistantModelUnavailable, 'Provider unavailable in offline mode');
   }
 
-  function sessionPermissions(permission: PermissionRule[]): PermissionRule[] {
-    return runtime.external?.offline
-      ? [...permission, { permission: 'websearch', pattern: '*', action: OFFLINE_CONFIG.permission.websearch }]
-      : permission;
+  async function sessionPolicy({ sessionId, directory, signal }: SessionRequest): Promise<SessionPolicy> {
+    const { data } = await request('session.get', () =>
+      runtime.sdk().session.get({ sessionID: sessionId, directory }, requestOptions(signal)),
+    );
+    return { applied: data.permission ?? [], metadata: data.metadata ?? {} };
   }
 
   async function listModels(directory?: string, signal?: AbortSignal) {
@@ -437,13 +447,18 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         );
         permission = [...designNativeRestrictions(nativeIds), ...permission];
       }
+      const effective = sessionPermissions(permission, runtime.external?.offline ?? false);
       const { data } = await request('session.create', () =>
-        runtime
-          .sdk()
-          .session.create(
-            { directory, title, agent, permission: sessionPermissions(permission) },
-            requestOptions(signal),
-          ),
+        runtime.sdk().session.create(
+          {
+            directory,
+            title,
+            agent,
+            permission: effective,
+            metadata: searchMetadata(0, effective === permission ? 0 : effective.length),
+          },
+          requestOptions(signal),
+        ),
       );
       return data.id;
     },
@@ -495,20 +510,18 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       );
       return data.find((a) => a.name === agent)?.permission;
     },
-    async sessionRules({ sessionId, directory, signal }) {
-      const { data } = await request('session.get', () =>
-        runtime.sdk().session.get({ sessionID: sessionId, directory }, requestOptions(signal)),
-      );
-      return data.permission ?? [];
+    sessionPolicy,
+    async sessionRules(input) {
+      return (await sessionPolicy(input)).applied;
     },
-    async setPermissions({ sessionId, directory, permission, signal }) {
+    async setPermissions({ sessionId, directory, permission, signal, sync }) {
+      const offline = runtime.external?.offline ?? false;
+      const update = sync
+        ? await reconcilePermissions(permission, offline, sync, () => this.agentRules(directory, sync.agent, signal))
+        : { permission: sessionPermissions(permission, offline) };
+      if (!update) return;
       await request('session.update', () =>
-        runtime
-          .sdk()
-          .session.update(
-            { sessionID: sessionId, directory, permission: sessionPermissions(permission) },
-            requestOptions(signal),
-          ),
+        runtime.sdk().session.update({ sessionID: sessionId, directory, ...update }, requestOptions(signal)),
       );
     },
     async prompt({ sessionId, directory, agent, model, efforts, system, text, images, messageId }) {
@@ -803,7 +816,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         request('global.config.get', () => sdk.global.config.get(THROW)),
         request('lsp.status', () => sdk.lsp.status({ directory }, THROW)),
       ]);
-      const mcp = { ...config.mcp, ...runtime.external?.mcp };
+      const connection = runtime.external;
+      const registered = connection && (await request('mcp.status', () => connection.targets(directory)));
+      const mcp = { ...config.mcp, ...registered };
       const globalNames = Object.keys(global.mcp ?? {}).filter((name) =>
         isDeepStrictEqual(global.mcp?.[name], mcp[name]),
       );
@@ -812,13 +827,13 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         globalNames,
         lsp: config.lsp,
         languages,
-        ...(runtime.external && { controllableMcp: Object.keys(runtime.external.mcp) }),
+        ...(registered && { controllableMcp: Object.keys(registered) }),
       };
     },
     async setMcpConnection(directory, name, connect) {
       await prepare(directory);
-      if (runtime.external && !Object.hasOwn(runtime.external.mcp, name))
-        throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP connection belongs to the host');
+      const connection = runtime.external;
+      if (connection) return request('mcp.control', () => connection.control(directory, name, connect));
       const mcp = runtime.sdk().mcp;
       if (connect) await request('mcp.connect', () => mcp.connect({ directory, name }, THROW));
       else await request('mcp.disconnect', () => mcp.disconnect({ directory, name }, THROW));

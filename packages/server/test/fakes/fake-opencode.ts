@@ -597,10 +597,14 @@ export function createFakeOpencode(clock = systemClock) {
     async agentRules() {
       return [];
     },
+    async sessionPolicy(input) {
+      return { applied: await fake.sessionRules(input), metadata: {} };
+    },
     async sessionRules({ sessionId }) {
       return sessionOf(sessionId).permission ?? [];
     },
-    async setPermissions({ sessionId, permission }) {
+    async setPermissions({ sessionId, permission, sync }) {
+      if (sync && permission.length === 0) return;
       sessionOf(sessionId).permission = permission;
     },
     setTodos(id, items) {

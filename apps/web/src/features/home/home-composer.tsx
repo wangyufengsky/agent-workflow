@@ -59,6 +59,7 @@ import { useAbortAssistant, useSetConversationPermission } from '../assistant/as
 import { HomeWelcome } from '../assistant/assistant-welcome.tsx';
 import { useBrowserShare } from '../assistant/browser-surface.tsx';
 import { useContextAttachments } from '../assistant/context-attachments.tsx';
+import { SendError } from '../assistant/conversation-fork.tsx';
 import { useConversationModel } from '../assistant/conversation-model.tsx';
 import { ConversationProjectSelect } from '../assistant/conversation-project-select.tsx';
 import { useComposerFiles, useComposerReferences } from '../assistant/conversation-references.tsx';
@@ -1058,7 +1059,7 @@ export function HomeComposer({
           <ErrorState error={task.create.error} message={transferChangeMessage(task.create.error)} />
         )}
         {initiative.create.isError && <ErrorState error={initiative.create.error} />}
-        {ask.error !== null && <ErrorState error={ask.error} />}
+        {ask.error !== null && <SendError error={ask.error} conversation={conversation} draft={text} />}
         {pickers.elements}
         {context.elements}
       </form>
