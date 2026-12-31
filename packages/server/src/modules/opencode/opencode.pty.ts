@@ -1,4 +1,5 @@
 import { AppError, ErrorCode, type TerminalUpdate } from '@aw/shared';
+import { WebSocket as AuthenticatedSocket } from 'undici';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
 import { host } from '../../core/platform.ts';
@@ -25,6 +26,7 @@ const options = { throwOnError: true } as const;
 export function terminalClient(runtime: OpencodeRuntime, request: Request, log: Logger) {
   return async ({ directory, onData, onExit }: OpenTerminal): Promise<TerminalPort> => {
     const sdk = runtime.sdk();
+    const connection = runtime.external;
     const { data, response } = await request('pty.create', () =>
       sdk.pty.create(
         {
@@ -39,9 +41,15 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
       ),
     );
     const ref = { directory, ptyID: data.id };
+    // 创建期间切换连接时，旧连接可能已完成清理。只释放刚刚创建的终端。
+    if (connection?.events.signal.aborted) {
+      await request('pty.remove', () => sdk.pty.remove(ref, { ...options, signal: AbortSignal.timeout(3000) }));
+      throw new AppError(ErrorCode.OpencodeNotReady, 'OpenCode disconnected while opening terminal');
+    }
+    connection?.terminals.set(data.id, directory);
     let done = false;
     let cleanup: Promise<void> | undefined;
-    let socket: WebSocket | undefined;
+    let socket: WebSocket | AuthenticatedSocket | undefined;
     function end(exitCode: number | null) {
       if (done) return;
       done = true;
@@ -54,15 +62,20 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
       const parsed = exited.safeParse(raw);
       if (parsed.success && parsed.data.payload.properties.id === data.id) end(parsed.data.payload.properties.exitCode);
     });
+    // 运行时先通知失联，再按登记表移除终端。自然退出由连接的事件处理器撤销登记。
     const offLost = runtime.onLost(() => end(null));
     async function remove() {
       try {
         await request('pty.remove', async () => {
           try {
-            await host.stopTerminalChildren(data.pid);
+            // 共享服务的进程由宿主负责，AW 只能移除自己创建的终端。
+            if (!connection) await host.stopTerminalChildren(data.pid);
           } finally {
             // 等待子进程时可能已收到自然退出或运行时断开的通知。
-            if (!done) await sdk.pty.remove(ref, options);
+            if (!done) {
+              await sdk.pty.remove(ref, options);
+              connection?.terminals.delete(data.id);
+            }
           }
         });
       } finally {
@@ -86,15 +99,15 @@ export function terminalClient(runtime: OpencodeRuntime, request: Request, log: 
       url.protocol = 'ws:';
       url.pathname = '/pty/' + encodeURIComponent(data.id) + '/connect';
       url.searchParams.set('directory', directory);
-      const connection = new WebSocket(url);
-      socket = connection;
+      const ws = connection ? new AuthenticatedSocket(url, { headers: connection.auth }) : new WebSocket(url);
+      socket = ws;
       const opened = Promise.withResolvers<void>();
-      socket.onmessage = (event) => {
+      socket.onmessage = (event: { data: unknown }) => {
         if (typeof event.data === 'string') onData(event.data);
       };
       socket.onerror = socket.onclose = () => opened.reject(new Error('Terminal closed while connecting'));
       socket.onopen = () => {
-        connection.onerror = connection.onclose = () => {
+        ws.onerror = ws.onclose = () => {
           if (!done && !cleanup) void disconnected();
         };
         opened.resolve();

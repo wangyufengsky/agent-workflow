@@ -1,4 +1,21 @@
-import { ClickhouseProblem, ErrorCode, OracleProblem, SKILL_SELECTION_MAX } from '@aw/shared';
+import {
+  ClickhouseProblem,
+  ErrorCode,
+  type ErrorInfo,
+  OracleProblem,
+  opencodeIssueSchema,
+  SKILL_SELECTION_MAX,
+} from '@aw/shared';
+import { CONNECTION_COPY } from './runtime.ts';
+
+/** 复用服务已连接时，具体工作目录仍可能缓存了安装插件之前的配置。 */
+export function errorMessage(error: Pick<ErrorInfo, 'code' | 'details'>) {
+  if (error.code === ErrorCode.OpencodeRequestFailed && error.details?.operation === 'bridge.prepare') {
+    const issue = opencodeIssueSchema.safeParse(error.details.issue);
+    if (issue.success) return CONNECTION_COPY.issues[issue.data];
+  }
+  return ERROR_COPY[error.code];
+}
 
 export const DELIVERY_STOPPED_COPY = '准备已停止，消息未发出。';
 

@@ -329,21 +329,30 @@ stateDiagram-v2
   version_mismatch --> not_installed: recheck
   version_mismatch --> version_mismatch: recheck
   stopped --> starting: start
+  stopped --> stopped: recheck
+  stopped --> not_installed: recheck
+  stopped --> version_mismatch: recheck
   starting --> ready: listening
   starting --> crashed: exited
   ready --> crashed: exited
   ready --> starting: restart
+  ready --> stopped: recheck
+  ready --> not_installed: recheck
+  ready --> version_mismatch: recheck
   crashed --> starting: start
+  crashed --> stopped: recheck
+  crashed --> not_installed: recheck
+  crashed --> version_mismatch: recheck
 ```
 <!-- /fsm:runtime -->
 
 - 初始状态由环境检测（启动时与「重新检测」`recheck`）决定：`stopped` / `not_installed` / `version_mismatch`。
-- `listening`：从 stdout 解析到地址并且 `/config` 请求成功。
-- `starting` 的 `exited`：进程退出，或 `OPENCODE_START_TIMEOUT_MS` 内未报告地址 / `/config` 失败（此时后端结束进程）。
+- `listening` 在托管模式下要求进程报告地址且 `/config` 成功。复用模式要求本机服务健康、认证与版本通过、AW 私有目录的插件版本匹配且本地管道已就绪。两种模式都通过 `runtime.updated` 通知。
+- `starting` 的 `exited` 包括托管进程启动失败或本机服务接入失败。前者结束 AW 启动的进程，后者保留 `external: true` 与 `issue`。
 - `ready` 的 `exited`：活动尝试全部 → `interrupted`（`runtime_lost`）。
-- 进入 `crashed` 后自动 `start` 一次；自动机会用完后需用户在运行环境页点重启（`crashed` 的 `start`），用户的手动启动 / 重启会重新给一次自动机会。
-- `restart`：用户手动；活动尝试先 → `interrupted`（会话随旧进程一起消失，可重试），再结束旧进程启动新进程。
-- 后端退出（应用退出）时：与 `restart` 一样，活动尝试先 → `interrupted`（`runtime_lost`；等待阻塞问题答案的除外，D46），再结束 opencode 进程树，运行时本身不做状态转换。顺序不能反：结束进程时正在进行的请求（如创建会话）会失败，若尝试仍在进行就会被记成 `failed` 并消耗预算（D73）。「重新检测」除了 `not_installed` / `version_mismatch` 的 `recheck`，还会 `start` 一个 `crashed` 的运行时（Windows 上补装 Git Bash 之后，D72）。
+- 托管子进程意外退出后自动 `start` 一次，手动启动或重启能重新获得一次自动机会。外部服务的事件流断开时进入 `crashed`，等待用户重新连接。
+- 更换连接或重新连接时，先中断 AW 的在途尝试，再释放旧连接，经 `recheck` 重新检测。只修改跟随开关不触发状态变更。原托管运行时仍支持 `restart`。
+- 后端退出时先将活动尝试标为 `interrupted`（`runtime_lost`，等待阻塞问题答案的除外，D46），再停止托管进程树或释放外部连接，运行时本身不做状态转换。先中断可避免未完成请求被记为 `failed`（D73）。外部连接只中止正在进行的 AW 会话、移除 AW 终端并断开自己接入的 MCP。
 
 ## 10. 助手确认 AssistantConfirmation（v1.1）
 

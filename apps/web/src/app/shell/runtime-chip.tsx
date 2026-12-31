@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
-import { RUNTIME_STATUS_LABEL } from '../../copy/runtime.ts';
+import { runtimeLabel } from '../../copy/runtime.ts';
 import { runtimeQuery } from '../../features/runtime/runtime.queries.ts';
 import { ROUTES } from '../routes.ts';
 
@@ -22,7 +22,7 @@ export function RuntimeChip() {
   return (
     <Link to={runtimeRoute(status)} className="runtime-chip" data-testid="runtime-chip">
       <span className={`dot tone-${STATUS_TONE.runtime[status]}`} aria-hidden="true" />
-      <span>{RUNTIME_STATUS_LABEL[status]}</span>
+      <span>{runtimeLabel(runtime.data)}</span>
     </Link>
   );
 }

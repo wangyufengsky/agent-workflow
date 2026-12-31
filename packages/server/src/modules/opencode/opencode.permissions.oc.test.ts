@@ -48,9 +48,10 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import {
   addProject,
   createTask,
@@ -442,24 +443,13 @@ beforeAll(async () => {
   await writeFile(
     configFile,
     JSON.stringify({
+      enabled_providers: [PROVIDER, PROJECT_PROVIDER],
       provider: {
         [PROVIDER]: providerFor(model),
       },
     }),
   );
-  t = await createTestApp({
-    realOpencode: true,
-    env: {
-      ...process.env,
-      OPENCODE_CONFIG: configFile,
-      OPENCODE_TEST_HOME: configDir,
-      OPENCODE_DISABLE_MODELS_FETCH: '1',
-      ...Object.fromEntries(
-        ['DATA', 'CONFIG', 'STATE', 'CACHE'].map((key) => [`XDG_${key}_HOME`, join(configDir, key)]),
-      ),
-    },
-  });
-  await t.app.start(t.port);
+  t = await createScriptedApp(configFile);
   repo = await createTestRepo({ files: { 'scripts/check.sh': '#!/bin/sh\necho ok\n' } });
   await chmod(join(repo.path, 'scripts', 'check.sh'), 0o755);
 });
@@ -931,9 +921,11 @@ it.each([
       const worktree = t.app.services.worktrees.findByTask(task.id);
       if (!worktree) throw new Error('Missing worktree');
       const sdk = t.app.services.runtime.sdk();
+      // 项目明确开启了原生压缩。只有独立托管时 AW 才能为整个目录关闭它，复用时检查原配置保持不变。
+      const keepNative = native || t.app.services.runtime.external !== undefined;
       expect(
         (await sdk.config.get({ directory: worktree.path }, { throwOnError: true })).data.compaction,
-      ).toMatchObject({ auto: native, prune: native });
+      ).toMatchObject({ auto: keepNative, prune: keepNative });
       if (disable) {
         expect(detail.attempts[0]).toMatchObject({
           nudges: 0,

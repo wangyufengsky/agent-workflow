@@ -33,10 +33,11 @@ import {
 } from '@aw/shared';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { compactionProvider, type Request, type ToolReply } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 // OpenCode 真正调用服务时才写入。应用读取 tools/list 不计为执行。
@@ -116,9 +117,8 @@ async function prompt(t: TestApp, id: string, text: string, permission?: Permiss
   }
 }
 
-async function start(env: NodeJS.ProcessEnv, dataDir?: string) {
-  const t = await createTestApp({ realOpencode: true, env, ...(dataDir && { dataDir }) });
-  await t.app.start(t.port);
+async function start(env: { OPENCODE_CONFIG: string }, dataDir?: string) {
+  const t = await createScriptedApp(env.OPENCODE_CONFIG, { ...(dataDir && { dataDir }) });
   expect((await t.call(getRuntimeOp, {})).body).toMatchObject({
     status: RuntimeStatus.Ready,
     version: OPENCODE_VERSION,

@@ -39,10 +39,11 @@ import {
   updateSkillOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo, type TestRepo } from '../../../test/helpers/git.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { AGENT_SKILLS, assistantPermissionRules, sessionPermissionRules } from './opencode.config.ts';
 
 /**
@@ -195,6 +196,7 @@ beforeAll(async () => {
   await writeFile(
     configFile,
     JSON.stringify({
+      enabled_providers: [PROVIDER],
       provider: {
         [PROVIDER]: {
           npm: '@ai-sdk/openai-compatible',
@@ -208,12 +210,7 @@ beforeAll(async () => {
       },
     }),
   );
-  t = await createTestApp({
-    realOpencode: true,
-    cipher: testCipher,
-    env: { ...process.env, OPENCODE_CONFIG: configFile },
-  });
-  await t.app.start(t.port);
+  t = await createScriptedApp(configFile, { cipher: testCipher });
   repo = await createTestRepo({
     files: {
       '.agents/skills/repo-agents/SKILL.md': skillFile('repo-agents'),

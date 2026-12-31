@@ -7,6 +7,7 @@ import { CA_SETTING_ID } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Icon } from '../../components/icon.tsx';
+import { CONNECTION_COPY, RUNTIME_COPY } from '../../copy/runtime.ts';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
 import { runtimeQuery, useRestartRuntime } from '../runtime/runtime.queries.ts';
 import { TextSetting } from './setting-inputs.tsx';
@@ -67,6 +68,7 @@ export function NetworkSettings({ settings, set }: { settings: Settings; set: (p
   const runtime = useQuery(runtimeQuery).data;
   const restart = useRestartRuntime();
   const offline = settings['network.offline'];
+  const external = runtime?.status === RuntimeStatus.Ready && runtime.external;
   const stale = runtime?.status === RuntimeStatus.Ready && runtime.offline !== offline;
   const noProxy = settings['network.noProxy'].join(',');
   return (
@@ -76,7 +78,7 @@ export function NetworkSettings({ settings, set }: { settings: Settings; set: (p
           <span className="label" id="offline-label">
             {C.offline}
           </span>
-          <span className="hint">{C.offlineHint}</span>
+          <span className="hint">{external ? C.offlineExternalHint : C.offlineHint}</span>
         </div>
         <button
           type="button"
@@ -87,11 +89,12 @@ export function NetworkSettings({ settings, set }: { settings: Settings; set: (p
           onClick={() => set({ 'network.offline': !offline })}
         />
       </div>
+      {external && <p className="hint">{CONNECTION_COPY.host}</p>}
       {stale && (
         <div className="row">
-          <p className="hint grow">{C.offlineRestartHint}</p>
+          <p className="hint grow">{external ? RUNTIME_COPY.reconnectHint : C.offlineRestartHint}</p>
           <Button icon="refresh" pending={restart.isPending} onClick={() => restart.mutate()}>
-            {C.restartNow}
+            {external ? RUNTIME_COPY.reconnect : C.restartNow}
           </Button>
         </div>
       )}

@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { readlink } from 'node:fs/promises';
+import { mkdtemp, readlink, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Platform, platformSchema } from '@aw/shared';
 import { execa } from 'execa';
@@ -33,6 +35,14 @@ export function platformRules(os: Platform) {
   return {
     os,
     envValue,
+    /** 私有 Unix 目录或仅在本轮有效的 Windows 管道。路径由 AW 产生，不接受工作区输入。 */
+    async bridgePipe() {
+      if (isWindows) return { path: '\\\\.\\pipe\\aw-opencode-' + randomUUID(), dispose: async () => {} };
+      // Unix 域套接字路径在 macOS 最多 103 字节，用户的临时目录可能很长。
+      const prefix = paths.join(tmpdir(), 'aw-');
+      const root = await mkdtemp(Buffer.byteLength(prefix) + 9 <= 103 ? prefix : '/tmp/aw-');
+      return { path: paths.join(root, 'oc'), dispose: () => rmdir(root) };
+    },
     sshAgentSocket: (env: NodeJS.ProcessEnv) =>
       envValue(env, 'SSH_AUTH_SOCK') || (isWindows ? '\\\\.\\pipe\\openssh-ssh-agent' : undefined),
     /** `PATH` split into directories. */

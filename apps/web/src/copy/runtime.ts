@@ -1,4 +1,11 @@
-import { McpToolName, RuntimeStatus, readOnlyStatementGroups } from '@aw/shared';
+import {
+  McpToolName,
+  OpencodeIssue,
+  OpencodeMode,
+  type RuntimeDTO,
+  RuntimeStatus,
+  readOnlyStatementGroups,
+} from '@aw/shared';
 import { DATABASES_COPY } from './databases.ts';
 
 export const RUNTIME_STATUS_LABEL: Record<RuntimeStatus, string> = {
@@ -10,11 +17,73 @@ export const RUNTIME_STATUS_LABEL: Record<RuntimeStatus, string> = {
   [RuntimeStatus.Crashed]: 'OpenCode 已退出',
 };
 
+export function runtimeLabel(runtime: RuntimeDTO) {
+  if (runtime.status !== RuntimeStatus.NotInstalled && runtime.external) {
+    if (runtime.status === RuntimeStatus.Ready) return 'OpenCode 已连接';
+    if (runtime.status === RuntimeStatus.Starting) return 'OpenCode 连接中';
+    if (runtime.status === RuntimeStatus.Crashed) return 'OpenCode 未连接';
+  }
+  return RUNTIME_STATUS_LABEL[runtime.status];
+}
+
+export const CONNECTION_COPY = {
+  title: 'OpenCode 连接',
+  mode: '启动方式',
+  modes: {
+    [OpencodeMode.Auto]: '优先复用',
+    [OpencodeMode.External]: '仅复用',
+    [OpencodeMode.Managed]: '由 AW 启动',
+  },
+  descriptions: {
+    [OpencodeMode.Auto]: '先连接本机 OpenCode。默认端口没有服务且未保存密码时，AW 会自行启动。',
+    [OpencodeMode.External]: '只连接指定的本机服务。连接失败时可修改设置或重新连接。',
+    [OpencodeMode.Managed]: 'AW 会自行启动独立的 OpenCode，退出时一并关闭。外部服务不会自动打开 AW。',
+  },
+  port: '本机端口',
+  username: '用户名',
+  password: '服务密码',
+  optional: '未设密码可留空',
+  retained: '已加密保存，留空保留',
+  cleared: '保存后清除',
+  clear: '清除已存密码',
+  keep: '保留已存密码',
+  changed: '端口或用户名已更改，请为新地址填写密码。保存后会清除原地址的密码。',
+  local: '仅连接 127.0.0.1。服务密码由 AW 加密保存。',
+  follow: '随本机 OpenCode 自动打开 AW',
+  followHint: '只跟随上面指定的服务。插件首次加载工作目录时打开一次，空闲服务会等到首次访问。',
+  save: '保存设置',
+  connect: '保存并连接',
+  saved: '已保存',
+  warning: '更换连接会中断 AW 中进行的任务。',
+  plugin: '首次启动会在用户目录的 .opencode/plugins 下安装 AW 插件。',
+  host: '复用时，原有会话与插件继续运行。网络、代理和进程环境沿用该服务的启动配置。',
+  validation: '端口范围为 1–65535。用户名不能为空或包含冒号。',
+  issues: {
+    [OpencodeIssue.Offline]: '本机端口没有服务。请启动 OpenCode，或选择由 AW 启动。',
+    [OpencodeIssue.Unauthorized]: 'OpenCode 拒绝了连接。请核对服务用户名和密码。',
+    [OpencodeIssue.Credentials]: '无法读取已保存的凭据。请先解锁凭据，或重新填写密码。',
+    [OpencodeIssue.InvalidServer]: '这个端口没有返回有效的 OpenCode 健康信息，请核对端口和服务状态。',
+    [OpencodeIssue.PluginInstall]: 'AW 插件未能安装，请检查用户目录下 .opencode 的写入权限。',
+    [OpencodeIssue.PluginMissing]: '该目录还没有加载当前的 AW 插件。请在工作结束后重新打开 OpenCode，再连接 AW。',
+    [OpencodeIssue.Conflict]:
+      '另一个 AW 正在使用插件，或插件、角色、命令、权限规则、MCP 存在重名。已保留原内容，请检查后重连。',
+    [OpencodeIssue.Disconnected]: '本机 OpenCode 连接已断开。请确认服务已启动后重新连接。',
+    [OpencodeIssue.Integration]: 'AW 工具未能连接，请检查本机服务和插件后重新连接。',
+  } satisfies Record<OpencodeIssue, string>,
+} as const;
+
 export const RUNTIME_COPY = {
   title: '运行环境',
-  lede: '本应用托管的 opencode 服务。AI 会话都运行在它上面。',
+  lede: '查看 AW 使用的 OpenCode 服务、模型与存储。',
   opencode: 'opencode',
   status: '状态',
+  source: '连接方式',
+  external: '复用本机服务',
+  managed: '由 AW 启动',
+  connectedAt: '连接时间',
+  reconnect: '重新连接',
+  reconnectHint: '只重连 AW，正在执行的 AW 任务会中断。外部 OpenCode 会继续运行。',
+  externalMismatch: '本机服务版本不兼容，请核对服务版本或切换启动方式。',
   version: '版本',
   supportedVersions: '支持的版本',
   path: '可执行文件',

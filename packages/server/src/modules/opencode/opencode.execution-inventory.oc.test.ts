@@ -25,16 +25,16 @@ import {
 import { toolCost } from '@aw/shared/context';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { compactionProvider } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject, createTask, taskReaches, workflowId } from '../../../test/helpers/tasks.ts';
 
 const provider = compactionProvider();
 let t: TestApp;
 beforeAll(async () => {
-  t = await createTestApp({ realOpencode: true, env: await provider.start() });
-  await t.app.start(t.port);
+  t = await createScriptedApp((await provider.start()).OPENCODE_CONFIG);
   expect(
     (await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory', 'scheduler.maxConcurrentAttempts': 1 }))
       .status,

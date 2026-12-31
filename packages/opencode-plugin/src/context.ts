@@ -340,7 +340,7 @@ async function transform(
   replaceWindow(messages, view.projected);
 }
 
-export function contextHooks(ctx: PluginInput, api: string, token: string): Hooks {
+export function contextHooks(ctx: PluginInput, api: string, token: string, dynamicServers = 0): Hooks {
   const bridge = contextBridge(ctx, api, token);
   const { estimates, scope, post, compacted } = bridge;
   let managed = false;
@@ -361,9 +361,11 @@ export function contextHooks(ctx: PluginInput, api: string, token: string): Hook
       managed = !!config.managed;
       bridge.automatic = config.enabled;
       if (!config.enabled) return;
-      externalServers = Object.entries(cfg.mcp ?? {}).filter(
-        ([name, server]) => !['agent-workflow', 'agent-workflow-app'].includes(name) && server.enabled !== false,
-      ).length;
+      externalServers =
+        dynamicServers +
+        Object.entries(cfg.mcp ?? {}).filter(
+          ([name, server]) => !['agent-workflow', 'agent-workflow-app'].includes(name) && server.enabled !== false,
+        ).length;
       Object.assign(cfg, {
         compaction: {
           ...('compaction' in cfg && typeof cfg.compaction === 'object' ? cfg.compaction : {}),

@@ -50,9 +50,24 @@ const bridge: PluginModule = {
       }
       startupHeaders = Object.fromEntries(pairs);
     }
+    // 外部服务已启动，按当前 AW 连接提供独立快照，不能污染同进程的其他目录或原生请求。
+    const external = options?.externalHeaders;
+    const headers =
+      external && typeof external === 'object'
+        ? Object.fromEntries(
+            Object.entries(external)
+              .filter(([, value]) => typeof value === 'string')
+              .map(([key, value]) => [key.toLowerCase(), String(value)]),
+          )
+        : startupHeaders;
     const context =
       typeof options?.contextApi === 'string' && typeof options.contextToken === 'string'
-        ? contextHooks(input, options.contextApi, options.contextToken)
+        ? contextHooks(
+            input,
+            options.contextApi,
+            options.contextToken,
+            typeof options.dynamicServers === 'number' ? options.dynamicServers : 0,
+          )
         : {};
     const edits =
       typeof options?.editApi === 'string' &&
@@ -61,7 +76,9 @@ const bridge: PluginModule = {
         ? editReporter(input.directory, options.editApi, options.editToken, options.buildAgent)
         : undefined;
     const privateEnv = { OPENCODE_CONFIG_CONTENT: '', OPENCODE_SERVER_PASSWORD: '' };
-    const skills = builtinSkills(process.env.AW_BUILTIN_SKILLS_DIR);
+    const skills = builtinSkills(
+      typeof options?.skillsDir === 'string' ? options.skillsDir : process.env.AW_BUILTIN_SKILLS_DIR,
+    );
     return {
       ...context,
       // 本地 MCP、LSP 由 OpenCode 直接启动，不经过 shell.env。
@@ -86,6 +103,9 @@ const bridge: PluginModule = {
         Object.assign(output.env, privateEnv);
       },
       'chat.params': async (info, params) => {
+        // 服务可能从历史或默认配置自行选择模型，离线约束只检查已绑定的 AW 请求。
+        if (Array.isArray(options?.blockedProviders) && options.blockedProviders.includes(info.model.providerID))
+          throw new Error('Provider unavailable in Agent Workflow offline mode');
         edits?.agent(info.sessionID, info.agent);
         await context['chat.params']?.(info, params);
       },
@@ -117,11 +137,15 @@ const bridge: PluginModule = {
         output.output = `<skill_content name="${name}">\n# Skill: ${name}\n\n${skill.body}\n\nBase directory for this skill: ${skill.directory}\n</skill_content>`;
       },
       'chat.headers': async (_input, output) => {
-        if (startupHeaders === undefined) return;
-        for (const key of Object.keys(output.headers)) {
-          if (Object.hasOwn(startupHeaders, key.toLowerCase())) delete output.headers[key];
+        if (headers === undefined) return;
+        const existing = new Set(Object.keys(output.headers).map((key) => key.toLowerCase()));
+        if (!external) {
+          for (const key of Object.keys(output.headers)) {
+            if (Object.hasOwn(headers, key.toLowerCase())) delete output.headers[key];
+          }
         }
-        for (const [key, value] of Object.entries(startupHeaders)) {
+        for (const [key, value] of Object.entries(headers)) {
+          if (external && existing.has(key)) continue;
           Object.defineProperty(output.headers, key, { value, enumerable: true, writable: true, configurable: true });
         }
       },

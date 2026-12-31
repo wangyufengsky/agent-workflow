@@ -32,7 +32,8 @@
         "**/electron.vite.config.ts",
         "playwright.config.ts",
         "e2e/global-setup.ts",
-        "packages/opencode-plugin/src/agent-workflow-bridge.ts"
+        "packages/opencode-plugin/src/agent-workflow-bridge.ts",
+        "packages/opencode-plugin/src/external.ts"
       ],
       "linter": { "rules": { "style": { "noDefaultExport": "off" } } }
     }

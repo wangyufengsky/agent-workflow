@@ -23,9 +23,9 @@ export const runtimeMachine = defineMachine<RuntimeStatus, RuntimeEvent>({
   table: {
     [S.NotInstalled]: { [E.Recheck]: DETECTED },
     [S.VersionMismatch]: { [E.Recheck]: DETECTED },
-    [S.Stopped]: { [E.Start]: [S.Starting] },
+    [S.Stopped]: { [E.Start]: [S.Starting], [E.Recheck]: DETECTED },
     [S.Starting]: { [E.Listening]: [S.Ready], [E.Exited]: [S.Crashed] },
-    [S.Ready]: { [E.Exited]: [S.Crashed], [E.Restart]: [S.Starting] },
-    [S.Crashed]: { [E.Start]: [S.Starting] },
+    [S.Ready]: { [E.Recheck]: DETECTED, [E.Exited]: [S.Crashed], [E.Restart]: [S.Starting] },
+    [S.Crashed]: { [E.Start]: [S.Starting], [E.Recheck]: DETECTED },
   },
 });

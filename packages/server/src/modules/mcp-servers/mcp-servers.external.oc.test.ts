@@ -1,17 +1,22 @@
 import { once } from 'node:events';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import {
   AssistantPage,
   AssistantTurnStatus,
   abortAssistantOp,
   changeWorkspaceMcpOp,
   createManagedMcpServerOp,
+  DEFAULT_OPENCODE_CONNECTION,
   DevelopmentRole,
   ExternalMcpTransport,
   getAssistantContextOp,
   getModelSlotsOp,
+  OpencodeMode,
   openDevelopmentConversationOp,
+  RuntimeStatus,
   ServerEventType,
   sendAssistantMessageOp,
+  setOpencodeConnectionOp,
   testManagedMcpServerOp,
   trustDevelopmentProjectOp,
   updateSettingsOp,
@@ -27,6 +32,7 @@ import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { evidence, startProbe } from '../../../test/helpers/external-mcp.ts';
+import { isolatedHome, startService } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import '../../../test/setup/git-config.ts';
 
@@ -160,50 +166,94 @@ async function compareSession(t: TestApp, probe: Probe, id: string) {
   }
 }
 
-it('@opencode 外部 MCP 按会话显示，原生进度、媒体、取消和重连独立于按需检查', async () => {
-  const probe = await startProbe();
-  const t = await createTestApp({ realOpencode: true, env: probe.env, cipher: testCipher });
-  try {
-    const { a, b } = await prepare(t, probe);
-    const change = async (action: 'inspect' | 'enable' | 'disable' | 'disconnect' | 'connect') => {
-      const response = await t.call(changeWorkspaceMcpOp, { id: a, name: 'atlas', action });
-      expect(response.status).toBe(200);
-      return response.body.servers.find((s) => s.name === 'atlas');
-    };
-    expect(await change('inspect')).toMatchObject({ enabled: false, status: 'connected', tools: ['read', 'wait'] });
-    expect(await change('enable')).toMatchObject({ enabled: true });
-    await observe(t, probe, b, 'ungranted', false);
-    await observe(t, probe, a, 'enabled', true);
-    expect(probe.mcp.calls).toHaveLength(1);
-    await compareSession(t, probe, a);
-    const held = probe.mcp.pending();
-    const pending = send(t, a, 'CALL atlas_wait');
-    const signal = await Promise.race([
-      held,
-      pending.then(() => {
-        throw new Error('No pending MCP call');
-      }),
-    ]);
-    expect((await t.call(abortAssistantOp, { id: a })).status).toBe(200);
-    expect(await pending).toBe(AssistantTurnStatus.Aborted);
-    await cancelledAtServer(signal);
-    expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
-    expect(await change('disconnect')).toMatchObject({ status: 'disabled' });
-    await observe(t, probe, a, 'disconnected', false);
-    expect(await change('connect')).toMatchObject({ status: 'connected' });
-    await observe(t, probe, a, 'reconnected', true);
-    expect(await change('disable')).toMatchObject({ enabled: false, status: 'connected' });
-    await observe(t, probe, a, 'withdrawn', false);
-    console.info('external calls', JSON.stringify(probe.mcp.calls));
-    expect(probe.mcp.calls.map((c) => c.name)).toEqual(['read', 'read', 'wait', 'wait', 'read']);
-    expect(probe.mcp.calls.every((c) => c.progress)).toBe(true);
-    expect(probe.mcp.calls[0]?.connection).toBe(probe.mcp.calls[3]?.connection);
-    expect(probe.mcp.calls[0]?.connection).not.toBe(probe.mcp.calls[4]?.connection);
-    expect(probe.model.exposed()).toBe(false);
-    expect(probe.errors).toHaveLength(0);
-  } finally {
-    probe.mcp.release.resolve();
-    await t.close();
-    await probe.close();
-  }
-});
+it.each([OpencodeMode.Managed, OpencodeMode.External])(
+  '@opencode %s 外部 MCP 按会话显示，原生进度、媒体、取消和重连独立于按需检查',
+  async (mode) => {
+    const probe = await startProbe();
+    const home = await realpath(probe.env.OPENCODE_TEST_HOME);
+    const env = isolatedHome(probe.env, home);
+    if (mode === OpencodeMode.External) {
+      const file = probe.env.OPENCODE_CONFIG;
+      const config = JSON.parse(await readFile(file, 'utf8'));
+      config.mcp = { original: { type: 'remote', url: probe.url, enabled: false } };
+      await writeFile(file, JSON.stringify(config));
+    }
+    const service = mode === OpencodeMode.External ? await startService(env, home) : undefined;
+    const t = await createTestApp({
+      realOpencode: true,
+      env,
+      cipher: testCipher,
+      ...(service && { configEnv: { AW_DESKTOP_EXECUTABLE: process.execPath } }),
+    });
+    try {
+      if (service)
+        expect(
+          (
+            await t.call(setOpencodeConnectionOp, {
+              ...DEFAULT_OPENCODE_CONNECTION,
+              mode,
+              port: service.port,
+              autoLaunch: false,
+            })
+          ).status,
+        ).toBe(200);
+      const { a, b } = await prepare(t, probe);
+      if (service) {
+        const original = async () =>
+          (await t.call(workspaceToolsOp, { id: a })).body.servers.find((server) => server.name === 'original');
+        expect(await original()).toMatchObject({ hostControlled: true, status: 'disabled' });
+        for (const action of ['connect', 'disconnect', 'reconnect'] as const) {
+          expect((await t.call(changeWorkspaceMcpOp, { id: a, name: 'original', action })).status).toBe(409);
+        }
+        expect(await original()).toMatchObject({ status: 'disabled' });
+      }
+      if (service)
+        expect(await t.app.services.runtime.snapshot()).toMatchObject({
+          status: RuntimeStatus.Ready,
+          external: true,
+          url: service.address,
+        });
+      const change = async (action: 'inspect' | 'enable' | 'disable' | 'disconnect' | 'connect') => {
+        const response = await t.call(changeWorkspaceMcpOp, { id: a, name: 'atlas', action });
+        expect(response.status).toBe(200);
+        return response.body.servers.find((s) => s.name === 'atlas');
+      };
+      expect(await change('inspect')).toMatchObject({ enabled: false, status: 'connected', tools: ['read', 'wait'] });
+      expect(await change('enable')).toMatchObject({ enabled: true });
+      await observe(t, probe, b, 'ungranted', false);
+      await observe(t, probe, a, 'enabled', true);
+      expect(probe.mcp.calls).toHaveLength(1);
+      await compareSession(t, probe, a);
+      const held = probe.mcp.pending();
+      const pending = send(t, a, 'CALL atlas_wait');
+      const signal = await Promise.race([
+        held,
+        pending.then(() => {
+          throw new Error('No pending MCP call');
+        }),
+      ]);
+      expect((await t.call(abortAssistantOp, { id: a })).status).toBe(200);
+      expect(await pending).toBe(AssistantTurnStatus.Aborted);
+      await cancelledAtServer(signal);
+      expect((await t.call(getModelSlotsOp, {})).body.inUse).toBe(0);
+      expect(await change('disconnect')).toMatchObject({ status: 'disabled' });
+      await observe(t, probe, a, 'disconnected', false);
+      expect(await change('connect')).toMatchObject({ status: 'connected' });
+      await observe(t, probe, a, 'reconnected', true);
+      expect(await change('disable')).toMatchObject({ enabled: false, status: 'connected' });
+      await observe(t, probe, a, 'withdrawn', false);
+      console.info('external calls', JSON.stringify(probe.mcp.calls));
+      expect(probe.mcp.calls.map((c) => c.name)).toEqual(['read', 'read', 'wait', 'wait', 'read']);
+      expect(probe.mcp.calls.every((c) => c.progress)).toBe(true);
+      expect(probe.mcp.calls[0]?.connection).toBe(probe.mcp.calls[3]?.connection);
+      expect(probe.mcp.calls[0]?.connection).not.toBe(probe.mcp.calls[4]?.connection);
+      expect(probe.model.exposed()).toBe(false);
+      expect(probe.errors).toHaveLength(0);
+    } finally {
+      probe.mcp.release.resolve();
+      await t.close();
+      await service?.stop();
+      await probe.close();
+    }
+  },
+);

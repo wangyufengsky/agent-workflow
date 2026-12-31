@@ -8,6 +8,23 @@ export const PermissionMode = { Ask: 'ask', Assisted: 'assisted', Full: 'full' }
 export type PermissionMode = (typeof PermissionMode)[keyof typeof PermissionMode];
 export const permissionModeSchema = z.enum(PermissionMode);
 
+export const OpencodeMode = { Auto: 'auto', External: 'external', Managed: 'managed' } as const;
+export type OpencodeMode = (typeof OpencodeMode)[keyof typeof OpencodeMode];
+
+export const OpencodeIssue = {
+  Offline: 'offline',
+  Unauthorized: 'unauthorized',
+  Credentials: 'credentials',
+  InvalidServer: 'invalid_server',
+  PluginInstall: 'plugin_install',
+  PluginMissing: 'plugin_missing',
+  Conflict: 'conflict',
+  Disconnected: 'disconnected',
+  Integration: 'integration',
+} as const;
+export type OpencodeIssue = (typeof OpencodeIssue)[keyof typeof OpencodeIssue];
+export const opencodeIssueSchema = z.enum(OpencodeIssue);
+
 export const RuntimeStatus = {
   NotInstalled: 'not_installed',
   VersionMismatch: 'version_mismatch',
@@ -59,6 +76,7 @@ export const CredentialKind = {
   SshSecret: 'ssh_secret',
   StartupEnvironment: 'startup_environment',
   OpencodeHeader: 'opencode_header',
+  OpencodeServer: 'opencode_server',
   ExternalMcpSecret: 'external_mcp_secret',
 } as const;
 export type CredentialKind = (typeof CredentialKind)[keyof typeof CredentialKind];

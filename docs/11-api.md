@@ -25,9 +25,11 @@
 | POST | `/credentials/master-password/unlock` | `credentials.unlock`（write）：`{ password }`（凭据字段）→ `CredentialStatusDTO`；主密码不对 400 `MASTER_PASSWORD_INCORRECT`，没设置 409 `MASTER_PASSWORD_NOT_SET` |
 | PUT | `/credentials/master-password` | `credentials.changeMasterPassword`（write）：`{ currentPassword, newPassword }`（凭据字段）→ `CredentialStatusDTO`；已存的凭据不变；错误码同解锁 |
 | DELETE | `/credentials/master-password` | `credentials.resetMasterPassword`（critical）：忘记主密码时重置，用它保存的凭据被清除（之后使用为 409 `CREDENTIAL_LOST`）→ `CredentialStatusDTO`。主密码的四个操作不暴露给助手与命令面板 |
-| GET | `/system/runtime` | `RuntimeDTO`：opencode 状态、路径、版本；`ready` 时含地址与启动时间 |
+| GET | `/system/opencode-connection` | `system.getOpencodeConnection` 返回 `OpencodeConnectionInfo`，无密码和凭据 ID。 |
+| PUT | `/system/opencode-connection` | `system.setOpencodeConnection` 接受 `OpencodeConnectionInput`，返回保存结果。连接目标、模式或密码变化会中断 AW 在途任务并重新连接。只修改跟随开关不会重连。 |
+| GET | `/system/runtime` | `RuntimeDTO` 提供状态、可执行文件路径或本机服务地址、版本。复用时 `external: true`，已知接入失败原因见 `issue`。 |
 | GET | `/system/model-slots` | `ModelSlotsDTO = { inUse, limit, queued }`：正在使用模型的会话数、共享上限（`scheduler.maxConcurrentAttempts`）、排队等额度的请求数（D186） |
-| POST | `/system/runtime/restart` | `ready` 时重启，`stopped` / `crashed` 时启动（活动尝试 → `interrupted`）；返回启动结束后的 `RuntimeDTO`；其他状态 409 `STATE_TRANSITION_INVALID` |
+| POST | `/system/runtime/restart` | 重新检测连接目标并启动或重新连接，返回 `RuntimeDTO`。外部进程由宿主管理，AW 只释放自己的资源。活动尝试进入 `interrupted`。不可启动的状态返回 409 `STATE_TRANSITION_INVALID`。 |
 | GET | `/system/runtime/logs?tail=500` | 最新一天 opencode 日志（`<数据目录>/logs/opencode-YYYYMMDD.log`）的末尾 `tail` 行（默认 `RUNTIME_LOG_TAIL_DEFAULT`，至多 `RUNTIME_LOG_TAIL_MAX`）：`{ file, lines }`；还没有日志时 `{ file: null, lines: [] }` |
 | GET | `/system/storage` | 占用空间（37 §2）：`{ dataDir, worktreeRoot, items: [{ kind: StorageKind, bytes }], totalBytes, cleanable: [{ target: StorageCleanTarget, count, bytes }] }`；`items` 按 `StorageKind` 顺序每类一项 |
 | POST | `/system/storage/clean` | `{ target: StorageCleanTarget }`（critical）：删除该目标的旧数据（37 §3），返回 `{ freedBytes, storage }` |
@@ -35,10 +37,19 @@
 | PATCH | `/settings` | 部分更新；按 key 的 schema 校验 |
 
 ```ts
+type OpencodeConnection = {
+  mode: 'auto' | 'external' | 'managed'
+  port: number        // 1–65535，只连接 127.0.0.1
+  username: string    // 去首尾空白后 1–256 字符，不含冒号、换行和 NUL
+  autoLaunch: boolean
+}
+type OpencodeConnectionInfo = OpencodeConnection & { hasPassword: boolean, pluginIssue?: OpencodeIssue }
+type OpencodeConnectionInput = OpencodeConnection & { password?: string | null }
+type Located = { path: string, version: string, external?: true, issue?: OpencodeIssue }
 type RuntimeDTO =
   | { status: 'not_installed'; path?: string }      // path：找到但无法执行时
-  | { status: 'version_mismatch' | 'stopped' | 'starting' | 'crashed'; path: string; version: string }   // 支持的范围见 08 §4 OPENCODE_SUPPORTED_VERSIONS（D156）
-  | { status: 'ready'; path: string; version: string; url: string; startedAt: number; offline: boolean };   // offline：启动时的 network.offline（D168），与当前设置不同时要重启才生效
+  | (Located & { status: 'version_mismatch' | 'stopped' | 'starting' | 'crashed' })
+  | (Located & { status: 'ready', url: string, startedAt: number, offline: boolean })
 
 type EnvironmentDTO = {
   platform: 'darwin' | 'win32' | 'linux';   // 后端的操作系统，引导页据此显示安装命令（D75）
@@ -831,7 +842,9 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 ## OpenCode 模型请求头
 
-模型与执行设置通过 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换列表，沿用上节的密钥省略和版本冲突约定。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输控制字段由客户端管理。此配置在 OpenCode 下次启动时生效，作用于所有所选模型供应商。
+模型请求头由 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换。密钥省略和版本冲突规则同上。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输字段由客户端管理。下次启动或重连时生效。复用模式只给 AW 会话补充请求头，保留宿主插件提供的同名值。
+
+本机服务认证与模型请求头分开。两个 `/system/opencode-connection` 操作均不暴露给助手和命令面板。初始值为 `auto`、端口 `4096`、用户名 `opencode`、无密码、`autoLaunch: true`。写入时省略 `password` 仅在端口和用户名未变时保留原凭据，传非空值（至多 4096 字符）替换，传 `null` 清除。密码列入 `credentialFields`。保存成功只表示偏好已经持久化，连接状态取 `/system/runtime` 和 `runtime.updated`。
 
 ## 审批与角色模型
 
@@ -989,6 +1002,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 开发或交付准备阶段可停止。停止或断线导致准备中止时，原发送请求返回 409 `ASSISTANT_BUSY`，`details.reason = delivery_stopped`。界面保留原输入，提示本次未发送。已经进入 Git 创建步骤的工作区仍保留。
 
 原消息发送支持工作区选区和明确选择的命令，更新对话支持选择开发 Agent。工作区引用携带路径、版本和行范围，发送时解析为历史附件。外部 MCP 列表支持按对话查询，未授权的项目配置不会因查询而执行。具体字段见 [开发](../packages/shared/src/contracts/api/assistant-development.ts)、[文件](../packages/shared/src/contracts/api/assistant-workbench.ts)、[命令](../packages/shared/src/contracts/api/assistant-commands.ts)、[终端](../packages/shared/src/contracts/api/assistant-terminals.ts) 和 [历史](../packages/shared/src/contracts/api/assistant-history.ts)。
+
+复用时，宿主已有的 MCP 标记 `hostControlled: true`，工作区仍可按对话检查和授权，连接、断开与重连由宿主管理。AW 接口拒绝这些改变宿主连接的操作并返回 409 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE`。
 
 工作区工具列表与操作回执见 [协作契约](../packages/shared/src/contracts/api/assistant-collaboration.ts)。已有授权与当前配置来源或目标不符时，服务返回 `enabled: false`、`allowed: []` 和 `needsReenable: true`。`hasGrant` 表示本对话持有该服务的授权记录，角色或父级限制可能使它暂时不可用。已不在当前服务清单中的旧授权名称单列在 `unavailableGrants`。两类旧授权都可以停用，Build 可以核对当前服务并重新启用。配置摘要与凭据不进入回执。已被后一次停用或启用取代的启用请求返回 409，不写回旧授权。
 

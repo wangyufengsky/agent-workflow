@@ -164,6 +164,7 @@ export const workspaceToolsSchema = z.object({
     z.object({
       name: key,
       source: z.enum(['global', 'workspace']),
+      hostControlled: z.literal(true).optional(),
       status: externalMcpStatusSchema,
       error: z.string().optional(),
       enabled: z.boolean(),

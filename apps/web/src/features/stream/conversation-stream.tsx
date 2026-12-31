@@ -15,7 +15,7 @@ import { Icon } from '../../components/icon.tsx';
 import { Markdown } from '../../components/markdown.tsx';
 import { ATTEMPT_STATUS_LABEL, STREAM_COPY as C, TRANSCRIPT_SYSTEM_LABEL } from '../../copy/attempts.ts';
 import { COMMON_COPY, formatTime } from '../../copy/common.ts';
-import { ERROR_COPY } from '../../copy/errors.ts';
+import { errorMessage } from '../../copy/errors.ts';
 import { useUiStore } from '../../state/ui.store.ts';
 import { attemptQuery, attemptTranscript, useTranscript } from '../attempts/attempt.queries.ts';
 import { QueueNotice } from '../attempts/model-slots.tsx';
@@ -121,7 +121,7 @@ const Item = memo(function Item({
         <p className={styles.error}>
           <Icon name="alert" size="sm" />
           <span className="grow">
-            {ERROR_COPY[item.error.code]}
+            {errorMessage(item.error)}
             {detailed ? (
               <span className="mono">
                 {' '}

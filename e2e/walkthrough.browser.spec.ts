@@ -1246,6 +1246,15 @@ const SHOTS: Shot[] = [
   { name: 'project', url: (s) => `/projects/${s.project.id}`, ready: heading(/.+/) },
   { name: 'settings', url: () => '/settings', ready: heading('设置') },
   {
+    name: 'opencode-connection',
+    url: () => '/settings',
+    ready: heading('设置'),
+    open: async (page) => {
+      await page.locator('summary').filter({ hasText: 'OpenCode 连接' }).click();
+      return page.getByRole('switch', { name: '随本机 OpenCode 自动打开 AW' });
+    },
+  },
+  {
     name: 'more',
     url: () => '/settings',
     ready: heading('设置'),

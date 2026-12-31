@@ -19,6 +19,7 @@ const wire = z.object({
 });
 export type Request = z.infer<typeof wire>;
 export type ToolReply = { name: string; args: Record<string, unknown> };
+type OnRequest = (req: IncomingMessage, request: Request) => Promise<void>;
 type Scenario = { requests: Request[]; pendingNative: PromiseWithResolvers<void>; inventory: ToolReply[] };
 export const handoff = 'CHECKPOINT-781';
 export const chapter = 'VERIFY_NATIVE_CONTINUATION';
@@ -36,11 +37,17 @@ function reject(res: ServerResponse, status: number, message: string) {
     }),
   );
 }
-async function respond(req: IncomingMessage, res: ServerResponse, { requests, pendingNative, inventory }: Scenario) {
+async function respond(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { requests, pendingNative, inventory }: Scenario,
+  onRequest?: OnRequest,
+) {
   const body: Buffer[] = [];
   for await (const part of req) body.push(Buffer.from(part));
   const request = wire.parse(JSON.parse(Buffer.concat(body).toString('utf8')));
   requests.push(request);
+  await onRequest?.(req, request);
   const { model, messages, tools } = request;
   const last = messages.at(-1);
   const prompt = typeof last?.content === 'string' ? last.content : (JSON.stringify(last?.content) ?? '');
@@ -147,9 +154,9 @@ function reply(res: ServerResponse, request: Request, index: number, content: st
 }
 
 /** 仅替代供应商 HTTP 接口。工具、压缩和回合均由真实 OpenCode 调度。 */
-export function compactionProvider() {
+export function compactionProvider(onRequest?: OnRequest) {
   const state: Scenario = { requests: [], pendingNative: Promise.withResolvers<void>(), inventory: [] };
-  const server = createServer((req, res) => void respond(req, res, state));
+  const server = createServer((req, res) => void respond(req, res, state, onRequest));
   return {
     ...state,
     async start({ vision = false } = {}) {

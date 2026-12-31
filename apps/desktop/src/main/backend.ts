@@ -34,6 +34,11 @@ export async function startBackend(
     env: {
       ...env,
       AW_API_TOKEN: apiToken,
+      AW_DESKTOP_EXECUTABLE:
+        app.isPackaged && process.platform === 'linux' && process.env.APPIMAGE
+          ? process.env.APPIMAGE
+          : process.execPath,
+      AW_DESKTOP_ENTRY: app.isPackaged ? '' : app.getAppPath(),
       AW_DATA_DIR: dataDir,
       AW_PORT: String(isDev ? devPorts(process.env).api : 0),
       AW_APP_VERSION: app.getVersion(),

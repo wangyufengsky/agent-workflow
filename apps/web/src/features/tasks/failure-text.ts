@@ -6,7 +6,7 @@ import {
   type TaskFailedPhase,
 } from '@aw/shared';
 import { z } from 'zod';
-import { ERROR_COPY } from '../../copy/errors.ts';
+import { errorMessage } from '../../copy/errors.ts';
 import { TASK_COPY } from '../../copy/tasks.ts';
 
 /**
@@ -69,7 +69,7 @@ export function failureText(phase: TaskFailedPhase, error: ErrorInfo): string {
   const page = pageUnrunnableDetails(error);
   if (page !== undefined) return TASK_COPY.pageUnrunnable(page.nodeTitle, page.reason);
   const exhausted = exhaustedDetails(error);
-  if (exhausted === undefined) return `${TASK_COPY.failedPhase[phase]}：${ERROR_COPY[error.code]}`;
+  if (exhausted === undefined) return `${TASK_COPY.failedPhase[phase]}：${errorMessage(error)}`;
   return exhausted.command === null
     ? TASK_COPY.failedStep(exhausted.nodeTitle)
     : TASK_COPY.failedCheck(exhausted.nodeTitle, exhausted.command);

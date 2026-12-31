@@ -75,6 +75,8 @@ export function createWorkspaceTools(
               name,
               status: state.status,
               source: config.globalNames.includes(name) ? 'global' : 'workspace',
+              ...(config.controllableMcp &&
+                !config.controllableMcp.includes(name) && { hostControlled: true as const }),
               tools: cached ?? active,
               ...(saved.has(name) && { hasGrant: true }),
               enabled: Boolean(canEnable && active?.length),

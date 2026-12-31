@@ -19,6 +19,8 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.system.health': '后台状态',
   'op.system.environment': '查看运行环境',
   'op.system.recheckEnvironment': '重新检测环境',
+  'op.system.getOpencodeConnection': '查看 OpenCode 连接设置',
+  'op.system.setOpencodeConnection': '保存 OpenCode 连接设置',
   'op.system.runtime': '查看 opencode 运行状态',
   'op.system.modelSlots': '查看模型会话的占用与排队',
   'op.system.restartRuntime': '重启 opencode',

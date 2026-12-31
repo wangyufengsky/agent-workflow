@@ -29,6 +29,8 @@ export const ONBOARDING_COPY = {
   },
   opencode: {
     title: 'opencode',
+    connected: '已连接',
+    service: (address: string, version: string) => `${address} · v${version}`,
     ok: (version: string, path: string) => `已安装 ${version}（${path}）`,
     missing: `没有找到 opencode（本应用支持 ${OPENCODE_SUPPORTED_RANGE}）。在终端安装推荐的版本：`,
     mismatch: (version: string) =>
@@ -54,31 +56,30 @@ export const ONBOARDING_COPY = {
   },
   credentials: {
     title: '凭据存储',
-    available: '可以安全保存托管平台令牌与数据库密码（系统密钥服务）。',
+    available: '系统密钥服务可加密保存 OpenCode 服务密码、托管平台令牌和数据库密码。',
     unavailableBadge: '不可用',
     lockedBadge: '已锁定',
     unavailable:
-      '系统没有可用的密钥服务（gnome-keyring、KWallet 或 KeePassXC），暂时不能保存托管平台令牌与数据库密码（其他功能不受影响）。安装后重启应用：',
+      '系统密钥服务不可用，暂时无法保存 OpenCode 服务密码、托管平台令牌和数据库密码。请启用密钥服务后重启应用。',
     fix: {
       darwin: null,
       win32: null,
       linux: 'sudo apt install gnome-keyring',
     } satisfies Record<Platform, string | null>,
-    orMasterPassword: '没有管理员权限、装不了密钥服务时，可以设置一个主密码，由应用自己加密保存：',
+    orMasterPassword: '也可以设置主密码，由应用加密保存凭据。',
     masterPasswordHint: (min: number) =>
-      `至少 ${min} 个字符。每次启动应用后输入一次；忘记后只能重置，并重新填写令牌与密码。`,
+      `至少 ${min} 个字符。每次启动应用后输入一次。忘记后只能重置，并重新填写令牌与密码。`,
     password: '主密码',
     confirmPassword: '再输入一次',
     mismatch: '两次输入不一致。',
     setup: '设置主密码',
     setupDone: '已设置主密码',
-    unlocked: '令牌与数据库密码由主密码保护，本次启动已解锁。',
-    unlockedWithSystem: '新的令牌与密码存在系统密钥服务里；以前用主密码保存的，本次启动已解锁。',
-    locked: '令牌与数据库密码由主密码保护：输入主密码解锁后才能使用（每次启动一次）。',
+    unlocked: '服务密码、令牌和数据库密码由主密码保护，本次启动已解锁。',
+    unlockedWithSystem: '新凭据由系统密钥服务保存。以前用主密码保存的凭据已解锁。',
+    locked: '输入主密码后才能使用已保存的服务密码、令牌和数据库密码。每次启动需解锁一次。',
     unlock: '解锁',
     unlockDone: '已解锁',
-    lockedBanner:
-      '令牌与数据库密码由主密码保护，本次启动还没有解锁：建 PR、推送、取回审查意见、查询数据库（包括 AI 用到数据库的步骤）都要先解锁。',
+    lockedBanner: '本次启动还没有解锁。使用已保存的 OpenCode 服务密码、托管平台令牌或数据库密码前，请先输入主密码。',
     unlockedRetry: '已解锁，请再试一次。',
     change: '修改主密码',
     currentPassword: '当前主密码',
@@ -88,7 +89,7 @@ export const ONBOARDING_COPY = {
     forgot: '忘记主密码',
     resetTitle: '重置主密码？',
     resetBody:
-      '用主密码保存的托管平台令牌与数据库密码都无法再解开，会被清除；之后要设置新的主密码，并在项目、数据库与设置里重新填写它们。',
+      '这会清除用主密码保存的 OpenCode 服务密码、托管平台令牌和数据库密码。设置新主密码后，需要重新填写这些凭据。',
     reset: '清除并重置',
     resetDone: '已重置主密码，请重新填写令牌与密码',
   },

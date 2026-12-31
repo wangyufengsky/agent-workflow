@@ -98,6 +98,7 @@ export const COLLABORATION_COPY = {
   connect: '连接',
   disconnect: '断开',
   reconnect: '重连',
+  hostControlled: '连接由本机 OpenCode 管理',
   enable: '在此对话启用',
   disable: '在此对话停用',
   active: '本对话已授权',

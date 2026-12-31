@@ -1,7 +1,9 @@
 import type { Settings } from '@aw/shared';
 import { ErrorState } from '../../components/error-state.tsx';
 import { Panel } from '../../components/panel.tsx';
+import { CONNECTION_COPY } from '../../copy/runtime.ts';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
+import { OpencodeConnectionForm } from '../runtime/opencode-connection.tsx';
 import { AboutPanel } from './about-panel.tsx';
 import { AssistantSettings } from './assistant-settings.tsx';
 import { CompanionSettings } from './companion-settings.tsx';
@@ -11,6 +13,7 @@ import { HostingAccountsSettings } from './hosting-accounts.tsx';
 import { NetworkSettings } from './network-settings.tsx';
 import { Segmented } from './setting-inputs.tsx';
 import { useSettings, useUpdateSettings } from './settings.queries.ts';
+import { SettingsGroup } from './settings-group.tsx';
 import { ThemePicker } from './theme-picker.tsx';
 import { WebsiteSettings } from './website-settings.tsx';
 
@@ -62,6 +65,9 @@ export function SettingsPage() {
             />
           </div>
         </Panel>
+        <SettingsGroup title={CONNECTION_COPY.title}>
+          <OpencodeConnectionForm />
+        </SettingsGroup>
         <ExecutionSettings settings={settings} set={set} />
         <AssistantSettings settings={settings} set={set} />
         <CompanionSettings settings={settings} set={set} />

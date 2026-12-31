@@ -21,7 +21,7 @@
 │   ├─ SQLite（app.db）+ JSONL 日志                                       │
 │   ├─ git CLI / GitHub / GitLab / 项目数据库驱动                          │
 │   ├─ 子进程：任务 worktree 的开发服务器（页面预览，v1.3，29 §4）          │
-│   └─ 子进程：opencode serve 1.19.0（127.0.0.1:随机端口）                 │
+│   └─ OpenCode：优先连接本机服务，也可托管随机端口的子进程             │
 │         └─ 配置注入：mcp.agent-workflow → .../mcp/exec                 │
 │                     mcp.agent-workflow-app → .../mcp/assistant（v1.1） │
 │                     agent: aw-planner / aw-executor / aw-reviewer      │
@@ -36,7 +36,7 @@
 - **凭据加解密**：后端经 utilityProcess 的 `process.parentPort` 发 `credential.request`（`encrypt` / `decrypt`，协议 schema 在 `shared/contracts/credential-port.ts`），main 用 safeStorage 处理后回 `credential.response`；safeStorage 不可用时后端抛 `CREDENTIAL_UNAVAILABLE`。
 - **浏览器标签页**（v1.3，29 §5）：后端经同一个 `process.parentPort` 发 `browser.request`（`open` / `setCertificates` / `setPolicy` / `close` / `cdp`，协议在 `shared/contracts/browser-port.ts`），main 回 `browser.response` 并主动发 `browser.cdpEvent` / `browser.blocked` / `browser.gone`。main 只做视图、CDP 转发与按共享的 `blockReason` 拦请求；动作层、快照与规则判断在后端 `browser` 模块。应用退出时 main 关闭所有标签页（不在窗口里的离屏视图会挡住 Electron 退出）。
 - **后端可独立运行**：`pnpm --filter server dev` 用系统 Node 24 启动，renderer 用浏览器打开即可开发与跑 E2E（此时 safeStorage 由开发用的明文适配器替代，浏览器标签页由 playwright-core 启动的 Chromium 承载，仅限 `NODE_ENV=development`；这些分支在生产构建中被常量折叠删除，`pnpm build` 末尾的 `scripts/check-prod-bundle.mjs` 校验产物中不存在它们）。
-- 令牌：每次启动随机生成 renderer 令牌与各 MCP 令牌，只存在内存；端口均为随机端口，仅绑定 127.0.0.1。开发时后端固定 `DEV_API_PORT`，Vite 把 `/api/v1` 代理过去（D31）。
+- 每次启动随机生成 renderer 令牌与各 MCP 令牌，只在内存中使用。AW 后端和托管的 OpenCode 仅绑定回环随机端口。开发时后端固定 `DEV_API_PORT`，Vite 把 `/api/v1` 代理过去（D31）。外部 OpenCode 使用用户指定的回环端口，认证独立于 AW 令牌。
 - **两套 MCP 权限隔离**：执行 MCP 只给执行任务的 AI 会话用，工具绑定到所属尝试；助手 MCP（v1.1，见 [15-assistant.md](15-assistant.md)）给应用助手用，能力来自操作清单，写操作需用户确认。
 
 ## 2. 关键运行流程
@@ -45,7 +45,7 @@
 
 1. main 先创建窗口（上次启动留下的主题底色，`<userData>/launch.json`）并显示打开动画页（28 §5，D113），同时启动 utilityProcess（后端），传入数据目录、令牌（令牌由 main 生成，窗口与后端共用）。
 2. 后端：打开 SQLite → 执行迁移 → 启动 HTTP → 环境检测（git 版本、opencode 路径与版本）。
-3. 版本在 `OPENCODE_SUPPORTED_VERSIONS`（1.18.0 – 1.90.x，D156）之内时启动 `opencode serve --hostname 127.0.0.1 --port 0`，环境变量 `OPENCODE_CONFIG_CONTENT` 注入配置；从 stdout 解析监听地址；订阅其事件流。
+3. 按 D239 安装或更新本机插件，在配置的回环地址检查 `/global/health` 和版本。复用时在 AW 私有目录验证插件，随后按工作目录接通工具。托管时沿用 `opencode serve --hostname 127.0.0.1 --port 0` 和 `OPENCODE_CONFIG_CONTENT`。两者共用版本范围、SDK、全局事件流与调度器，复用时按 AW 会话和终端过滤事件。详见 [12 §2](12-mcp-tools.md#2-注入到-opencode-的配置)。
 4. 恢复：把上次退出时仍为 `running/starting` 的尝试标为 `interrupted`（等待阻塞问题答案的除外，D46），对应节点回到 `ready`（不消耗预算）；仍在 `running`/`verifying` 而没有工作中尝试的节点回到 `ready`；仍在 `preparing` 的任务重新准备工作区。
 4a. API 开始监听后（`app.start(port)`）调度器开始工作：重新派发 `ready` 节点、为规划中的任务启动规划会话。
 5. 后端经 `process.parentPort` 通知 main 监听端口；动画播完（或被跳过、关闭、reduced-motion）后 main 在同一窗口加载 `http://127.0.0.1:<port>/`，令牌经 `additionalArguments` 传给 preload。后端在就绪前退出时，动画页显示「后台服务没能启动」与「退出」。
@@ -178,7 +178,7 @@ agent-workflow/
 │  │        ├─ projects/  git/  hosting/  worktrees/
 │  │        ├─ workflows/  roles/
 │  │        ├─ tasks/  plans/  nodes/  attempts/  scheduler/  acceptance/  timeline/（task_events）
-│  │        ├─ opencode/           runtime（进程托管）、client、event-bridge、prompts
+│  │        ├─ opencode/           runtime（托管与本机复用）、client、event-bridge、prompts
 │  │        ├─ mcp/                server + tools/*
 │  │        ├─ inbox/  delivery/
 │  │        ├─ knowledge/          知识问答（v1.1，18）：对话、research 尝试、引用校验与原文
@@ -191,7 +191,7 @@ agent-workflow/
 │  │        ├─ databases/          drivers/{mysql,postgres,sqlserver}
 │  │        └─ network/            信任的 CA 与代理（D164、D165、D174–D176）：后端的默认 CA、转发代理与全局代理，opencode 启动时的变量，git 的配置，浏览器的设置
 │  ├─ builtin/                 内置流程与角色（数据 + prompts/*.md）
-│  └─ opencode-plugin/         agent-workflow-bridge（注入 sessionID 到本项目 MCP 工具参数）；`pnpm build:plugin` 去掉类型生成 dist/agent-workflow-bridge.js
+│  └─ opencode-plugin/         agent-workflow-bridge（共同会话钩子）与 external（本机服务入口）
 ├─ e2e/                        Playwright：浏览器旅程、全主题走查（walkthrough）、Electron 旅程 J10、性能实测（*.perf.spec.ts）
 ├─ live/                       真实模型的 live 测试与示例仓库（fixtures/）
 ├─ scripts/                    构建插件、生产包检查、CSS 令牌检查、状态机文档生成

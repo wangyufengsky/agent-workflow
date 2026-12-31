@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { MASTER_PASSWORD_MAX_LENGTH, MASTER_PASSWORD_MIN_LENGTH } from '../../constants/limits.ts';
 import {
   masterPasswordStateSchema,
+  OpencodeMode,
+  opencodeIssueSchema,
   platformSchema,
   RuntimeStatus,
   storageCleanTargetSchema,
@@ -17,7 +19,41 @@ export const healthSchema = z.object({
 });
 export type Health = z.infer<typeof healthSchema>;
 
-const located = { path: z.string(), version: z.string() };
+/** 只接受本机端口。密码的保留、替换、移除分别用缺省、非空值、null 表达。 */
+export const opencodeConnectionSchema = z.strictObject({
+  mode: z.enum(OpencodeMode),
+  port: z.number().int().min(1).max(65535),
+  username: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .regex(/^[^:\r\n\0]+$/),
+  autoLaunch: z.boolean(),
+});
+export type OpencodeConnection = z.infer<typeof opencodeConnectionSchema>;
+export const DEFAULT_OPENCODE_CONNECTION: OpencodeConnection = {
+  mode: OpencodeMode.Auto,
+  port: 4096,
+  username: 'opencode',
+  autoLaunch: true,
+};
+export const opencodeConnectionInputSchema = opencodeConnectionSchema.extend({
+  password: z.string().min(1).max(4096).nullable().optional(),
+});
+export type OpencodeConnectionInput = z.infer<typeof opencodeConnectionInputSchema>;
+export const opencodeConnectionInfoSchema = opencodeConnectionSchema.extend({
+  hasPassword: z.boolean(),
+  pluginIssue: opencodeIssueSchema.optional(),
+});
+export type OpencodeConnectionInfo = z.infer<typeof opencodeConnectionInfoSchema>;
+
+const located = {
+  path: z.string(),
+  version: z.string(),
+  external: z.literal(true).optional(),
+  issue: opencodeIssueSchema.optional(),
+};
 
 /** `GET /system/model-slots` (11 §2, D186): sessions using the model now, the shared limit, requests waiting. */
 export const modelSlotsSchema = z.object({
@@ -27,7 +63,7 @@ export const modelSlotsSchema = z.object({
 });
 export type ModelSlotsDTO = z.infer<typeof modelSlotsSchema>;
 
-/** `GET /system/runtime` (11 §2): the hosted opencode process. */
+/** `GET /system/runtime` (11 §2): the managed process or the attached local service. */
 export const runtimeSchema = z.discriminatedUnion('status', [
   // A binary may be found yet unusable (`--version` fails): then only its path is known.
   z.object({ status: z.literal(RuntimeStatus.NotInstalled), path: z.string().optional() }),

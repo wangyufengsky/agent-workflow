@@ -20,9 +20,11 @@ import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
 import { measureDefinition } from '../../core/tool-definition.ts';
 import { summaryError } from './opencode.compaction-errors.ts';
-import { designNativeRestrictions } from './opencode.config.ts';
+import { designNativeRestrictions, OFFLINE_CONFIG } from './opencode.config.ts';
 import {
+  CONTEXT_OVERFLOW_ERROR,
   describeOpencodeError,
+  MESSAGE_ABORTED_ERROR,
   type OpencodeError,
   type OpencodeEvent,
   OpencodeEventType,
@@ -104,6 +106,8 @@ export type PromptInput = {
 export type WorkspaceIntegrations = {
   mcp: NonNullable<Config['mcp']>;
   globalNames: string[];
+  /** 复用服务时，只有 AW 登记的 MCP 可以被 AW 连接和断开。 */
+  controllableMcp?: string[];
   lsp: Config['lsp'];
   languages: LspStatus[];
 };
@@ -269,39 +273,69 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     }
   }
 
+  /** 已启动的服务不能改写全局配置。仅为当前连接的 AW 请求应用离线策略。 */
+  function availableProvider(id: string) {
+    return !runtime.external?.offline || !Object.hasOwn(OFFLINE_CONFIG.provider, id);
+  }
+
+  function requireProvider(model: ModelRef | undefined) {
+    if (model && !availableProvider(model.providerId))
+      throw new AppError(ErrorCode.AssistantModelUnavailable, 'Provider unavailable in offline mode');
+  }
+
+  function sessionPermissions(permission: PermissionRule[]): PermissionRule[] {
+    return runtime.external?.offline
+      ? [...permission, { permission: 'websearch', pattern: '*', action: OFFLINE_CONFIG.permission.websearch }]
+      : permission;
+  }
+
   async function listModels(directory?: string, signal?: AbortSignal) {
     const sdk = runtime.sdk();
-    const at = directory === undefined ? {} : { directory };
+    const target = directory ?? runtime.external?.directory;
+    const at = target === undefined ? {} : { directory: target };
     const options = requestOptions(signal);
     const [{ data: providers }, { data: config }] = await Promise.all([
       request('config.providers', () => sdk.config.providers(at, options)),
       request('config.get', () => sdk.config.get(at, options)),
     ]);
-    const available = providers.providers.flatMap((p) =>
-      Object.values(p.models).map((m) => {
-        const inputBudget = modelInputBudget(m.limit);
-        return {
-          providerId: p.id,
-          modelId: m.id,
-          name: m.name,
-          contextLimit: m.limit.context > 0 ? m.limit.context : null,
-          outputLimit: m.limit.output,
-          ...(inputBudget !== null && { inputBudget }),
-          supportsImage: m.capabilities.input.image,
-          variants: Object.keys(m.variants ?? {}),
-        };
-      }),
-    );
-    return config.model === undefined ? { available } : { available, defaultModel: config.model };
+    const available = providers.providers
+      .filter((p) => availableProvider(p.id))
+      .flatMap((p) =>
+        Object.values(p.models).map((m) => {
+          const inputBudget = modelInputBudget(m.limit);
+          return {
+            providerId: p.id,
+            modelId: m.id,
+            name: m.name,
+            contextLimit: m.limit.context > 0 ? m.limit.context : null,
+            outputLimit: m.limit.output,
+            ...(inputBudget !== null && { inputBudget }),
+            supportsImage: m.capabilities.input.image,
+            variants: Object.keys(m.variants ?? {}),
+          };
+        }),
+      );
+    return config.model === undefined || !availableProvider(config.model.split('/')[0] ?? '')
+      ? { available }
+      : { available, defaultModel: config.model };
+  }
+
+  function prepare(directory: string, sessionId?: string) {
+    const connection = runtime.external;
+    return connection && request('bridge.prepare', () => connection.prepare(directory, sessionId));
   }
 
   /** 目录可以覆盖全局模型配置；只向当前模型发送仍在其目录中声明的档位。 */
   async function selection(
+    sessionId: string,
     directory: string,
     model: ModelRef | undefined,
     efforts: readonly ModelEffort[] = [],
     signal?: AbortSignal,
   ): Promise<{ model?: { providerID: string; modelID: string }; variant?: string }> {
+    // 续聊可能复用上一次 AW 运行创建的会话。每次提交前按当前连接重新登记归属。
+    requireProvider(model);
+    await prepare(directory, sessionId);
     const base = model ? { model: { providerID: model.providerId, modelID: model.modelId } } : {};
     const explicit = model && model.providerId + '/' + model.modelId;
     if (!efforts.length || (explicit && !efforts.find((e) => e.model === explicit)?.variant)) return base;
@@ -327,7 +361,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     context?: string,
     images?: readonly PromptImage[],
   ) {
-    const selected = await selection(directory, model, efforts, signal);
+    const selected = await selection(sessionId, directory, model, efforts, signal);
     const separator = text.search(/\s/);
     const parts = [
       ...(context
@@ -396,6 +430,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         // 独立会话绑定原图，覆盖用户全局配置中的自动分享。
         await writeFile(join(directory, 'opencode.json'), JSON.stringify({ share: 'disabled', autoshare: false }));
       }
+      await prepare(directory);
       if (agent === OPENCODE_AGENT_NAME.designer) {
         const { data: nativeIds } = await request('tool.ids', () =>
           runtime.sdk().tool.ids({ directory }, requestOptions(signal)),
@@ -403,7 +438,12 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         permission = [...designNativeRestrictions(nativeIds), ...permission];
       }
       const { data } = await request('session.create', () =>
-        runtime.sdk().session.create({ directory, title, agent, permission }, requestOptions(signal)),
+        runtime
+          .sdk()
+          .session.create(
+            { directory, title, agent, permission: sessionPermissions(permission) },
+            requestOptions(signal),
+          ),
       );
       return data.id;
     },
@@ -463,7 +503,12 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     },
     async setPermissions({ sessionId, directory, permission, signal }) {
       await request('session.update', () =>
-        runtime.sdk().session.update({ sessionID: sessionId, directory, permission }, requestOptions(signal)),
+        runtime
+          .sdk()
+          .session.update(
+            { sessionID: sessionId, directory, permission: sessionPermissions(permission) },
+            requestOptions(signal),
+          ),
       );
     },
     async prompt({ sessionId, directory, agent, model, efforts, system, text, images, messageId }) {
@@ -473,7 +518,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             sessionID: sessionId,
             directory,
             agent,
-            ...(await selection(directory, model, efforts)),
+            ...(await selection(sessionId, directory, model, efforts)),
             ...(system === undefined ? {} : { system }),
             parts: [{ type: 'text', text }, ...imageParts(images)],
             ...(messageId === undefined ? {} : { messageID: messageId }),
@@ -489,8 +534,14 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       const accepted = Promise.withResolvers<void>();
       const started = Promise.withResolvers<void>();
       let running = false;
+      let overflow: OpencodeError | undefined;
       const abort = new AbortController();
       const observe = (event: OpencodeEvent) => {
+        if (runtime.external && 'sessionId' in event && event.sessionId === sessionId) {
+          if (event.type === OpencodeEventType.Error && event.error?.name === CONTEXT_OVERFLOW_ERROR)
+            overflow = event.error;
+          if (event.type === OpencodeEventType.Compacted) overflow = undefined;
+        }
         if (event.type === OpencodeEventType.RuntimeLost) abort.abort(new Error('opencode runtime lost'));
         if (event.type === OpencodeEventType.Message && event.sessionId === sessionId && event.messageId === messageId)
           accepted.resolve();
@@ -528,7 +579,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
                 messageID: messageId,
                 directory,
                 agent,
-                ...(await selection(directory, model, efforts, abort.signal)),
+                ...(await selection(sessionId, directory, model, efforts, abort.signal)),
                 ...(system === undefined ? {} : { system }),
                 parts: [{ type: 'text', text }, ...imageParts(images)],
               },
@@ -540,7 +591,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
           ({ info, parts }) => {
             // SSE 暂时断开时，成功的 HTTP 结果本身也证明已接受，不无限等一个丢失的 marker。
             accepted.resolve();
-            const error = info.error;
+            // 复用时插件会在超限后让本轮空闲。同步响应可能只带中止标记，须保留本轮 SSE 的真实原因。
+            const error =
+              info.error && info.error.name !== MESSAGE_ABORTED_ERROR ? info.error : (overflow ?? info.error);
             if (error || info.role !== 'assistant' || info.sessionID !== sessionId || info.parentID !== messageId)
               return { error };
             const text = parts.flatMap((part) =>
@@ -568,6 +621,8 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       };
     },
     async summarize({ sessionId: sessionID, directory, model, signal }) {
+      requireProvider(model);
+      await prepare(directory, sessionID);
       const sdk = runtime.sdk();
       const recent = async (limit: number) =>
         (
@@ -619,7 +674,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             directory,
             agent,
             ...(system === undefined ? {} : { system }),
-            ...(await selection(directory, model, efforts, signal)),
+            ...(await selection(sessionId, directory, model, efforts, signal)),
             parts: [{ type: 'text', text }],
           },
           requestOptions(signal),
@@ -645,7 +700,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
             sessionID: sessionId,
             directory,
             agent: OPENCODE_IMAGE_AGENT,
-            ...(await selection(directory, model, efforts, signal)),
+            ...(await selection(sessionId, directory, model, efforts, signal)),
             parts: [
               { type: 'text', text: question },
               { type: 'file', mime: image.mime, url: `data:${image.mime};base64,${image.data.toString('base64')}` },
@@ -716,7 +771,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       resolvedModel ??= source.model ?? null;
       if (resolvedModel === null) return null;
       const { providerId } = parseModelRef(resolvedModel);
-      const { data: global } = await request('config.get', () => sdk.config.get({}, requestOptions(signal)));
+      const { data: global } = await request('config.get', () =>
+        sdk.config.get(runtime.external ? { directory: runtime.external.directory } : {}, requestOptions(signal)),
+      );
       const provider = source.provider?.[providerId];
       const localProvider = provider !== undefined && !isDeepStrictEqual(provider, global.provider?.[providerId]);
       const enabledProvidersChanged = !isDeepStrictEqual(source.enabled_providers, global.enabled_providers);
@@ -739,24 +796,35 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       return resolvedModel;
     },
     async workspaceIntegrations(directory) {
+      await prepare(directory);
       const sdk = runtime.sdk();
       const [{ data: config }, { data: global }, { data: languages }] = await Promise.all([
         request('config.get', () => sdk.config.get({ directory }, THROW)),
         request('global.config.get', () => sdk.global.config.get(THROW)),
         request('lsp.status', () => sdk.lsp.status({ directory }, THROW)),
       ]);
-      const mcp = config.mcp ?? {};
+      const mcp = { ...config.mcp, ...runtime.external?.mcp };
       const globalNames = Object.keys(global.mcp ?? {}).filter((name) =>
         isDeepStrictEqual(global.mcp?.[name], mcp[name]),
       );
-      return { mcp, globalNames, lsp: config.lsp, languages };
+      return {
+        mcp,
+        globalNames,
+        lsp: config.lsp,
+        languages,
+        ...(runtime.external && { controllableMcp: Object.keys(runtime.external.mcp) }),
+      };
     },
     async setMcpConnection(directory, name, connect) {
+      await prepare(directory);
+      if (runtime.external && !Object.hasOwn(runtime.external.mcp, name))
+        throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP connection belongs to the host');
       const mcp = runtime.sdk().mcp;
       if (connect) await request('mcp.connect', () => mcp.connect({ directory, name }, THROW));
       else await request('mcp.disconnect', () => mcp.disconnect({ directory, name }, THROW));
     },
     async mcpStatus(directory) {
+      await prepare(directory);
       const { data } = await request('mcp.status', () => runtime.sdk().mcp.status({ directory }, THROW));
       return data;
     },

@@ -23,6 +23,7 @@
     "test": "vitest run --project unit",
     "test:int": "vitest run --project int",
     "test:oc": "pnpm build:plugin && vitest run --project oc",
+    "test:oc:reuse": "pnpm build:plugin && vitest run --project oc-reuse",
     "test:live": "vitest run --project live",
     "e2e": "playwright test --project browser",
     "e2e:electron": "playwright test --project electron",

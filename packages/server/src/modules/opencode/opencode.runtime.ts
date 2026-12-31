@@ -6,6 +6,7 @@ import {
   ErrorCode,
   OPENCODE_LOG_FILE_PATTERN,
   OPENCODE_START_TIMEOUT_MS,
+  OpencodeIssue,
   opencodeLogFile,
   type RuntimeDTO,
   RuntimeEvent,
@@ -23,9 +24,17 @@ import type { EventBus } from '../../core/event-bus.ts';
 import { dateStamp, type Logger } from '../../core/logger.ts';
 import { toolEnvironment } from '../../core/tool-environment.ts';
 import { detectOpencode } from './opencode.binary.ts';
+import {
+  attachLocal,
+  connectionIssue,
+  detectLocal,
+  type ExternalDeps,
+  type LocalConnection,
+} from './opencode.external.ts';
 
 export type OpencodeRuntimeDeps = {
   env: NodeJS.ProcessEnv;
+  local?: ExternalDeps;
   /** Setting `opencode.binaryPath`, read at each detection. */
   binaryPath: () => string | null;
   /**
@@ -85,7 +94,10 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   const { log, clock } = deps;
   let state: RuntimeDTO | undefined;
   let proc: Process | undefined;
+  let local: LocalConnection | undefined;
+  let disconnecting: Promise<void> | undefined;
   let sdk: Sdk | undefined;
+  let detecting: Promise<RuntimeDTO> | undefined;
   let booting: Promise<RuntimeDTO> | undefined;
   let shutdown: Promise<void> | undefined;
   let autoRestartArmed = true;
@@ -97,7 +109,20 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     deps.events.publish({ type: ServerEventType.RuntimeUpdated, data: next });
   }
 
-  async function detect(): Promise<RuntimeDTO> {
+  // 引导页查询与后台启动可以并发到达，共用一次插件安装、凭据读取与健康检查。
+  function detect() {
+    detecting ??= inspect().finally(() => {
+      detecting = undefined;
+    });
+    return detecting;
+  }
+
+  async function inspect(): Promise<RuntimeDTO> {
+    if (deps.local) {
+      await deps.local.plugin.install(deps.local.preferences.get());
+      const target = await detectLocal(deps.local, fetchUnlimited);
+      if (target) return target;
+    }
     return detectOpencode(toolEnvironment(deps.env), deps.binaryPath());
   }
 
@@ -163,14 +188,35 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   }
 
   /** Forwards opencode's global event stream (D34) until the process goes away. */
-  async function pumpEvents(client: Sdk, owner: Process): Promise<void> {
+  async function pumpEvents(client: Sdk, owner: Process | LocalConnection): Promise<void> {
     const { signal } = owner.events;
     try {
-      const { stream } = await client.global.event({ signal });
-      for await (const raw of stream) for (const listener of eventListeners) listener(raw);
+      const { stream } = await client.global.event({ signal, ...('accepts' in owner && { sseMaxRetryAttempts: 1 }) });
+      for await (const raw of stream) {
+        if ('accepts' in owner && !owner.accepts(raw)) continue;
+        for (const listener of eventListeners) listener(raw);
+      }
     } catch (err) {
       // Aborting is how the subscription ends when the process stops; anything else loses events and is logged.
       if (!signal.aborted) log.error({ err }, 'opencode event stream failed');
+    }
+    if ('accepts' in owner && !signal.aborted && local === owner && state?.status === RuntimeStatus.Ready) {
+      const current = state;
+      local = undefined;
+      sdk = undefined;
+      transition(runtimeMachine, current.status, RuntimeEvent.Exited);
+      setState({
+        ...located(current),
+        external: true,
+        status: RuntimeStatus.Crashed,
+        issue: OpencodeIssue.Disconnected,
+      });
+      for (const listener of lostListeners) listener();
+      // 重连和退出必须等旧管道释放，不能让旧连接覆盖新实例的活动记录。
+      disconnecting = owner.close(true).finally(() => {
+        disconnecting = undefined;
+      });
+      await disconnecting;
     }
   }
 
@@ -198,7 +244,7 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   }
 
   /** `start` / `restart` → starting → ready, or crashed through `onExit` when the process does not come up. */
-  function boot(event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart): Promise<RuntimeDTO> {
+  function boot(event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart | 'configure'): Promise<RuntimeDTO> {
     if (shutdown !== undefined) return snapshot();
     booting ??= launchRuntime(event).finally(() => {
       booting = undefined;
@@ -206,10 +252,66 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     return booting;
   }
 
-  async function launchRuntime(event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart): Promise<RuntimeDTO> {
-    const current = await snapshot();
+  async function connect(current: Exclude<RuntimeDTO, { status: 'not_installed' }>, deps: ExternalDeps) {
+    const { path, version } = current;
+    const base = { path, version, external: true } as const;
+    setState({ ...base, status: RuntimeStatus.Starting });
+    let issue = current.issue;
+    if (!issue) {
+      try {
+        const connection = await attachLocal(deps, path, version, fetchUnlimited, log);
+        if (shutdown !== undefined) {
+          await connection.close();
+          return snapshot();
+        }
+        local = connection;
+        sdk = connection.client;
+        transition(runtimeMachine, RuntimeStatus.Starting, RuntimeEvent.Listening);
+        setState({
+          ...base,
+          status: RuntimeStatus.Ready,
+          url: path,
+          startedAt: clock.now(),
+          offline: connection.offline,
+        });
+        void pumpEvents(sdk, connection);
+        log.info({ url: path, version }, 'attached to local OpenCode service');
+        return snapshot();
+      } catch (error) {
+        issue = connectionIssue(error);
+      }
+    }
+    log.warn({ issue }, 'local OpenCode is unavailable');
+    transition(runtimeMachine, RuntimeStatus.Starting, RuntimeEvent.Exited);
+    setState({ ...base, status: RuntimeStatus.Crashed, issue });
+    return snapshot();
+  }
+
+  async function redetect(current: RuntimeDTO) {
+    if (sdk) for (const listener of lostListeners) listener();
+    await stopProcess();
+    const detected = await detect();
+    transition(runtimeMachine, current.status, RuntimeEvent.Recheck, detected.status);
+    setState(detected);
+    return detected;
+  }
+
+  async function launchRuntime(
+    event: typeof RuntimeEvent.Start | typeof RuntimeEvent.Restart | 'configure',
+  ): Promise<RuntimeDTO> {
+    let current = await snapshot();
+    if (
+      event === 'configure' ||
+      (deps.local && (event === RuntimeEvent.Restart || current.status === RuntimeStatus.Crashed))
+    ) {
+      current = await redetect(current);
+      if (current.status !== RuntimeStatus.Stopped) return current;
+      event = RuntimeEvent.Start;
+    }
     if (shutdown !== undefined) return current;
     transition(runtimeMachine, current.status, event);
+    if (current.status !== RuntimeStatus.NotInstalled && current.external && deps.local)
+      return connect(current, deps.local);
     const { path, version } = located(current);
     if (proc !== undefined) {
       // Restart: sessions on the old process are gone, so their attempts are interrupted first (09 §9).
@@ -264,6 +366,14 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   }
 
   async function stopProcess(): Promise<void> {
+    if (disconnecting) await disconnecting;
+    if (local) {
+      const connection = local;
+      local = undefined;
+      sdk = undefined;
+      await connection.close();
+      return;
+    }
     const current = proc;
     if (current === undefined) return;
     current.expectedExit = true;
@@ -276,6 +386,18 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
 
   return {
     snapshot,
+    get external() {
+      return local;
+    },
+    pluginIssue: () => deps.local?.plugin.issue(),
+    async configure(reconnect: boolean): Promise<void> {
+      if (!deps.local || shutdown) return;
+      await booting;
+      if (reconnect) {
+        autoRestartArmed = true;
+        await boot('configure');
+      } else await deps.local.plugin.install(deps.local.preferences.get());
+    },
     /** Re-detects opencode while it is not hostable (`recheck`); a hostable runtime is left as it is. */
     async recheck(): Promise<RuntimeDTO> {
       const current = await snapshot();
@@ -333,7 +455,8 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     shutdown(): Promise<void> {
       shutdown ??= Promise.resolve().then(async () => {
         if (sdk !== undefined) for (const listener of lostListeners) listener();
-        await Promise.all([stopProcess(), booting]);
+        await Promise.all([stopProcess(), booting, detecting]);
+        await deps.local?.plugin.shutdown();
       });
       return shutdown;
     },

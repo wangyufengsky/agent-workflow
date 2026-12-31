@@ -17,10 +17,10 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { createTestApp } from '../../../test/helpers/app.ts';
 import { threeCheckouts } from '../../../test/helpers/checkouts.ts';
 import { compactionProvider, type ToolReply } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 
 // 取内置审查章节的正文片段。只数标题会漏掉系统提示和工具结果分别注入相同正文的情况。
 const excerpts = [
@@ -31,9 +31,8 @@ const excerpts = [
 
 it('@opencode T04 项目和 Build 只在按需加载后收到一份审查正文，跨轮申请沿用同一份方法', async () => {
   const provider = compactionProvider();
-  const t = await createTestApp({ realOpencode: true, env: await provider.start() });
+  const t = await createScriptedApp((await provider.start()).OPENCODE_CONFIG);
   try {
-    await t.app.start(t.port);
     expect((await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' })).status).toBe(200);
     const { project, b } = await threeCheckouts(t);
     const projectId = project.id;

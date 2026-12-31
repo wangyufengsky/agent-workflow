@@ -51,6 +51,8 @@ export const SETTINGS_COPY = {
   offline: '离线环境',
   offlineHint:
     '在内网或不能访问公网的机器上打开：opencode 不再更新模型目录、不分享会话、不下载语言服务器，模型列表中隐藏需要公网的 opencode 自带模型，知识问答只能读内网网页、不能网络搜索；内网模型没有单价，各处只显示 tokens、不显示费用。',
+  offlineExternalHint:
+    'AW 会隐藏 OpenCode 自带的联网模型，并限制 AW 会话的网络搜索。模型目录更新、会话分享和语言服务下载仍由本机 OpenCode 控制。',
   offlineRestartHint: '重启 opencode 后生效；重启会中断正在进行的 AI 会话，之后可以重试。',
   restartNow: '立即重启',
   executionSettings: '模型与执行设置',
@@ -131,7 +133,7 @@ export const SETTINGS_COPY = {
   defaultStrategy: '「合并」按钮的合并方式',
   deleteBranch: '合并后删除任务分支',
   binaryPath: 'opencode 可执行文件',
-  binaryPathHint: '留空则从 PATH 与主目录下的 .opencode/bin 查找；修改后到运行环境页重新检测。',
+  binaryPathHint: '仅在 AW 自行启动时使用。留空则从 PATH 与主目录下的 .opencode/bin 查找。',
 } as const;
 
 export const STARTUP_ENVIRONMENT_COPY = {
@@ -160,7 +162,8 @@ export const STARTUP_ENVIRONMENT_COPY = {
 export const OPENCODE_HEADERS_COPY = {
   ...STARTUP_ENVIRONMENT_COPY,
   title: 'OpenCode 模型请求头',
-  description: '重启 OpenCode 后，助手和工作流向模型发消息时都会携带这些请求头。切换模型供应商后同样生效。',
+  description:
+    '助手和工作流向模型发消息时会携带这些请求头。复用本机服务时只作用于 AW 会话，保留原插件添加的同名请求头。',
   empty: '尚未添加请求头。',
   add: '添加请求头',
   name: '请求头名称',
@@ -172,5 +175,5 @@ export const OPENCODE_HEADERS_COPY = {
   invalidValue: '请求头值仅支持可打印的 ASCII 字符和制表符。',
   stale: '请求头已被修改，请加载最新设置后继续编辑。',
   save: '保存请求头',
-  saved: '已保存。下次启动 OpenCode 时生效。',
+  saved: '已保存。下次启动或重新连接 OpenCode 时生效。',
 } as const;

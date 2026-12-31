@@ -148,6 +148,7 @@ it('applies saved values after a real backend restart and supplies unlocked secr
     AW_PORT: '0',
     AW_API_TOKEN: TEST_TOKEN,
     NODE_ENV: 'production',
+    AW_OPENCODE_MANAGED_ONLY: '1',
     [plainName]: 'old-shell-value',
     [secretName]: 'old-shell-secret',
     NODE_OPTIONS: '--no-deprecation',

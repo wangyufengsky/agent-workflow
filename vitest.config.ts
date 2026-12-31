@@ -7,6 +7,16 @@ const IGNORE = ['**/node_modules/**', '**/out/**', '**/dist/**'];
 const TEMP_ROOT = 'packages/server/test/setup/temp-root.ts';
 const TEMP_DIR = 'packages/server/test/setup/temp-dir.ts';
 
+const opencode = {
+  globalSetup: [TEMP_ROOT],
+  exclude: IGNORE,
+  testTimeout: 120_000,
+  // 每个文件都会启动真实服务，依次运行可避免数据库占用。
+  hookTimeout: 60_000,
+  fileParallelism: false,
+  setupFiles: [TEMP_DIR],
+};
+
 export default defineConfig({
   test: {
     projects: [
@@ -39,17 +49,23 @@ export default defineConfig({
       },
       {
         test: {
+          ...opencode,
           name: 'oc',
-          globalSetup: [TEMP_ROOT],
           include: [`${SOURCES}/*.oc.test.ts`],
-          exclude: IGNORE,
-          testTimeout: 120_000,
-          // Hooks start opencode, which the runtime allows OPENCODE_START_TIMEOUT_MS (30 s) to come up.
-          hookTimeout: 60_000,
-          // Files one after another: each hosts its own opencode on the user's opencode database, and processes
-          // starting together fail with "database is locked".
-          fileParallelism: false,
-          setupFiles: [TEMP_DIR],
+        },
+      },
+      {
+        test: {
+          ...opencode,
+          name: 'oc-reuse',
+          // 仅复跑使用本地脚本模型的用例。新加入常规 oc 的在线测试不会自动进入此处。
+          include: [
+            'packages/server/src/modules/opencode/opencode.{compaction,compaction-recovery,delegation,execution-inventory,permissions,skills,external}.oc.test.ts',
+            'packages/server/src/modules/assistant/assistant.{delegated-skills,inventory,review-guide,role-permissions}.oc.test.ts',
+            'packages/server/src/modules/browser/browser.screenshot.oc.test.ts',
+            'packages/server/src/modules/mcp-servers/mcp-servers.external.oc.test.ts',
+          ],
+          env: { AW_TEST_OPENCODE_REUSE: '1' },
         },
       },
       {

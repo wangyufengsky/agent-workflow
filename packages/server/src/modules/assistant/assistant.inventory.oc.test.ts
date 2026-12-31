@@ -16,9 +16,9 @@ import {
 import { toolCost } from '@aw/shared/context';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
-import { createTestApp } from '../../../test/helpers/app.ts';
 import { compactionProvider, type Request } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 // 按提供方的原始格式计量，包括工具包装。临时路径、原生版本会影响字节数。
@@ -47,9 +47,8 @@ function inventory({ messages, tools }: Request) {
 
 it('@opencode 普通、项目、开发与自定义角色在提供方看见的首轮工具和系统开销', async () => {
   const provider = compactionProvider();
-  const t = await createTestApp({ realOpencode: true, env: await provider.start() });
+  const t = await createScriptedApp((await provider.start()).OPENCODE_CONFIG);
   try {
-    await t.app.start(t.port);
     expect((await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' })).status).toBe(200);
     const { project } = await addProject(t);
     const projectId = project.id;

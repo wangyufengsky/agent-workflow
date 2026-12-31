@@ -15,16 +15,15 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { createTestApp } from '../../../test/helpers/app.ts';
 import { compactionProvider } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 it('@opencode 父级原生工具按名称委派，子会话首轮收到两份指定资料并运行其中的脚本', async () => {
   const provider = compactionProvider();
-  const t = await createTestApp({ realOpencode: true, env: await provider.start() });
+  const t = await createScriptedApp((await provider.start()).OPENCODE_CONFIG);
   try {
-    await t.app.start(t.port);
     await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory', 'scheduler.maxConcurrentAttempts': 1 });
     const { project } = await addProject(t, { files: { 'sample.txt': 'example' } });
     const {
