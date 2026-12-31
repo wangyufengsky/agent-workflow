@@ -45,6 +45,7 @@ export { createMessageId } from './opencode.message-id.ts';
 export { lastToolRule } from './opencode.permission-rules.ts';
 export { createLocalPlugin } from './opencode.plugin.ts';
 export { recallPage, visibleRecallTool } from './opencode.recall.ts';
+export { createMcpTransport } from './opencode.registration.ts';
 export { createOpencodeRuntime, type OpencodeRuntime, type OpencodeRuntimeDeps } from './opencode.runtime.ts';
 export { createContextToolMeter } from './opencode.tool-meter.ts';
 export {

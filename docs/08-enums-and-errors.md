@@ -857,6 +857,8 @@ class AppError extends Error {
 | `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` | 409 | 服务不存在或未连接时核对配置。读取工具清单失败或工具重名时，按下文的服务名定位。 |
 | `SKILL_GENERATION_INVALID` | 422 | 模型未生成有效的单份 Skill 包，修订材料或生成要求 |
 
+复用服务中，若 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE` 带有 `details.issue = conflict`，表示无法确认同名 MCP 仍由 AW 控制。保留原连接，核对服务归属或改名后重连。
+
 工作区的外部 MCP 分开显示物理连接、工具清单和本对话授权。检查或启用时按以下方式解释 `ASSISTANT_WORKSPACE_TOOL_UNAVAILABLE`，失败均不改写已有授权。
 
 - `details = { reason: 'list', name }` 表示无法读取该服务的工具清单。第三方原始错误可能含凭据，界面提示检查配置和认证信息，用户修正后可在对应服务行点「重新检查」。成功列出零个工具时才显示空清单。

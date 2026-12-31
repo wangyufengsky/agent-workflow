@@ -816,7 +816,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         request('global.config.get', () => sdk.global.config.get(THROW)),
         request('lsp.status', () => sdk.lsp.status({ directory }, THROW)),
       ]);
-      const mcp = { ...config.mcp, ...runtime.external?.mcp };
+      const connection = runtime.external;
+      const registered = connection && (await request('mcp.status', () => connection.targets(directory)));
+      const mcp = { ...config.mcp, ...registered };
       const globalNames = Object.keys(global.mcp ?? {}).filter((name) =>
         isDeepStrictEqual(global.mcp?.[name], mcp[name]),
       );
@@ -825,13 +827,13 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         globalNames,
         lsp: config.lsp,
         languages,
-        ...(runtime.external && { controllableMcp: Object.keys(runtime.external.mcp) }),
+        ...(registered && { controllableMcp: Object.keys(registered) }),
       };
     },
     async setMcpConnection(directory, name, connect) {
       await prepare(directory);
-      if (runtime.external && !Object.hasOwn(runtime.external.mcp, name))
-        throw new AppError(ErrorCode.AssistantWorkspaceToolUnavailable, 'MCP connection belongs to the host');
+      const connection = runtime.external;
+      if (connection) return request('mcp.control', () => connection.control(directory, name, connect));
       const mcp = runtime.sdk().mcp;
       if (connect) await request('mcp.connect', () => mcp.connect({ directory, name }, THROW));
       else await request('mcp.disconnect', () => mcp.disconnect({ directory, name }, THROW));

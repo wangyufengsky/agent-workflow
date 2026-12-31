@@ -10,7 +10,10 @@ import { CONNECTION_COPY } from './runtime.ts';
 
 /** 复用服务已连接时，具体工作目录仍可能缓存了安装插件之前的配置。 */
 export function errorMessage(error: Pick<ErrorInfo, 'code' | 'details'>) {
-  if (error.code === ErrorCode.OpencodeRequestFailed && error.details?.operation === 'bridge.prepare') {
+  if (
+    (error.code === ErrorCode.OpencodeRequestFailed && error.details?.operation === 'bridge.prepare') ||
+    (error.code === ErrorCode.AssistantWorkspaceToolUnavailable && error.details?.issue)
+  ) {
     const issue = opencodeIssueSchema.safeParse(error.details.issue);
     if (issue.success) return CONNECTION_COPY.issues[issue.data];
   }

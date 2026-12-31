@@ -12,6 +12,8 @@
 pnpm exec vitest run --project oc --maxWorkers=1 --reporter=verbose --silent=false mcp-servers.external
 ```
 
+复用本机 OpenCode 时，AW 为自己登记的每个 MCP 提供独立回环传输。OpenCode 持有原生 MCP 客户端，AW 按协议逐条转发消息到原有 HTTP 或 stdio 传输，不把工具调用改发至独立的清单检查客户端。释放必须经原始连接应答 `ping` 且目录实例一致，避免操作同名替代服务。见[登记与冲突](../../12-mcp-tools.md)及[跨客户端回归测试](../../../packages/server/src/modules/opencode/opencode.continuity.oc.test.ts)。
+
 [协议测试](../../../packages/server/src/modules/mcp-servers/mcp-servers.external.oc.test.ts) 使用[临时端点](../../../packages/server/test/helpers/external-mcp.ts)、Git 仓库、SQLite、隔离的 HOME、XDG 和 OpenCode 数据库。模型、MCP、包查询和模型目录均指向回环地址。每次启动产生临时 Bearer，连接测试和会话均使用测试凭据存储。脚本只在请求携带指定工具时选择它。运行的是真实 OpenCode 工具调度，未使用外部模型判断能力选择，也未读取用户服务、登录或凭据。日志只输出合成标识和聚合值。
 
 ### 会话可见性与开销
