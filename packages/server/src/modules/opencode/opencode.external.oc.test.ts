@@ -33,7 +33,7 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
@@ -122,6 +122,64 @@ it.each([
   } finally {
     DEFAULT_OPENCODE_CONNECTION.port = previousPort;
     await t?.close();
+    await service.stop();
+    await provider.close();
+  }
+});
+
+it('@opencode 仅事件流断开后，重连原会话可以继续调用工具，正常释放后不接管他人的同名服务', async () => {
+  const provider = compactionProvider();
+  const fixture = await provider.start();
+  const home = await realpath(fixture.OPENCODE_TEST_HOME);
+  const env = isolatedHome(fixture, home);
+  const service = await startService(env, home);
+  const client = createOpencodeClient({ baseUrl: service.address, throwOnError: true });
+  const t = await createTestApp({ realOpencode: true, env, configEnv: { AW_DESKTOP_EXECUTABLE: process.execPath } });
+  const { runtime, opencode, assistant } = t.app.services;
+  // 只切断这次订阅，保留真实的 OpenCode 进程、目录实例和其他 HTTP 连接。
+  const drop = new AbortController();
+  const send = globalThis.fetch;
+  const stream = vi.spyOn(globalThis, 'fetch').mockImplementation((input, options) => {
+    if (input instanceof Request && input.url === `${service.address}/global/event`) {
+      return send(input, { ...options, signal: AbortSignal.any([input.signal, drop.signal]) });
+    }
+    return send(input, options);
+  });
+  try {
+    await t.call(setOpencodeConnectionOp, { ...DEFAULT_OPENCODE_CONNECTION, port: service.port, autoLaunch: false });
+    await t.call(updateSettingsOp, { 'ai.defaultModel': 'fixture/inventory' });
+    await t.app.start(t.port);
+    const { id } = (await t.call(createConversationOp, {})).body;
+    await ask(t, id, 'first turn');
+    const { directory, sessionId } = assistant.contextSource(id);
+    const lost = waitForEvent(t.app.events, ServerEventType.RuntimeUpdated, (r) => r.status === RuntimeStatus.Crashed);
+    stream.mockRestore();
+    drop.abort();
+    expect(await lost).toMatchObject({ issue: OpencodeIssue.Disconnected });
+    expect(await runtime.restart()).toMatchObject({ status: RuntimeStatus.Ready, url: service.address });
+    expect((await opencode.mcpStatus(directory))[MCP_SERVER_NAME]?.status).toBe('connected');
+    provider.inventory.push({
+      name: MCP_ASSISTANT_TOOL_PREFIX + MCP_APP_TOOLS,
+      args: { action: 'describe', query: SkillName.TaskRequirement },
+    });
+    await ask(t, id, 'load the guide after reconnecting');
+    expect(assistant.contextSource(id).sessionId).toBe(sessionId);
+    expect(JSON.stringify(provider.requests.at(-1)?.messages)).toContain('# Writing the requirement');
+
+    // 正常重连时旧登记已经停用。此后原目录里新增的同名活动服务不属于 AW。
+    await runtime.restart();
+    await client.mcp.add({
+      directory,
+      name: MCP_SERVER_NAME,
+      config: { type: 'remote', url: t.mcpUrl, oauth: false, headers: { Authorization: `Bearer ${t.app.mcpToken}` } },
+    });
+    await expect(opencode.mcpStatus(directory)).rejects.toMatchObject({ details: { issue: OpencodeIssue.Conflict } });
+    expect((await client.mcp.status({ directory }, { throwOnError: true })).data[MCP_SERVER_NAME]?.status).toBe(
+      'connected',
+    );
+  } finally {
+    stream.mockRestore();
+    await t.close();
     await service.stop();
     await provider.close();
   }

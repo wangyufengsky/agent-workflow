@@ -318,27 +318,36 @@ export async function attachLocal(
   async function close(disconnected = false) {
     events.abort();
     await Promise.allSettled(pending.values());
+    const options = { signal: AbortSignal.timeout(3000), throwOnError: true } as const;
+    const work: Promise<unknown>[] = [];
     if (!disconnected) {
-      const options = { signal: AbortSignal.timeout(3000), throwOnError: true } as const;
-      const work = [
-        ...Array.from(sessions)
-          .filter(([id]) => busy.has(id))
-          .map(([sessionID, directory]) => client.session.abort({ sessionID, directory }, options)),
-        ...Array.from(terminals, ([ptyID, directory]) => client.pty.remove({ ptyID, directory }, options)),
-        ...Array.from(registrations, ([directory, names]) =>
-          Array.from(names, (name) => client.mcp.disconnect({ directory, name }, options)),
-        ).flat(),
-      ];
-      const results = await Promise.allSettled(work);
-      if (results.some((r) => r.status === 'rejected')) log.warn('some OpenCode resources were already unavailable');
-      if (registrations.size) {
-        try {
-          const temp = `${receiptsFile}.${randomUUID()}`;
-          await writeFile(temp, JSON.stringify(receipts), { flag: 'wx', mode: 0o600 });
-          await rename(temp, receiptsFile);
-        } catch {
-          log.warn('could not save OpenCode MCP registrations');
-        }
+      for (const [sessionID, directory] of sessions) {
+        if (busy.has(sessionID)) work.push(client.session.abort({ sessionID, directory }, options));
+      }
+      for (const [ptyID, directory] of terminals) work.push(client.pty.remove({ ptyID, directory }, options));
+    }
+    // 事件流结束时 HTTP 可能仍可用，也可能已换成另一个目录实例。只释放原实例的登记。
+    for (const [directory, names] of registrations) {
+      if (!names.size) continue;
+      const instance = client.config.get({ directory }, options).then(({ data }) => verify(data));
+      for (const name of names) {
+        work.push(
+          instance.then(async (current) => {
+            if (receipts[receipt(directory, name)] === current)
+              await client.mcp.disconnect({ directory, name }, options);
+          }),
+        );
+      }
+    }
+    const results = await Promise.allSettled(work);
+    if (results.some((r) => r.status === 'rejected')) log.warn('some OpenCode resources were already unavailable');
+    if (registrations.size) {
+      try {
+        const temp = `${receiptsFile}.${randomUUID()}`;
+        await writeFile(temp, JSON.stringify(receipts), { flag: 'wx', mode: 0o600 });
+        await rename(temp, receiptsFile);
+      } catch {
+        log.warn('could not save OpenCode MCP registrations');
       }
     }
     await closePipe();
