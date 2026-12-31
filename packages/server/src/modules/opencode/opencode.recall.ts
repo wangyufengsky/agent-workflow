@@ -1,30 +1,9 @@
-import { posix } from 'node:path';
-import {
-  AppError,
-  ErrorCode,
-  type PermissionRule,
-  Platform,
-  RECALL_PAGE_MAX_CHARS,
-  type RecallInput,
-  type RecallOutput,
-} from '@aw/shared';
-import { host } from '../../core/platform.ts';
+import { AppError, ErrorCode, RECALL_PAGE_MAX_CHARS, type RecallInput, type RecallOutput } from '@aw/shared';
 import type { OpencodeClient } from './opencode.client.ts';
 import { type ContextOwner, recallToolName } from './opencode.context-owner.ts';
+import { lastToolRule } from './opencode.permission-rules.ts';
 
 type RecallSession = { sessionId: string; directory: string; kind: ContextOwner['kind']; agent: string | undefined };
-
-/** OpenCode V1 Permission.disabled 与 Wildcard.match 对工具名称的规则。最后一条匹配的全参数 deny 隐藏工具。 */
-export function lastToolRule(rules: PermissionRule[], name: string) {
-  return rules.findLast(({ permission }) => {
-    // OpenCode 只把 * 和 ? 视为通配符。
-    const key = host.os === Platform.Win32 ? permission.toLowerCase() : permission;
-    const target = host.os === Platform.Win32 ? name.toLowerCase() : name;
-    const pattern = key.replace(/ \*$/, '');
-    if (pattern === target || pattern === '*') return true;
-    return /^[\w?*-]+$/.test(pattern) && /[?*]/.test(pattern) && posix.matchesGlob(target, pattern);
-  });
-}
 
 export async function visibleRecallTool(opencode: OpencodeClient, session: RecallSession, signal?: AbortSignal) {
   const { agent, directory, kind } = session;

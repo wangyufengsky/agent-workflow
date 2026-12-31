@@ -663,14 +663,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const { agent, directory: root } = turn;
     // 先读取物理权限，再核对仍然有效的工作区授权，避免读取期间撤销的连接进入本轮。
     const session = previousSessionId === null ? undefined : { sessionId: previousSessionId, directory: root };
-    const applied = session ? await opencode.sessionRules(session) : [];
+    const previous = session ? await opencode.sessionPolicy(session) : undefined;
     assertActive();
     let external = agent ? await deps.workspaceRules(root, c.id, agent.role) : undefined;
     const permission = turnPermissions(agent, external?.rules ?? []);
     assertActive();
-    // OpenCode 1.19 的 session.update 追加规则。只比较尾部，避免旧授权在角色降级后重新生效。
-    if (session && !isDeepStrictEqual(applied.slice(-permission.length), permission))
-      await opencode.setPermissions({ ...session, permission });
+    if (session && previous)
+      await opencode.setPermissions({ ...session, permission, sync: { ...previous, agent: agentName(agent) } });
     const binding = dispatch.bind({
       purpose: agent ? SessionPurpose.Development : SessionPurpose.Assistant,
       ownerId: c.id,
