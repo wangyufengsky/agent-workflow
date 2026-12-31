@@ -43,7 +43,7 @@ type OpencodeConnection = {
   username: string    // 去首尾空白后 1–256 字符，不含冒号、换行和 NUL
   autoLaunch: boolean
 }
-type OpencodeConnectionInfo = OpencodeConnection & { hasPassword: boolean, pluginIssue?: OpencodeIssue }
+type OpencodeConnectionInfo = OpencodeConnection & { hasPassword: boolean, allowDefaultPassword?: true, pluginIssue?: OpencodeIssue }
 type OpencodeConnectionInput = OpencodeConnection & { password?: string | null }
 type Located = { path: string, version: string, external?: true, issue?: OpencodeIssue }
 type RuntimeDTO =
@@ -844,7 +844,9 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 模型请求头由 `GET /settings/opencode-headers` 读取、`PUT /settings/opencode-headers` 替换。密钥省略和版本冲突规则同上。头名按 HTTP token 校验且大小写不敏感，值接受可打印 ASCII 字符和制表符，拒绝换行。Host、Content-Length 等传输字段由客户端管理。下次启动或重连时生效。复用模式只给 AW 会话补充请求头，保留宿主插件提供的同名值。
 
-本机服务认证与模型请求头分开。两个 `/system/opencode-connection` 操作均不暴露给助手和命令面板。初始值为 `auto`、端口 `4096`、用户名 `opencode`、无密码、`autoLaunch: true`。写入时省略 `password` 仅在端口和用户名未变时保留原凭据，传非空值（至多 4096 字符）替换，传 `null` 清除。密码列入 `credentialFields`。保存成功只表示偏好已经持久化，连接状态取 `/system/runtime` 和 `runtime.updated`。
+本机服务认证与模型请求头分开。两个 `/system/opencode-connection` 操作均不暴露给助手和命令面板。初始值为 `auto`、端口 `4096`、用户名 `opencode`、`autoLaunch: true`。只读字段 `hasPassword` 表示用户已保存密码，初始为假。仅在允许使用内置预设时返回 `allowDefaultPassword: true`。预设被拒后自动关闭。
+
+写入时省略 `password` 仅在端口和用户名未变时保留原凭据或预设。传非空值（至多 4096 字符）替换，传 `null` 清除。修改目标、替换或清除都会停用预设。密码列入 `credentialFields`。保存成功只表示偏好已经持久化，连接状态取 `/system/runtime` 和 `runtime.updated`。
 
 ## 审批与角色模型
 

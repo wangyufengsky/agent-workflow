@@ -95,6 +95,7 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
   let state: RuntimeDTO | undefined;
   let proc: Process | undefined;
   let local: LocalConnection | undefined;
+  let usedDefaultPassword = false;
   let disconnecting: Promise<void> | undefined;
   let sdk: Sdk | undefined;
   let detecting: Promise<RuntimeDTO> | undefined;
@@ -121,7 +122,11 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     if (deps.local) {
       await deps.local.plugin.install(deps.local.preferences.get());
       const target = await detectLocal(deps.local, fetchUnlimited);
-      if (target) return target;
+      usedDefaultPassword = target?.usedDefaultPassword === true;
+      if (target) {
+        const { usedDefaultPassword: _, ...runtime } = target;
+        return runtime;
+      }
     }
     return detectOpencode(toolEnvironment(deps.env), deps.binaryPath());
   }
@@ -259,7 +264,7 @@ export function createOpencodeRuntime(deps: OpencodeRuntimeDeps) {
     let issue = current.issue;
     if (!issue) {
       try {
-        const connection = await attachLocal(deps, path, version, fetchUnlimited, log);
+        const connection = await attachLocal(deps, path, version, usedDefaultPassword, fetchUnlimited, log);
         if (shutdown !== undefined) {
           await connection.close();
           return snapshot();

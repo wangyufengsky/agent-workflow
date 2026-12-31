@@ -22,6 +22,7 @@ import {
 import { type Config, createOpencodeClient, type McpLocalConfig, type McpRemoteConfig } from '@opencode-ai/sdk/v2';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
+import { DEFAULT_OPENCODE_SERVER_PASSWORD } from '../credentials/index.ts';
 import type { OpencodePreferences } from '../settings/index.ts';
 import { buildOpencodeConfig, type OpencodeConfigInput } from './opencode.config.ts';
 import type { LocalPlugin } from './opencode.plugin.ts';
@@ -53,13 +54,32 @@ export type LocalTarget = {
   path: string;
   version: string;
   issue?: OpencodeIssue;
+  usedDefaultPassword?: true;
 };
 
 type Detection = {
-  preferences: Pick<OpencodePreferences, 'get' | 'password'>;
+  preferences: Pick<OpencodePreferences, 'get' | 'password' | 'rejectDefaultPassword'>;
   plugin: Pick<LocalPlugin, 'issue'>;
 };
 const endpoint = (port: number) => `http://127.0.0.1:${port}`;
+
+function allowsDefault(settings: OpencodeConnectionInfo) {
+  return (
+    settings.allowDefaultPassword &&
+    settings.mode !== OpencodeMode.Managed &&
+    !settings.hasPassword &&
+    settings.port === DEFAULT_OPENCODE_CONNECTION.port &&
+    settings.username === DEFAULT_OPENCODE_CONNECTION.username
+  );
+}
+
+function basicAuth(username: string, password: string) {
+  return { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` };
+}
+
+function requiresBasic(response: Response) {
+  return response.status === 401 && /^Basic(?:\s|$)/i.test(response.headers.get('www-authenticate') ?? '');
+}
 
 /** 明确连接失败时不另起第二个进程。只有默认地址无人监听时，自动模式才回到原启动路径。 */
 export async function detectLocal(deps: Detection, transport: typeof fetch): Promise<LocalTarget | undefined> {
@@ -67,31 +87,37 @@ export async function detectLocal(deps: Detection, transport: typeof fetch): Pro
   if (settings.mode === OpencodeMode.Managed) return;
   const path = endpoint(settings.port);
   const base = { status: RuntimeStatus.Stopped, external: true, path, version: '' } as const;
+  let usedDefaultPassword = false;
   try {
     const headers = await serverHeaders(settings, deps.preferences);
-    const response = await transport(`${path}/global/health`, {
-      headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(3000),
-    });
+    const signal = AbortSignal.timeout(3000);
+    const check = (headers: Record<string, string>) =>
+      transport(`${path}/global/health`, { headers, redirect: 'error', signal });
+    let response = await check(headers);
+    // 免密服务不接收预设。等待质询期间可能已修改设置，两次请求共用超时。
+    if (allowsDefault(settings) && requiresBasic(response)) {
+      await response.body?.cancel();
+      if (!allowsDefault(deps.preferences.get())) return { ...base, issue: OpencodeIssue.Disconnected };
+      usedDefaultPassword = true;
+      response = await check(basicAuth(settings.username, DEFAULT_OPENCODE_SERVER_PASSWORD));
+    }
     if (!response.ok) {
       await response.body?.cancel();
-      return {
-        ...base,
-        issue:
-          response.status === 401 || response.status === 403 ? OpencodeIssue.Unauthorized : OpencodeIssue.InvalidServer,
-      };
+      const denied = response.status === 401 || response.status === 403;
+      if (denied && usedDefaultPassword) deps.preferences.rejectDefaultPassword();
+      return { ...base, issue: denied ? OpencodeIssue.Unauthorized : OpencodeIssue.InvalidServer };
     }
     const { version } = health.parse(await response.json());
     if (!isSupportedOpencodeVersion(version)) return { ...base, version, status: RuntimeStatus.VersionMismatch };
     const issue = deps.plugin.issue();
-    return { ...base, version, ...(issue && { issue }) };
+    return { ...base, version, ...(issue && { issue }), ...(usedDefaultPassword && { usedDefaultPassword: true }) };
   } catch (error) {
     if (error instanceof AppError) return { ...base, issue: OpencodeIssue.Credentials };
     if (!refused.safeParse(error).success) return { ...base, issue: OpencodeIssue.InvalidServer };
     if (
       settings.mode === OpencodeMode.Auto &&
       settings.port === DEFAULT_OPENCODE_CONNECTION.port &&
+      !usedDefaultPassword &&
       !settings.hasPassword
     )
       return;
@@ -104,9 +130,7 @@ async function serverHeaders(
   preferences: Detection['preferences'],
 ): Promise<Record<string, string>> {
   const password = await preferences.password();
-  return password === undefined
-    ? {}
-    : { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` };
+  return password === undefined ? {} : basicAuth(username, password);
 }
 
 export function connectionIssue(error: unknown): OpencodeIssue {
@@ -135,6 +159,7 @@ export async function attachLocal(
   deps: ExternalDeps,
   url: string,
   version: string,
+  usedDefaultPassword: boolean,
   transport: typeof fetch,
   log: Logger,
 ) {
@@ -142,7 +167,10 @@ export async function attachLocal(
   const settings = preferences.get();
   if (settings.mode === OpencodeMode.Managed || endpoint(settings.port) !== url)
     unavailable(OpencodeIssue.Disconnected);
-  const auth = await serverHeaders(settings, preferences);
+  const auth =
+    usedDefaultPassword && allowsDefault(settings)
+      ? basicAuth(settings.username, DEFAULT_OPENCODE_SERVER_PASSWORD)
+      : await serverHeaders(settings, preferences);
   const { input, headers } = await deps.prepare(version);
   const revision = plugin.revision();
   if (!revision) unavailable(OpencodeIssue.PluginInstall);

@@ -44,6 +44,8 @@ export const opencodeConnectionInputSchema = opencodeConnectionSchema.extend({
 export type OpencodeConnectionInput = z.infer<typeof opencodeConnectionInputSchema>;
 export const opencodeConnectionInfoSchema = opencodeConnectionSchema.extend({
   hasPassword: z.boolean(),
+  /** 仅表示本机默认连接允许使用公开预设，不表示用户已保存密码。 */
+  allowDefaultPassword: z.literal(true).optional(),
   pluginIssue: opencodeIssueSchema.optional(),
 });
 export type OpencodeConnectionInfo = z.infer<typeof opencodeConnectionInfoSchema>;

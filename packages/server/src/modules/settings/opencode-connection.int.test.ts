@@ -28,6 +28,7 @@ it('连接设置默认优先复用并随本机服务启动，密码单独加密�
       username: 'opencode',
       autoLaunch: true,
       hasPassword: false,
+      allowDefaultPassword: true,
     });
     const prefs = { ...DEFAULT_OPENCODE_CONNECTION, port: 5101 };
     const saved = await t.call(setOpencodeConnectionOp, { ...prefs, password });
@@ -49,6 +50,24 @@ it('连接设置默认优先复用并随本机服务启动，密码单独加密�
   } finally {
     db.close();
     await t.close();
+  }
+});
+
+it('默认密码仅限首次默认目标，切换跟随保留预设，主动清除、换目标或手动填写后不会恢复', async () => {
+  for (const change of [{ password: null }, { port: 5102 }, { username: 'another' }, { password: randomUUID() }]) {
+    const t = await createTestApp({ cipher: testCipher });
+    try {
+      const save = async (input: typeof DEFAULT_OPENCODE_CONNECTION & { password?: string | null }) =>
+        (await t.call(setOpencodeConnectionOp, input)).body;
+      expect(await save({ ...DEFAULT_OPENCODE_CONNECTION, autoLaunch: false })).toMatchObject({
+        allowDefaultPassword: true,
+        hasPassword: false,
+      });
+      expect(await save({ ...DEFAULT_OPENCODE_CONNECTION, ...change })).not.toHaveProperty('allowDefaultPassword');
+      expect(await save(DEFAULT_OPENCODE_CONNECTION)).not.toHaveProperty('allowDefaultPassword');
+    } finally {
+      await t.close();
+    }
   }
 });
 

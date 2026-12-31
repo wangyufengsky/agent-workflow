@@ -1,4 +1,10 @@
-import { type OpencodeConnectionInfo, OpencodeMode, opencodeConnectionInputSchema, RuntimeStatus } from '@aw/shared';
+import {
+  type OpencodeConnectionInfo,
+  OpencodeIssue,
+  OpencodeMode,
+  opencodeConnectionInputSchema,
+  RuntimeStatus,
+} from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { Button } from '../../components/button.tsx';
@@ -20,9 +26,11 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
   const save = useSaveOpencodeConnection();
   const [saved, setSaved] = useState(false);
   const runtime = useQuery(runtimeQuery).data;
-  const issue = value.pluginIssue ?? (runtime?.status === RuntimeStatus.Crashed ? runtime.issue : undefined);
   const managed = mode === OpencodeMode.Managed;
   const targetChanged = !managed && (Number(port) !== value.port || username.trim() !== value.username);
+  const issue =
+    (!managed && !targetChanged && runtime?.status === RuntimeStatus.Crashed ? runtime.issue : undefined) ??
+    value.pluginIssue;
   const replace = !managed && (clear || password !== '');
   const reconnect = mode !== value.mode || targetChanged || replace;
   const dirty = reconnect || (!managed && autoLaunch !== value.autoLaunch);
@@ -34,6 +42,9 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
     ...(replace ? { password: clear ? null : password } : {}),
   });
   const retained = value.hasPassword && !targetChanged;
+  const preset = value.allowDefaultPassword && !targetChanged;
+  const rejected = issue === OpencodeIssue.Unauthorized;
+  const placeholder = retained ? C.retained : preset ? C.preset : C.optional;
   return (
     <form
       className={styles.form}
@@ -99,7 +110,9 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
                     autoComplete="new-password"
                     value={password}
                     maxLength={4096}
-                    placeholder={clear ? C.cleared : retained ? C.retained : C.optional}
+                    placeholder={clear ? C.noPassword : rejected ? C.reenter : placeholder}
+                    aria-invalid={rejected && !password && !clear}
+                    aria-describedby={rejected ? `${id}-issue` : undefined}
                     onChange={(event) => {
                       setClear(false);
                       setPassword(event.target.value);
@@ -109,7 +122,7 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
               </div>
               <div className="row">
                 <span className="hint grow">{value.hasPassword && targetChanged ? C.changed : C.local}</span>
-                {retained && (
+                {(retained || preset) && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -118,7 +131,7 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
                       setPassword('');
                     }}
                   >
-                    {clear ? C.keep : C.clear}
+                    {preset ? (clear ? C.keepPreset : C.disablePreset) : clear ? C.keep : C.clear}
                   </Button>
                 )}
               </div>
@@ -145,7 +158,11 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
           </>
         )}
       </fieldset>
-      {issue && <div className="banner warn">{C.issues[issue]}</div>}
+      {issue && (
+        <div className="banner warn" id={`${id}-issue`} role="alert">
+          {C.issues[issue]}
+        </div>
+      )}
       {!parsed.success && <p className="error-text">{C.validation}</p>}
       {save.isError && <ErrorState error={save.error} />}
       <div className="row">
@@ -156,10 +173,10 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
           pending={save.isPending}
           disabled={!parsed.success || !dirty || runtime?.status === RuntimeStatus.Starting}
         >
-          {reconnect ? C.connect : C.save}
+          {reconnect || (rejected && !dirty) ? C.connect : C.save}
         </Button>
         {reconnect && runtime?.status === RuntimeStatus.Ready && <span className="hint">{C.warning}</span>}
-        {saved && !dirty && (
+        {saved && !dirty && !rejected && (
           <span className="hint" role="status">
             {C.saved}
           </span>

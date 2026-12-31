@@ -57,6 +57,76 @@ async function ask(t: TestApp, id: string, text: string) {
   expect((await done).usage.latest?.status).toBe(AssistantTurnStatus.Completed);
 }
 
+it.each([
+  { scenario: '默认账号直接连接', preset: true },
+  { scenario: '预设被拒后重启仍等待手动输入', preset: false },
+])('@opencode 本机服务认证 · $scenario', async ({ preset }) => {
+  const provider = compactionProvider();
+  const fixture = await provider.start();
+  const home = await realpath(fixture.OPENCODE_TEST_HOME);
+  const env = isolatedHome(fixture, home);
+  const password = preset ? '123456' : randomUUID();
+  const service = await startService(
+    { ...env, OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: password },
+    home,
+  );
+  // 只在本测试进程内把默认地址指向刚创建的随机端口，绝不接触用户的 4096 服务。
+  const previousPort = DEFAULT_OPENCODE_CONNECTION.port;
+  DEFAULT_OPENCODE_CONNECTION.port = service.port;
+  const start = async (dataDir?: string) =>
+    createTestApp({
+      ...(dataDir && { dataDir }),
+      realOpencode: true,
+      cipher: testCipher,
+      env,
+      configEnv: { AW_DESKTOP_EXECUTABLE: process.execPath },
+    });
+  const prefs = { ...DEFAULT_OPENCODE_CONNECTION, autoLaunch: false };
+  const denied = { status: RuntimeStatus.Crashed, issue: OpencodeIssue.Unauthorized, external: true };
+  const ready = { status: RuntimeStatus.Ready, external: true, url: service.address };
+  let t: TestApp | undefined;
+  try {
+    t = await start();
+    await t.call(setOpencodeConnectionOp, prefs);
+    await t.app.start(t.port);
+    if (preset) {
+      expect(await t.app.services.runtime.snapshot()).toMatchObject(ready);
+      expect((await t.call(getOpencodeConnectionOp, {})).body).toEqual({
+        ...prefs,
+        hasPassword: false,
+        allowDefaultPassword: true,
+      });
+      expect(await t.app.services.runtime.restart()).toMatchObject(ready);
+    } else {
+      expect(await t.app.services.runtime.snapshot()).toMatchObject(denied);
+      const dataDir = t.dataDir;
+      await t.close();
+      t = await start(dataDir);
+      expect((await t.call(getOpencodeConnectionOp, {})).body).toEqual({ ...prefs, hasPassword: false });
+      await t.app.start(t.port);
+      expect(await t.app.services.runtime.snapshot()).toMatchObject(denied);
+      expect((await t.call(setOpencodeConnectionOp, { ...prefs, password })).body).toEqual({
+        ...prefs,
+        hasPassword: true,
+      });
+      expect(await t.app.services.runtime.snapshot()).toMatchObject(ready);
+    }
+    expect(t.app.services.runtime.processId()).toBeUndefined();
+    expect((await t.app.services.opencode.listModels()).available).toContainEqual(
+      expect.objectContaining({ providerId: 'fixture', modelId: 'inventory' }),
+    );
+    const encoded = Buffer.from(`opencode:${password}`).toString('base64');
+    expect(JSON.stringify(t.logs)).not.toContain(encoded);
+    await t.call(setOpencodeConnectionOp, { ...prefs, password: null });
+    expect(await t.app.services.runtime.snapshot()).toMatchObject(denied);
+  } finally {
+    DEFAULT_OPENCODE_CONNECTION.port = previousPort;
+    await t?.close();
+    await service.stop();
+    await provider.close();
+  }
+});
+
 it('@opencode 复用有认证的服务，保留原插件与会话，AW 重连后继续使用两组工具', async () => {
   const seen: Array<{ host: unknown; aw: unknown }> = [];
   const inFlight = Promise.withResolvers<void>();

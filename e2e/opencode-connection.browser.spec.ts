@@ -18,17 +18,25 @@ test('设置可以关闭随本机服务启动，运行环境可切回托管，�
     await page.goto('/settings');
     await page.locator('summary').filter({ hasText: 'OpenCode 连接' }).click();
     await expect(page.getByRole('button', { name: '优先复用' })).toHaveAttribute('aria-pressed', 'true');
+    const password = page.getByLabel('服务密码', { exact: true });
+    await expect(password).toHaveValue('');
+    await expect(password).toHaveAttribute('placeholder', '需要认证时使用默认密码');
+    await page.getByRole('button', { name: '不用默认密码' }).click();
+    await expect(password).toHaveAttribute('placeholder', '保存后不使用密码');
+    await page.getByRole('button', { name: '保留默认密码' }).click();
     await expect(follow).toBeChecked();
     await follow.click();
-    expect(await save('保存设置')).toMatchObject({ autoLaunch: false });
+    expect(await save('保存设置')).toMatchObject({ autoLaunch: false, allowDefaultPassword: true, hasPassword: false });
     await page.goto('/runtime');
     await expect(follow).not.toBeChecked();
     await page.getByRole('button', { name: '仅复用' }).click();
     await page.getByLabel('本机端口').fill('65536');
     await expect(page.getByRole('button', { name: '保存并连接' })).toBeDisabled();
     await page.getByLabel('本机端口').fill('4100');
+    await expect(password).toHaveAttribute('placeholder', '未设密码可留空');
+    await expect(page.getByRole('button', { name: '不用默认密码' })).toHaveCount(0);
     await page.getByLabel('用户名', { exact: true }).fill('fixture');
-    await page.getByLabel('服务密码', { exact: true }).fill('local-test-only');
+    await password.fill('local-test-only');
     expect(await save('保存并连接')).toEqual({
       port: 4100,
       username: 'fixture',
@@ -37,7 +45,7 @@ test('设置可以关闭随本机服务启动，运行环境可切回托管，�
       hasPassword: true,
     });
     await page.reload();
-    await expect(page.getByLabel('服务密码', { exact: true })).toHaveValue('');
+    await expect(password).toHaveValue('');
     await page.getByRole('button', { name: '清除已存密码' }).click();
     expect(await save('保存并连接')).toMatchObject({ hasPassword: false });
     await page.getByRole('button', { name: '由 AW 启动' }).click();
