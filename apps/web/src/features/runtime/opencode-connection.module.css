@@ -1,0 +1,37 @@
+.form,
+.fields {
+  display: grid;
+  min-width: 0;
+  gap: var(--s-4);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+:global(details.adv) > .form {
+  margin: var(--s-2) 0 var(--s-4);
+}
+
+.fields :global(.seg) {
+  align-self: flex-start;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.address {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.7fr) minmax(7rem, 1fr) minmax(12rem, 1.6fr);
+  align-items: end;
+  gap: var(--s-3);
+}
+
+.address input {
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .address {
+    grid-template-columns: 1fr;
+  }
+}

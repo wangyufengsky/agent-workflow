@@ -158,11 +158,21 @@ app.setAboutPanelOptions({
   copyright: `${APP_LICENSE} · ${APP_SOURCE_URL}`,
 });
 
+// 多个 OpenCode 目录几乎同时初始化时，只能由一个桌面进程打开同一份用户数据。
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+
 app.whenReady().then(async () => {
+  if (!primary) return;
   const launchFile = join(app.getPath('userData'), LAUNCH_FILE);
   const launch = readLaunchPreferences(launchFile, nativeTheme.shouldUseDarkColors);
   const apiToken = randomBytes(32).toString('hex');
   const window = createWindow(apiToken, launch);
+  app.on('second-instance', () => {
+    if (window.win.isDestroyed()) return;
+    if (window.win.isMinimized()) window.win.restore();
+    window.win.focus();
+  });
   // Sent whenever the renderer applies a theme: the window buttons change with it.
   ipcMain.on('aw:launch-preferences', (_e, preferences: unknown) => {
     const applied = writeLaunchPreferences(launchFile, preferences);

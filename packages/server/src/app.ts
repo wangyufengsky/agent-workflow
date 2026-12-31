@@ -27,6 +27,7 @@ import {
   type ModelEffort,
   modelEfforts,
   OPENCODE_ASSISTANT_AGENT,
+  OpencodeIssue,
   RuntimeStatus,
   ServerEventType,
 } from '@aw/shared';
@@ -109,6 +110,7 @@ import {
   createContextCompactions,
   createContextInspector,
   createContextToolMeter,
+  createLocalPlugin,
   createOpencodeRuntime,
   createRuntimeClient,
   createSessionDispatcher,
@@ -131,7 +133,7 @@ import { createRolesModule, type RolesService } from './modules/roles/index.ts';
 import { createScheduler } from './modules/scheduler/index.ts';
 import { createSchedulesModule, type SchedulesService } from './modules/schedules/index.ts';
 import { createSearchModule, type SearchService } from './modules/search/index.ts';
-import { createSettingsModule } from './modules/settings/index.ts';
+import { createOpencodePreferences, createSettingsModule } from './modules/settings/index.ts';
 import { createSkillsModule } from './modules/skills/index.ts';
 import { createSshModule, type SshService } from './modules/ssh/index.ts';
 import { createStartupEnvironmentModule, type StartupEnvironmentService } from './modules/startup-environment/index.ts';
@@ -317,49 +319,82 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
   const assistantMcpToken = randomBytes(32).toString('hex');
   let apiPort: number | undefined;
   let waitingForHeaderUnlock = false;
+  const preferences = createOpencodePreferences(database.db, clock, credentials.service);
+  const prepareOpencode = async (version: string) => {
+    if (apiPort === undefined) throw new Error('opencode started before the API listens');
+    const api = `http://127.0.0.1:${apiPort}`;
+    const offline = settings.service.get('network.offline');
+    let headers: Record<string, string>;
+    try {
+      headers = await startupEnvironment.headers.values();
+      waitingForHeaderUnlock = false;
+    } catch (error) {
+      waitingForHeaderUnlock = error instanceof AppError && error.code === ErrorCode.CredentialLocked;
+      throw error;
+    }
+    const hasHeaders = Object.keys(headers).length > 0;
+    const managedMcp = await mcpServers.service.opencodeEntries();
+    const mcpTimeoutMs = Math.max(
+      MCP_TOOL_TIMEOUT_MS,
+      settings.service.get('attempt.timeoutMinutes') * 60_000,
+      settings.service.get('ai.imageAnalysisTimeoutSeconds') * 1000 + 30_000,
+    );
+    const input = {
+      runtimeVersion: version,
+      mcpUrl: `${api}${MCP_EXEC_PATH}`,
+      mcpToken,
+      assistantMcpUrl: `${api}${MCP_ASSISTANT_PATH}`,
+      assistantMcpToken,
+      mcpTimeoutMs,
+      managedMcp,
+      pluginFile: config.opencodePluginFile,
+      skillsDir: config.skillsDir,
+      prompts,
+      shell: undefined,
+      offline,
+    };
+    return { input, headers, hasHeaders };
+  };
+  const home = host.homeDir(deps.env ?? process.env);
+  const local =
+    deps.opencode === undefined &&
+    (config.nodeEnv !== 'test' || config.desktop) &&
+    env.AW_OPENCODE_MANAGED_ONLY !== '1' &&
+    home
+      ? {
+          preferences,
+          directory: join(config.dataDir, 'opencode-bridge'),
+          prepare: prepareOpencode,
+          plugin: createLocalPlugin({
+            config,
+            home,
+            prompts,
+            log,
+            contextEnabled: () => settings.service.get('ai.contextEngine'),
+            managedNames: () =>
+              mcpServers.service
+                .list()
+                .filter((server) => server.enabled)
+                .map((server) => server.name),
+          }),
+        }
+      : undefined;
   const runtime = createOpencodeRuntime({
     env,
+    ...(local && { local }),
     binaryPath: () => settings.service.get('opencode.binaryPath'),
     launchEnv: async (version) => {
-      if (apiPort === undefined) throw new Error('opencode started before the API listens');
-      const api = `http://127.0.0.1:${apiPort}`;
-      const shell = await locateOpencodeShell(env);
-      const offline = settings.service.get('network.offline');
-      let headers: Record<string, string>;
-      try {
-        headers = await startupEnvironment.headers.values();
-        waitingForHeaderUnlock = false;
-      } catch (error) {
-        waitingForHeaderUnlock = error instanceof AppError && error.code === ErrorCode.CredentialLocked;
-        throw error;
-      }
-      const hasHeaders = Object.keys(headers).length > 0;
-      const managedMcp = await mcpServers.service.opencodeEntries();
-      const mcpTimeoutMs = Math.max(
-        MCP_TOOL_TIMEOUT_MS,
-        settings.service.get('attempt.timeoutMinutes') * 60_000,
-        settings.service.get('ai.imageAnalysisTimeoutSeconds') * 1000 + 30_000,
-      );
+      const { input, headers, hasHeaders } = await prepareOpencode(version);
       const launchEnv = opencodeLaunchEnv({
-        runtimeVersion: version,
+        ...input,
+        shell: await locateOpencodeShell(env),
         readHeaderInput: hasHeaders,
-        mcpUrl: `${api}${MCP_EXEC_PATH}`,
-        mcpToken,
-        assistantMcpUrl: `${api}${MCP_ASSISTANT_PATH}`,
-        assistantMcpToken,
-        mcpTimeoutMs,
-        managedMcp,
-        pluginFile: config.opencodePluginFile,
-        skillsDir: config.skillsDir,
-        prompts,
-        shell,
-        offline,
       });
       // opencode's grep, glob and skill tools run rg, downloading it when missing: not on intranet machines (D213).
       const ripgrep = config.ripgrepDir === undefined ? {} : host.pathAppending(env, config.ripgrepDir);
       return {
         env: { ...launchEnv, ...ripgrep },
-        offline,
+        offline: input.offline,
         ...(hasHeaders ? { headerInput: JSON.stringify(headers) } : {}),
       };
     },
@@ -401,7 +436,13 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     if (hosting) await runtime.startIfDown();
   };
   credentials.service.onUnlock(async () => {
-    if (waitingForHeaderUnlock) await startHostedRuntime();
+    if (!hosting) return;
+    const current = await runtime.snapshot();
+    if (
+      waitingForHeaderUnlock ||
+      (current.status === RuntimeStatus.Crashed && current.issue === OpencodeIssue.Credentials)
+    )
+      await startHostedRuntime();
   });
   const ssh = createSshModule({
     files: (): import('./modules/ssh/index.ts').SshFileAccess => assistant.service.sshFiles,
@@ -449,6 +490,10 @@ export async function buildApp(config: AppConfig, deps: AppDeps = {}): Promise<A
     credentials: credentials.service,
     // 初始化项目的模型目录也会执行本地插件。环境检查与对话使用同一份项目授权。
     projects: { list: () => assistant.service.development.modelProjects() },
+    preferences,
+    configure: async (reconnect) => {
+      if (hosting) await runtime.configure(reconnect);
+    },
     startRuntime: startHostedRuntime,
   });
   // Built-in roles and workflows of this app version are written on every start (13).

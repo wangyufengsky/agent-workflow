@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import {
   AssistantToolName,
   AssistantTurnStatus,
@@ -20,9 +19,10 @@ import {
 import { historySize, IMAGE_TOKEN_ESTIMATE } from '@aw/shared/context';
 import { expect, it, onTestFinished } from 'vitest';
 import { z } from 'zod';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { compactionProvider } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { createChromiumHost } from './host.chromium.ts';
 
 const name = AssistantToolName.ScreenshotBrowser;
@@ -51,15 +51,7 @@ it('@opencode 主会话经 app_call 截图，下一次视觉请求收到原图�
   onTestFinished(() => host.close());
   const shots: { tabId: string; data: string }[] = [];
   const env = await provider.start({ vision: true });
-  const t = await createTestApp({
-    realOpencode: true,
-    env: {
-      ...env,
-      HOME: env.OPENCODE_TEST_HOME,
-      OPENCODE_DISABLE_AUTOUPDATE: '1',
-      npm_config_cache: join(env.OPENCODE_TEST_HOME, '.npm'),
-      npm_config_offline: 'true',
-    },
+  const t = await createScriptedApp(env.OPENCODE_CONFIG, {
     routes: (server) => {
       server.get('/evidence', (_, reply) =>
         reply
@@ -81,7 +73,6 @@ it('@opencode 主会话经 app_call 截图，下一次视觉请求收到原图�
     },
   });
   onTestFinished(() => t.close());
-  await t.app.start(t.port);
   expect((await t.call(getRuntimeOp, {})).body).toMatchObject({
     status: RuntimeStatus.Ready,
     version: OPENCODE_VERSION,

@@ -14,6 +14,8 @@ const envSchema = z.object({
   AW_DESIGN_SITE_ASSETS_DIR: z.string().min(1).optional(),
   AW_PROMPTS_DIR: z.string().min(1).optional(),
   AW_OPENCODE_PLUGIN_FILE: z.string().min(1).optional(),
+  AW_DESKTOP_EXECUTABLE: z.string().min(1).optional(),
+  AW_DESKTOP_ENTRY: z.string().optional(),
   AW_SKILLS_DIR: z.string().min(1).optional(),
   /** The installer's ripgrep, packaged only (D213). */
   AW_RIPGREP_DIR: z.string().min(1).optional(),
@@ -36,6 +38,8 @@ export type AppConfig = {
   designSiteCopyFile: string;
   /** `agent-workflow-bridge.js`, loaded by opencode as a plugin (12 §3). */
   opencodePluginFile: string;
+  /** 桌面主进程给出本次安装的启动入口，后端自身是 utilityProcess。 */
+  desktop?: { executable: string; args: string[] };
   /** The app's own skills, given to opencode as `skills.paths` (41, D206). */
   skillsDir: string;
   /** The bundled ripgrep, added to opencode's PATH (D213); absent when running from source. */
@@ -81,6 +85,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
         ? SOURCE_DESIGN_SITE_COPY_FILE
         : path.resolve(e.AW_DESIGN_SITE_COPY_FILE),
     promptsDir: e.AW_PROMPTS_DIR === undefined ? SOURCE_PROMPTS_DIR : path.resolve(e.AW_PROMPTS_DIR),
+    ...(e.AW_DESKTOP_EXECUTABLE
+      ? {
+          desktop: {
+            executable: e.AW_DESKTOP_EXECUTABLE,
+            // 自定义用户目录的实例必须回到自己的设置、凭据和单实例锁。
+            args: [
+              ...(e.AW_DESKTOP_ENTRY ? [e.AW_DESKTOP_ENTRY] : []),
+              `--user-data-dir=${path.resolve(e.AW_DATA_DIR)}`,
+            ],
+          },
+        }
+      : {}),
     opencodePluginFile:
       e.AW_OPENCODE_PLUGIN_FILE === undefined ? SOURCE_PLUGIN_FILE : path.resolve(e.AW_OPENCODE_PLUGIN_FILE),
     skillsDir: e.AW_SKILLS_DIR === undefined ? SOURCE_SKILLS_DIR : path.resolve(e.AW_SKILLS_DIR),

@@ -137,3 +137,51 @@ it('Recall 仅返回指定消息下已完成、无附件的工具文本', async 
   expect(await read('prt_ok')).toBe('evidence');
   for (const id of ['prt_text', 'prt_attachment', 'prt_failed']) expect(await read(id)).toBeUndefined();
 });
+
+it('复用服务时离线策略只作用于 AW 的模型清单、请求与会话权限', async () => {
+  const providers = ['opencode', 'opencode-go', 'intranet'].map((id) => ({
+    id,
+    models: {
+      m: {
+        id: 'm',
+        name: 'fixture',
+        limit: { context: 16000, output: 512 },
+        capabilities: { input: { image: false } },
+      },
+    },
+  }));
+  const permissions: unknown[] = [];
+  const runtime = {
+    onEvent: () => () => undefined,
+    onLost: () => () => undefined,
+    external: { offline: true, prepare: async () => {} },
+    sdk: () => ({
+      config: {
+        providers: async () => ({ data: { providers } }),
+        get: async () => ({ data: { model: 'opencode/m' } }),
+      },
+      session: {
+        create: async ({ permission }: { permission: unknown }) => {
+          permissions.push(permission);
+          return { data: { id: 'ses_1' } };
+        },
+        update: async ({ permission }: { permission: unknown }) => {
+          permissions.push(permission);
+          return { data: {} };
+        },
+      },
+    }),
+  } as unknown as OpencodeRuntime;
+  const client = createRuntimeClient(runtime, pino({ level: 'silent' }));
+  const catalog = await client.listModels();
+  expect(catalog.available.map((m) => m.providerId)).toEqual(['intranet']);
+  expect(catalog.defaultModel).toBeUndefined();
+  const directory = '/repo';
+  const sessionId = await client.createSession({ directory, agent: 'aw-assistant', title: 'test', permission: [] });
+  await client.setPermissions({ directory, sessionId, permission: [] });
+  expect(permissions).toEqual(Array(2).fill([{ permission: 'websearch', pattern: '*', action: 'deny' }]));
+  await expect(
+    client.promptDocument({ sessionId, directory, text: 'test', model: { providerId: 'opencode-go', modelId: 'm' } }),
+  ).rejects.toMatchObject({ code: ErrorCode.AssistantModelUnavailable });
+  expect(providers.map((p) => p.id)).toEqual(['opencode', 'opencode-go', 'intranet']);
+});

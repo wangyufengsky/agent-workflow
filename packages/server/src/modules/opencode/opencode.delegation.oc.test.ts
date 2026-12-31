@@ -29,9 +29,10 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { testCipher } from '../../../test/helpers/cipher.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 import { ToolCallStatus } from './opencode.events.ts';
 
@@ -156,6 +157,7 @@ beforeEach(async () => {
   await writeFile(
     config,
     JSON.stringify({
+      enabled_providers: ['aw-scripted'],
       provider: {
         'aw-scripted': {
           npm: '@ai-sdk/openai-compatible',
@@ -166,19 +168,7 @@ beforeEach(async () => {
       },
     }),
   );
-  t = await createTestApp({
-    realOpencode: true,
-    cipher: testCipher,
-    env: {
-      ...process.env,
-      OPENCODE_CONFIG: config,
-      OPENCODE_TEST_HOME: dir,
-      OPENCODE_DB: join(dir, 'opencode.db'),
-      OPENCODE_DISABLE_MODELS_FETCH: '1',
-      ...Object.fromEntries(['DATA', 'CONFIG', 'STATE', 'CACHE'].map((key) => [`XDG_${key}_HOME`, join(dir, key)])),
-    },
-  });
-  await t.app.start(t.port);
+  t = await createScriptedApp(config, { cipher: testCipher });
   const added = await addProject(t, { files: { [filePath]: initial + '\n' } });
   const { project } = added;
   repo = added.repo;

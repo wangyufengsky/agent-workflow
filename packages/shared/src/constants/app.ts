@@ -82,6 +82,8 @@ export const OPENCODE_IMAGE_AGENT = 'aw-image-reader';
 export const OPENCODE_COMPANION_AGENT = 'aw-companion';
 export const COMPANION_WHISPER_TIMEOUT_MS = 60_000;
 export const COMPANION_WHISPER_MAX_CHARS = 120;
+/** OpenCode 用同样的规则生成 MCP 工具名，权限通配符必须匹配规范化后的名称。 */
+export const opencodeToolName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '_');
 export const MCP_SERVER_NAME = 'agent-workflow';
 export const MCP_ASSISTANT_SERVER_NAME = 'agent-workflow-app';
 export const TASK_KEY_PREFIX = 'T-';

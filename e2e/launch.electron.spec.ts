@@ -25,7 +25,12 @@ async function launch(userDataDir: string, env?: Record<string, string>) {
   return await electron.launch({
     ...(env === undefined ? {} : { env }),
     ...(executablePath === undefined ? {} : { executablePath }),
-    args: [...(executablePath === undefined ? ['apps/desktop'] : []), `--user-data-dir=${userDataDir}`],
+    // 打包版会在 Playwright 加载脚本前初始化钥匙串。临时 HOME 不应弹出用户的登录授权框。
+    args: [
+      ...(executablePath === undefined ? ['apps/desktop'] : []),
+      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+      `--user-data-dir=${userDataDir}`,
+    ],
   });
 }
 

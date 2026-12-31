@@ -1,6 +1,9 @@
 import { devPorts } from '@aw/shared';
 import { defineConfig } from '@playwright/test';
 
+// Electron 走临时用户数据，不能在开发者的 OpenCode 目录安装插件或连接其现有服务。
+process.env.AW_OPENCODE_MANAGED_ONLY = '1';
+
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: true,

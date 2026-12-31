@@ -159,7 +159,7 @@ test('设置独立保存多个模型请求头，重开后可以编辑、保留�
     await second.getByLabel('作为密钥保存').check();
     await second.getByLabel('请求头值').fill('demo-local-only');
     await save.click();
-    await expect(headers.getByRole('status')).toContainText('下次启动 OpenCode 时生效');
+    await expect(headers.getByRole('status')).toContainText('下次启动或重新连接 OpenCode 时生效');
     await page.reload();
     await page
       .locator('summary')

@@ -25,8 +25,9 @@ import {
 } from '@aw/shared';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 const wire = z.object({
@@ -142,18 +143,7 @@ beforeAll(async () => {
       },
     }),
   );
-  t = await createTestApp({
-    realOpencode: true,
-    env: {
-      ...process.env,
-      OPENCODE_CONFIG: config,
-      OPENCODE_TEST_HOME: home,
-      OPENCODE_DISABLE_MODELS_FETCH: '1',
-      OPENCODE_DB: join(home, 'opencode.db'),
-      ...Object.fromEntries(['DATA', 'CONFIG', 'STATE', 'CACHE'].map((key) => [`XDG_${key}_HOME`, join(home, key)])),
-    },
-  });
-  await t.app.start(t.port);
+  t = await createScriptedApp(config);
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1, 'ai.defaultModel': 'fixture/wide' });
   const role = t.app.services.roles.getByKey(CONTEXT_MANAGER_ROLE_KEY);
   expect((await t.call(updateRoleOp, { id: role.id, model: 'fixture/manager' })).status).toBe(200);
@@ -377,28 +367,39 @@ it('@opencode 手动压缩后，保留轮的旧账单失效，工具步骤的新
   });
 });
 
-it('@opencode 服务商实际拒绝输入后在原会话交接一次，重发不再带超长请求', async () => {
-  const start = requests.length;
-  const {
-    body: { id },
-  } = await t.call(createConversationOp, {
-    modelPreference: { model: 'fixture/overflow', variant: null },
-  });
-  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 30000);
-  await t.call(sendAssistantMessageOp, {
-    id,
-    text: `${constraint}\n${archive}`,
-    context: { page: 'home', params: {} },
-  });
-  const result = (await idle).usage.latest;
-  const sequence = requests.slice(start);
-  expect(sequence.map((r) => r.model)).toEqual(['overflow', 'manager', 'overflow']);
-  expect(result?.status, JSON.stringify(result)).toBe(AssistantTurnStatus.Completed);
-  const sent = JSON.stringify(sequence.at(-1)?.messages);
-  expect(sent).toContain(constraint);
-  expect(sent).not.toContain(archive);
-  expect((await t.call(listCompactionsOp, { id })).body.items).toHaveLength(1);
-}, 60000);
+it.each(['助手', '共享项目'])(
+  '@opencode 服务商实际拒绝输入后在原会话交接一次，重发不再带超长请求（%s）',
+  async (scope) => {
+    const start = requests.length;
+    const modelPreference = { model: 'fixture/overflow', variant: null };
+    const {
+      body: { id },
+    } =
+      scope === '助手'
+        ? await t.call(createConversationOp, { modelPreference })
+        : await t.call(openDevelopmentConversationOp, {
+            projectId: (await addProject(t)).project.id,
+            kind: 'direct',
+            agentId: DevelopmentRole.Build,
+            modelPreference,
+          });
+    const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy, 30000);
+    await t.call(sendAssistantMessageOp, {
+      id,
+      text: `${constraint}\n${archive}`,
+      context: { page: 'home', params: {} },
+    });
+    const result = (await idle).usage.latest;
+    const sequence = requests.slice(start);
+    expect(sequence.map((r) => r.model)).toEqual(['overflow', 'manager', 'overflow']);
+    expect(result?.status, JSON.stringify(result)).toBe(AssistantTurnStatus.Completed);
+    const sent = JSON.stringify(sequence.at(-1)?.messages);
+    expect(sent).toContain(constraint);
+    expect(sent).not.toContain(archive);
+    expect((await t.call(listCompactionsOp, { id })).body.items).toHaveLength(1);
+  },
+  60000,
+);
 
 it('@opencode 两轮 FTS5 召回仅变动消息尾部，真实请求的前缀、账单和切换归因保持对应', async () => {
   const { project } = await addProject(t);

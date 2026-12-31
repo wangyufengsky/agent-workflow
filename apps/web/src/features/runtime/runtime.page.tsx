@@ -8,12 +8,13 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { Panel } from '../../components/panel.tsx';
 import { StatusBadge } from '../../components/status-badge.tsx';
 import { COMMON_COPY, formatDateTimeSeconds } from '../../copy/common.ts';
-import { RUNTIME_COPY as C, RUNTIME_STATUS_LABEL } from '../../copy/runtime.ts';
+import { RUNTIME_COPY as C, CONNECTION_COPY, runtimeLabel } from '../../copy/runtime.ts';
 import { AttemptView } from '../attempts/attempt-view.tsx';
 import { CopyCommand } from '../onboarding/copy-command.tsx';
 import { environmentQuery } from '../onboarding/environment.queries.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { DebugAttemptForm } from './debug-attempt-form.tsx';
+import { OpencodeConnectionForm } from './opencode-connection.tsx';
 import styles from './runtime.module.css';
 import { runtimeLogsQuery, runtimeQuery, useRestartRuntime } from './runtime.queries.ts';
 import { StoragePanel } from './storage-panel.tsx';
@@ -67,6 +68,7 @@ function RuntimePanel() {
   if (runtime.isPending) return <p className="hint">{COMMON_COPY.loading}</p>;
   if (runtime.isError) return <ErrorState error={runtime.error} onRetry={() => void runtime.refetch()} />;
   const r = runtime.data;
+  const external = r.status !== RuntimeStatus.NotInstalled && r.external;
   const hostable = r.status !== RuntimeStatus.NotInstalled && r.status !== RuntimeStatus.VersionMismatch;
   const canRestart =
     r.status === RuntimeStatus.Ready || r.status === RuntimeStatus.Crashed || r.status === RuntimeStatus.Stopped;
@@ -75,7 +77,7 @@ function RuntimePanel() {
       title={C.opencode}
       actions={
         <span className="row">
-          <StatusBadge tone={STATUS_TONE.runtime[r.status]} label={RUNTIME_STATUS_LABEL[r.status]} />
+          <StatusBadge tone={STATUS_TONE.runtime[r.status]} label={runtimeLabel(r)} />
           <Link to={ROUTES.environment}>{C.openOnboarding}</Link>
         </span>
       }
@@ -83,23 +85,31 @@ function RuntimePanel() {
         hostable ? (
           <span className="row">
             <Button icon="refresh" pending={restart.isPending} disabled={!canRestart} onClick={() => restart.mutate()}>
-              {r.status === RuntimeStatus.Ready ? C.restart : C.start}
+              {external ? C.reconnect : r.status === RuntimeStatus.Ready ? C.restart : C.start}
             </Button>
             <span className="hint">
-              {r.status === RuntimeStatus.Ready
-                ? C.restartHint
-                : r.status === RuntimeStatus.Starting
-                  ? C.startingHint
-                  : C.startHint}
+              {external
+                ? C.reconnectHint
+                : r.status === RuntimeStatus.Ready
+                  ? C.restartHint
+                  : r.status === RuntimeStatus.Starting
+                    ? C.startingHint
+                    : C.startHint}
             </span>
           </span>
         ) : (
-          <span className="hint">{C.notHostable}</span>
+          <span className="hint">{external ? C.externalMismatch : C.notHostable}</span>
         )
       }
     >
       <dl className="kv" data-testid="runtime-details">
-        {r.status !== RuntimeStatus.NotInstalled && (
+        {hostable && (
+          <>
+            <dt>{C.source}</dt>
+            <dd>{external ? C.external : C.managed}</dd>
+          </>
+        )}
+        {r.status !== RuntimeStatus.NotInstalled && r.version !== '' && (
           <>
             <dt>{C.version}</dt>
             <dd className="mono">{r.version}</dd>
@@ -107,9 +117,9 @@ function RuntimePanel() {
         )}
         <dt>{C.supportedVersions}</dt>
         <dd className="mono">{OPENCODE_SUPPORTED_RANGE}</dd>
-        {r.path !== undefined && (
+        {r.path !== undefined && (!external || r.status !== RuntimeStatus.Ready) && (
           <>
-            <dt>{C.path}</dt>
+            <dt>{external ? C.url : C.path}</dt>
             <dd className="mono">{r.path}</dd>
           </>
         )}
@@ -117,7 +127,7 @@ function RuntimePanel() {
           <>
             <dt>{C.url}</dt>
             <dd className="mono">{r.url}</dd>
-            <dt>{C.startedAt}</dt>
+            <dt>{external ? C.connectedAt : C.startedAt}</dt>
             <dd>{formatDateTimeSeconds(r.startedAt)}</dd>
           </>
         )}
@@ -177,6 +187,8 @@ function ModelsPanel() {
 /** Runtime page (14 §1): the hosted opencode, its models, logs, storage (37) and, in development builds, the debug entry. */
 export function RuntimePage() {
   const { attempt } = route.useSearch();
+  const current = useQuery(runtimeQuery).data;
+  const external = current?.status !== RuntimeStatus.NotInstalled && current?.external;
   const navigate = route.useNavigate();
   return (
     <div className="page narrow">
@@ -188,8 +200,11 @@ export function RuntimePage() {
       </div>
       <div className="stack">
         <RuntimePanel />
+        <Panel title={CONNECTION_COPY.title}>
+          <OpencodeConnectionForm />
+        </Panel>
         <ModelsPanel />
-        <LogsPanel />
+        {!external && <LogsPanel />}
         <StoragePanel />
         {import.meta.env.DEV && (
           <>

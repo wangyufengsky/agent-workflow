@@ -325,12 +325,14 @@ import {
   getEnvironmentOp,
   getHealthOp,
   getModelSlotsOp,
+  getOpencodeConnectionOp,
   getRuntimeLogsOp,
   getRuntimeOp,
   getStorageOp,
   listMcpToolsOp,
   recheckEnvironmentOp,
   restartRuntimeOp,
+  setOpencodeConnectionOp,
 } from './system.ts';
 import {
   acceptNodeOp,
@@ -508,6 +510,8 @@ export const OPERATION_CONTRACTS: readonly OperationContract[] = [
   changeMasterPasswordOp,
   resetMasterPasswordOp,
   getRuntimeOp,
+  getOpencodeConnectionOp,
+  setOpencodeConnectionOp,
   getModelSlotsOp,
   restartRuntimeOp,
   getRuntimeLogsOp,

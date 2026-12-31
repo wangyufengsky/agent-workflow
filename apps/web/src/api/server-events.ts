@@ -80,6 +80,7 @@ async function applyEvent(qc: QueryClient, event: ServerEvent): Promise<void> {
       // Whether models are available, and which MCP servers are connected, depends on the runtime.
       await Promise.all([
         refreshServerQueries(qc, queryKeys.environment),
+        qc.invalidateQueries({ queryKey: queryKeys.opencodeConnection }),
         qc.invalidateQueries({ queryKey: queryKeys.externalMcp }),
       ]);
       return;

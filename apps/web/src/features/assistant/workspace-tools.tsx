@@ -251,8 +251,14 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
               ))}
               {failed && <ErrorState error={change.error} message={message} />}
               <div className={s.row}>
-                {action(connected ? 'disconnect' : 'connect')}
-                {action('reconnect')}
+                {server.hostControlled ? (
+                  <span>{C.hostControlled}</span>
+                ) : (
+                  <>
+                    {action(connected ? 'disconnect' : 'connect')}
+                    {action('reconnect')}
+                  </>
+                )}
                 {connected && action('inspect')}
               </div>
               {!(failed && listFailed) && server.tools?.length === 0 && <span>{C.noTools}</span>}

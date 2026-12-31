@@ -110,13 +110,15 @@ export const taskStatusSchema = z.enum(TASK_STATUSES);
 | 枚举 | 值 |
 | --- | --- |
 | `RuntimeStatus` | `not_installed` · `version_mismatch` · `stopped` · `starting` · `ready` · `crashed` |
+| `OpencodeMode` | `auto` 优先复用 · `external` 仅复用 · `managed` 由 AW 启动 |
+| `OpencodeIssue` | `offline` 端口未监听 · `unauthorized` 认证失败 · `credentials` 凭据不可用 · `invalid_server` 无效服务 · `plugin_install` 安装失败 · `plugin_missing` 当前目录未加载匹配版本 · `conflict` 名称或文件冲突 · `disconnected` 事件流断开 · `integration` 工具接入失败 |
 | `CacheMissReason` | `first_turn`（首次观测）· `model_changed`（切换模型）· `system_changed`（系统提示变化，含角色切换）· `tools_changed`（工具定义变化）· `compacted`（压缩后首次请求）· `stable`（前缀稳定） |
 | `StorageKind` | `database` · `logs` · `transcripts` · `worktrees` · `assistant` · `attachments` · `other`（37 §2） |
 | `StorageCleanTarget` | `logs` · `transcripts`（37 §3） |
 | `Platform` | `darwin` · `win32` · `linux`（运行应用的操作系统，17 §1） |
 | `DbType` | `mysql` · `postgresql` · `opengauss`（openGauss / GaussDB）· `sqlserver` · `goldendb`（MySQL 协议）· `clickhouse` · `oracle`（24） |
 | `DbTlsMode` | `off`（不加密）· `verify`（加密并校验证书链与主机名；Node 数据库驱动信任列表同 D164，ClickHouse / Oracle JDBC 桥接使用 Java 运行时 truststore）· `no_verify`（加密但不校验证书）（D166，24 §2） |
-| `CredentialKind` | `git_token` · `db_password` · `startup_environment` · `opencode_header` |
+| `CredentialKind` | `git_token` · `db_password` · `startup_environment` · `opencode_header` · `opencode_server` · `external_mcp_secret` · `ssh_secret` |
 | `CredentialSeal` | `system` · `master_password` · `discarded` | 凭据由什么加密（D167）：系统密钥服务、主密码；`discarded` 为主密码重置后已清除、需要重新填写 |
 | `MasterPasswordState` | `none` · `locked` · `unlocked` | 主密码（D167）：没设置、设置了但本次启动还没输入、已解锁 |
 | `TranscriptEntryKind` | `user_message` · `text` · `reasoning` · `tool_call` · `tool_result` · `file_edit` · `permission` · `system` · `error` · `confirmation` · `attachment` · `entity_ref` · `chart` · `permission_reply`（后五种仅助手对话，10 §3；`chart` 见 35 §4）；`design_read` 为知识问答成功读取设计章节的服务端凭证（18 §6） |
@@ -549,7 +551,7 @@ class AppError extends Error {
 | `ATTEMPT_TIMEOUT` | — | 超过 `attempt.timeoutMinutes` |
 | `ATTEMPT_SESSION_ERROR` | — | opencode `session.error`；`message` 为「错误类名: 模型服务的原话」（外部原文，界面直接显示，D163），`details` 为原始错误。模型服务连不上、5xx、限流时 opencode 只重试、不报错，尝试等待而不是失败 |
 | `OPENCODE_NOT_READY` | 503 | 运行时不是 `ready` |
-| `OPENCODE_REQUEST_FAILED` | 502 | 调 opencode API 失败 |
+| `OPENCODE_REQUEST_FAILED` | 502 | 调用 OpenCode 失败。工作目录的桥接准备失败时，`details.operation` 为 `bridge.prepare`，已知原因由 `details.issue`（`OpencodeIssue`）给出。 |
 | `PERMISSION_REQUEST_EXPIRED` | 409 | opencode 明确返回该权限请求不存在；移除对应残留卡片，不视为已批准 |
 | **MCP 专用** | | |
 | `MCP_ATTEMPT_UNRESOLVED` | — | 无法从调用解析到活动尝试 |

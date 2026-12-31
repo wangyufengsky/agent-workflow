@@ -46,7 +46,9 @@ Electron `app.getPath('userData')`，目录名为产品名：
 
 ### 3.2 opencode 二进制查找（`opencode.binary.ts` + `platform.ts`）
 
-查找顺序不变：设置项 `opencode.binaryPath` → PATH → 安装脚本的默认目录。平台差异：
+桌面在 macOS 和 Linux 读取 `HOME`，在 Windows 读取 `USERPROFILE`，安装用户级 `.opencode/plugins/agent-workflow.js`。本机服务地址固定为回环 IPv4，禁止由工作目录指定桌面启动命令。打包版记录 Electron 可执行文件，Linux AppImage 记录外层文件路径，源码运行时附带应用入口。Unix 管道位于仅当前用户可访问的临时目录，Windows 使用每次连接随机生成的命名管道。跟随关闭或仅托管时不会自动启动桌面。
+
+选择托管后依次查找 `opencode.binaryPath`、PATH 和安装脚本的默认目录。各平台路径如下。
 
 | | 文件名 | 安装脚本目录 | 主目录来源 |
 | --- | --- | --- | --- |

@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type ReactNode, useState } from 'react';
 import { ApiError, callOperation } from '../api/client.ts';
 import { COMMON_COPY } from '../copy/common.ts';
-import { CLICKHOUSE_ERROR_COPY, DELIVERY_STOPPED_COPY, ERROR_COPY, ORACLE_ERROR_COPY } from '../copy/errors.ts';
+import { CLICKHOUSE_ERROR_COPY, DELIVERY_STOPPED_COPY, errorMessage, ORACLE_ERROR_COPY } from '../copy/errors.ts';
 import { ONBOARDING_COPY } from '../copy/onboarding.ts';
 import { environmentQuery, useCredentialMutation } from '../features/onboarding/environment.queries.ts';
 import { Button } from './button.tsx';
@@ -51,7 +51,7 @@ export function ErrorState({
       (info?.code === ErrorCode.DbOracleDriverUnavailable
         ? ORACLE_ERROR_COPY[reason]
         : CLICKHOUSE_ERROR_COPY[reason])) ??
-    (info === undefined ? COMMON_COPY.backendUnreachable : ERROR_COPY[info.code]);
+    (info === undefined ? COMMON_COPY.backendUnreachable : errorMessage(info));
   const summary = error instanceof Error ? error.message : (info?.message ?? String(error));
   // The driver's own words (a database's error) are the cause the English message only names (08 DB_*).
   const driverMessage = info?.details?.driverMessage;

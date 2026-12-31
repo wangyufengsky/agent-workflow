@@ -24,7 +24,7 @@ import {
   updateSettingsOp,
 } from '@aw/shared';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createTestApp, type TestApp } from '../../../test/helpers/app.ts';
+import type { TestApp } from '../../../test/helpers/app.ts';
 import {
   chapter,
   compactionProvider,
@@ -35,6 +35,7 @@ import {
 } from '../../../test/helpers/compaction-provider.ts';
 import { waitForEvent } from '../../../test/helpers/events.ts';
 import { createTestRepo } from '../../../test/helpers/git.ts';
+import { createScriptedApp } from '../../../test/helpers/local-opencode.ts';
 import { addProject } from '../../../test/helpers/tasks.ts';
 
 const archive = '归档证据'.repeat(2250);
@@ -42,8 +43,7 @@ const provider = compactionProvider();
 const { requests, pendingNative } = provider;
 let t: TestApp;
 beforeAll(async () => {
-  t = await createTestApp({ realOpencode: true, env: await provider.start() });
-  await t.app.start(t.port);
+  t = await createScriptedApp((await provider.start()).OPENCODE_CONFIG);
   await t.call(updateSettingsOp, { 'scheduler.maxConcurrentAttempts': 1, 'ai.defaultModel': 'fixture/tight' });
   const role = t.app.services.roles.getByKey(CONTEXT_MANAGER_ROLE_KEY);
   expect((await t.call(updateRoleOp, { id: role.id, model: 'fixture/manager' })).status).toBe(200);

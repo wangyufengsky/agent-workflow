@@ -7,6 +7,8 @@ import {
   healthSchema,
   mcpToolInfoSchema,
   modelSlotsSchema,
+  opencodeConnectionInfoSchema,
+  opencodeConnectionInputSchema,
   runtimeLogsSchema,
   runtimeSchema,
   storageSchema,
@@ -50,10 +52,34 @@ export const recheckEnvironmentOp = defineOperationContract({
   credentialFields: [],
 });
 
+export const getOpencodeConnectionOp = defineOperationContract({
+  id: 'system.getOpencodeConnection',
+  title: 'op.system.getOpencodeConnection',
+  description: 'Read local OpenCode connection settings without the password',
+  input: z.object({}),
+  output: opencodeConnectionInfoSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/system/opencode-connection' },
+  expose: { palette: false, assistant: false },
+  credentialFields: [],
+});
+
+export const setOpencodeConnectionOp = defineOperationContract({
+  id: 'system.setOpencodeConnection',
+  title: 'op.system.setOpencodeConnection',
+  description: 'Save the local OpenCode connection and reconnect if its target changed',
+  input: opencodeConnectionInputSchema,
+  output: opencodeConnectionInfoSchema,
+  risk: OperationRisk.Write,
+  http: { method: 'PUT', path: '/system/opencode-connection' },
+  expose: { palette: false, assistant: false },
+  credentialFields: ['password'],
+});
+
 export const getRuntimeOp = defineOperationContract({
   id: 'system.runtime',
   title: 'op.system.runtime',
-  description: 'State of the hosted opencode server',
+  description: 'State of the OpenCode connection',
   input: z.object({}),
   output: runtimeSchema,
   risk: OperationRisk.Read,
@@ -77,7 +103,7 @@ export const getModelSlotsOp = defineOperationContract({
 export const restartRuntimeOp = defineOperationContract({
   id: 'system.restartRuntime',
   title: 'op.system.restartRuntime',
-  description: 'Restart the hosted opencode server; running AI sessions are interrupted and can be retried',
+  description: 'Reconnect to OpenCode or restart the managed server, interrupting running AW turns',
   input: z.object({}),
   output: runtimeSchema,
   risk: OperationRisk.Write,

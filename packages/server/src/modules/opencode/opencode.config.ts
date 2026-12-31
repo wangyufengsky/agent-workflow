@@ -327,7 +327,7 @@ export function contextBasePrompt(prompts: Prompts, agent: string | undefined, e
  * opencode's own hosted providers (Zen and Go) are listed even without a login and need the internet. A provider left
  * without models is dropped; `disabled_providers` is not used because this array would replace the user's own (D168).
  */
-const OFFLINE_CONFIG = {
+export const OFFLINE_CONFIG = {
   provider: { opencode: { whitelist: [] }, 'opencode-go': { whitelist: [] } },
   // Its search services (Exa, Parallel) are on the internet.
   permission: { websearch: 'deny' },
@@ -350,57 +350,30 @@ const OFFLINE_ENV = {
  */
 const SKILL_ENV = { OPENCODE_DISABLE_EXTERNAL_SKILLS: '1' } as const;
 
-/** Injected as `OPENCODE_CONFIG_CONTENT` and merged by opencode with the user's own configuration (12 §2, S3). */
-export function buildOpencodeConfig(input: OpencodeConfigInput) {
-  const contextApi =
-    input.runtimeVersion === OPENCODE_VERSION ? new URL(`${OPENCODE_CONTEXT_PATH}/`, input.mcpUrl).href : undefined;
-  const agents = Object.values(SessionAgent).map((base) => [
-    OPENCODE_AGENT_NAME[base],
-    {
-      mode: 'primary',
-      description: `agent-workflow ${base}`,
-      prompt: input.prompts[AGENT_PROMPT[base]],
-      permission: {
-        ...AGENT_PERMISSION[base],
-        [`${MCP_TOOL_PREFIX}${McpToolName.BrowserSubmitReport}`]: 'deny',
-        skill: skillPermission(AGENT_SKILLS[base]),
-      },
-    },
-  ]);
-  const mcpTimeout = input.mcpTimeoutMs ?? MCP_TOOL_TIMEOUT_MS;
-  const remote = (url: string, token: string) => ({
-    type: 'remote',
-    url,
-    headers: { Authorization: `Bearer ${token}` },
-    oauth: false,
-    timeout: mcpTimeout,
-    enabled: true,
-  });
+/** 两种连接方式共用角色、命令和技能。只含内置资源，绝不混入运行时的密钥和用户配置。 */
+export function buildOpencodeProfile(input: Pick<OpencodeConfigInput, 'prompts' | 'skillsDir'>) {
+  const agents = Object.values(SessionAgent).map(
+    (base) =>
+      [
+        OPENCODE_AGENT_NAME[base],
+        {
+          mode: 'primary',
+          description: `agent-workflow ${base}`,
+          prompt: input.prompts[AGENT_PROMPT[base]],
+          permission: {
+            ...AGENT_PERMISSION[base],
+            [`${MCP_TOOL_PREFIX}${McpToolName.BrowserSubmitReport}`]: 'deny',
+            skill: skillPermission(AGENT_SKILLS[base]),
+          },
+        },
+      ] as const,
+  );
   return {
-    mcp: {
-      ...Object.fromEntries(Object.entries(input.managedMcp ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
-      [MCP_SERVER_NAME]: remote(input.mcpUrl, input.mcpToken),
-      [MCP_ASSISTANT_SERVER_NAME]: remote(input.assistantMcpUrl, input.assistantMcpToken),
-    },
     command: {
       'aw-explicit': { template: '$ARGUMENTS', description: 'Perform the command explicitly selected in the app' },
     },
-    plugin: [
-      [
-        pathToFileURL(input.pluginFile).href,
-        {
-          ...(input.readHeaderInput ? { readHeaderInput: true } : {}),
-          ...(contextApi ? { contextApi, contextToken: input.mcpToken } : {}),
-          editApi: new URL(`${OPENCODE_CONTEXT_PATH}/edits`, input.mcpUrl).href,
-          editToken: input.mcpToken,
-          buildAgent: DEVELOPMENT_AGENT_NAME[DevelopmentRole.Build],
-        },
-      ],
-    ],
     skills: { paths: [input.skillsDir] },
-    agent: {
-      ...Object.fromEntries(agents),
-      ...developmentAgents(input.prompts),
+    agent: Object.assign(Object.fromEntries(agents), developmentAgents(input.prompts), {
       [OPENCODE_FUNCTIONAL_TEST_AGENT]: {
         mode: 'primary',
         description: 'agent-workflow functional testing',
@@ -442,7 +415,41 @@ export function buildOpencodeConfig(input: OpencodeConfigInput) {
         prompt: input.prompts[PromptName.ProtocolAssistant],
         permission: { ...ASSISTANT_PERMISSION, skill: 'deny' },
       },
+    }),
+  };
+}
+
+export function bridgeOptions(input: OpencodeConfigInput) {
+  const contextApi =
+    input.runtimeVersion === OPENCODE_VERSION ? new URL(`${OPENCODE_CONTEXT_PATH}/`, input.mcpUrl).href : undefined;
+  return {
+    ...(input.readHeaderInput ? { readHeaderInput: true } : {}),
+    ...(contextApi ? { contextApi, contextToken: input.mcpToken } : {}),
+    editApi: new URL(`${OPENCODE_CONTEXT_PATH}/edits`, input.mcpUrl).href,
+    editToken: input.mcpToken,
+    buildAgent: DEVELOPMENT_AGENT_NAME[DevelopmentRole.Build],
+  };
+}
+
+/** Injected as `OPENCODE_CONFIG_CONTENT` and merged by opencode with the user's own configuration (12 §2, S3). */
+export function buildOpencodeConfig(input: OpencodeConfigInput) {
+  const mcpTimeout = input.mcpTimeoutMs ?? MCP_TOOL_TIMEOUT_MS;
+  const remote = (url: string, token: string) => ({
+    type: 'remote' as const,
+    url,
+    headers: { Authorization: `Bearer ${token}` },
+    oauth: false as const,
+    timeout: mcpTimeout,
+    enabled: true as const,
+  });
+  return {
+    mcp: {
+      ...Object.fromEntries(Object.entries(input.managedMcp ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+      [MCP_SERVER_NAME]: remote(input.mcpUrl, input.mcpToken),
+      [MCP_ASSISTANT_SERVER_NAME]: remote(input.assistantMcpUrl, input.assistantMcpToken),
     },
+    ...buildOpencodeProfile(input),
+    plugin: [[pathToFileURL(input.pluginFile).href, bridgeOptions(input)]],
     ...(input.shell === undefined ? {} : { shell: input.shell }),
     ...(input.offline ? OFFLINE_CONFIG : {}),
   };

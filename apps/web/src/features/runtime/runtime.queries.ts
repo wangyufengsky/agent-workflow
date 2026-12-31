@@ -1,12 +1,15 @@
 import {
   cleanStorageOp,
   getHealthOp,
+  getOpencodeConnectionOp,
   getRuntimeLogsOp,
   getRuntimeOp,
   getStorageOp,
   listMcpToolsOp,
+  type OpencodeConnectionInput,
   restartRuntimeOp,
   type StorageCleanTarget,
+  setOpencodeConnectionOp,
 } from '@aw/shared';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import { callOperation } from '../../api/client.ts';
@@ -17,6 +20,26 @@ export const runtimeQuery = queryOptions({
   queryKey: queryKeys.runtime,
   queryFn: () => callOperation(getRuntimeOp, {}),
 });
+
+export const opencodeConnectionQuery = queryOptions({
+  queryKey: queryKeys.opencodeConnection,
+  queryFn: () => callOperation(getOpencodeConnectionOp, {}),
+});
+
+export function useSaveOpencodeConnection() {
+  const client = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: (input: OpencodeConnectionInput) => callOperation(setOpencodeConnectionOp, input),
+    onSuccess: async (settings) => {
+      client.setQueryData(queryKeys.opencodeConnection, settings);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.runtime }),
+        client.invalidateQueries({ queryKey: queryKeys.environment }),
+      ]);
+    },
+  });
+}
 
 export function useRestartRuntime() {
   const queryClient = useQueryClient();

@@ -5,6 +5,7 @@ import {
   type Health,
   isSupportedGitVersion,
   type ModelInfo,
+  type OpencodeConnectionInput,
   RuntimeStatus,
 } from '@aw/shared';
 import type { AppConfig } from '../../core/config.ts';
@@ -13,6 +14,7 @@ import type { CredentialsService } from '../credentials/index.ts';
 import { locateShell, readGitVersion } from '../git/index.ts';
 import type { OpencodeClient, OpencodeRuntime } from '../opencode/index.ts';
 import type { ProjectsService } from '../projects/index.ts';
+import type { OpencodePreferences } from '../settings/index.ts';
 
 export type SystemServiceDeps = {
   config: AppConfig;
@@ -21,7 +23,9 @@ export type SystemServiceDeps = {
   opencode: OpencodeClient;
   credentials: CredentialsService;
   projects: Pick<ProjectsService, 'list'>;
-  /** Starts the hosted runtime if it is stopped or crashed (and hosting has begun, see app.ts). */
+  preferences: OpencodePreferences;
+  configure(reconnect: boolean): Promise<void>;
+  /** 检测或解锁后启动尚未就绪的运行时。 */
   startRuntime: () => Promise<void>;
 };
 
@@ -50,6 +54,8 @@ export function createSystemService({
   credentials,
   projects,
   startRuntime,
+  preferences,
+  configure,
 }: SystemServiceDeps) {
   /**
    * The global configuration's models, then those only a project's own opencode configuration provides (an intranet
@@ -99,7 +105,29 @@ export function createSystemService({
     };
   }
 
+  function connection() {
+    const pluginIssue = runtime.pluginIssue();
+    return { ...preferences.get(), ...(pluginIssue && { pluginIssue }) };
+  }
+
+  // 加密、替换凭据和重新连接按保存顺序完成，避免后一次的凭据用于前一次的地址。
+  let writes = Promise.resolve();
+  function setConnection(input: OpencodeConnectionInput) {
+    const result = writes.then(async () => {
+      const reconnect = await preferences.set(input);
+      await configure(reconnect);
+      return connection();
+    });
+    writes = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   return {
+    connection,
+    setConnection,
     health: (): Health => ({ status: 'ok', appVersion: config.appVersion, node: process.versions.node }),
     environment,
     /**

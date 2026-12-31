@@ -18,6 +18,10 @@
 | value | TEXT(JSON) | |
 | updated_at | INTEGER | |
 
+`opencode.connection` 为独立连接记录，保存 `{ mode, port, username, autoLaunch, credentialId, allowDefaultPassword }`。它不在通用设置和助手可读写的设置清单中。用户填写的密码由 `credentials` 的 `opencode_server` 行加密保存，替换引用和删除旧凭据在同一事务内完成。尚无记录时使用 `DEFAULT_OPENCODE_CONNECTION`，允许默认密码。旧记录没有 `allowDefaultPassword` 时按关闭处理，保留原有密码或清除决定。默认密码本身不写入记录，预设被拒后持久化关闭标记，无需迁移。
+
+数据目录下的 `opencode-bridge/<版本摘要>/registrations.json` 记录「服务地址、工作目录和 MCP 名称」的组合摘要到目录实例随机标识的映射，只用于在重连时确认停用的工具归属，不写入目录明文、MCP 配置或凭据。首次安装的插件及用户目录运行文件见 [12 §2](12-mcp-tools.md#2-注入到-opencode-的配置)。
+
 ### credentials
 
 | 列 | 类型 | 说明 |

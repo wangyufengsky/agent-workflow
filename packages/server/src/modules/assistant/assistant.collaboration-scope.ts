@@ -8,6 +8,7 @@ import {
   MCP_ASSISTANT_SERVER_NAME,
   MCP_SERVER_NAME,
   PermissionMode,
+  opencodeToolName as toolName,
 } from '@aw/shared';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
@@ -180,7 +181,7 @@ export function assertScopeChange(
   checkChildren(running, role, mode);
 }
 
-export const toolName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '_');
+export { toolName };
 export const workspaceToolName = (server: string, tool: string) => toolName(server) + '_' + toolName(tool);
 export function isExternal(name: string) {
   const prefix = toolName(name);

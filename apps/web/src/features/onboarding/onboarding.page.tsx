@@ -5,10 +5,13 @@ import { type ReactNode, useState } from 'react';
 import { ROUTES } from '../../app/routes.ts';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
+import { Icon } from '../../components/icon.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { ONBOARDING_COPY as C } from '../../copy/onboarding.ts';
+import { CONNECTION_COPY, RUNTIME_COPY, runtimeLabel } from '../../copy/runtime.ts';
 import { WORKBENCH_COPY } from '../../copy/workbench.ts';
 import { AddProjectForm } from '../projects/add-project-form.tsx';
+import { OpencodeConnectionForm } from '../runtime/opencode-connection.tsx';
 import { useUpdateSettings } from '../settings/settings.queries.ts';
 import { CheckRow } from './check-row.tsx';
 import { CopyCommand } from './copy-command.tsx';
@@ -49,10 +52,47 @@ function OpencodeCheck({
 }) {
   const [path, setPath] = useState('');
   const update = useUpdateSettings();
+  const external = opencode.status !== RuntimeStatus.NotInstalled && opencode.external;
+  const settings = (
+    <details className="adv" open={external && opencode.status !== RuntimeStatus.Ready}>
+      <summary>
+        <span className="chev">
+          <Icon name="chevron" size="sm" />
+        </span>
+        {CONNECTION_COPY.title}
+      </summary>
+      <OpencodeConnectionForm />
+    </details>
+  );
+  if (external || opencode.status === RuntimeStatus.Crashed || opencode.status === RuntimeStatus.Starting) {
+    const waiting = opencode.status === RuntimeStatus.Starting;
+    const ready = opencode.status === RuntimeStatus.Ready;
+    return (
+      <CheckRow
+        title={C.opencode.title}
+        tone={ready ? StatusTone.Ok : waiting ? StatusTone.Wait : StatusTone.Danger}
+        badge={ready ? C.opencode.connected : runtimeLabel(opencode)}
+      >
+        {opencode.status === RuntimeStatus.VersionMismatch ? (
+          <span className="hint">
+            {RUNTIME_COPY.externalMismatch} {opencode.version} · {opencode.path}
+          </span>
+        ) : (
+          <span className="hint">
+            {opencode.status === RuntimeStatus.Ready
+              ? C.opencode.service(opencode.path, opencode.version)
+              : opencode.path}
+          </span>
+        )}
+        {settings}
+      </CheckRow>
+    );
+  }
   if (opencode.status !== RuntimeStatus.NotInstalled && opencode.status !== RuntimeStatus.VersionMismatch) {
     return (
       <CheckRow title={C.opencode.title} tone={StatusTone.Ok} badge={C.ready}>
         <span className="hint">{C.opencode.ok(opencode.version, opencode.path)}</span>
+        {settings}
       </CheckRow>
     );
   }
@@ -83,6 +123,7 @@ function OpencodeCheck({
           {C.opencode.usePath}
         </Button>
       </form>
+      {settings}
     </CheckRow>
   );
 }
