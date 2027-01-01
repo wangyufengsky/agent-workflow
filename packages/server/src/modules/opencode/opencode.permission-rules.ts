@@ -1,29 +1,33 @@
-import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AppError, ErrorCode, type PermissionRule, Platform } from '@aw/shared';
 import { z } from 'zod';
 import { host } from '../../core/platform.ts';
 import { OFFLINE_CONFIG } from './opencode.config.ts';
 
+export const toolKey = (name: string) => (host.os === Platform.Win32 ? name.toLowerCase() : name);
+
 /** OpenCode V1 Permission.disabled 与 Wildcard.match 对工具名称的规则。最后一条匹配的全参数 deny 隐藏工具。 */
-function matches({ permission }: PermissionRule, name: string) {
+export function matchesTool(permission: string, name: string) {
   // OpenCode 只把 * 和 ? 视为通配符。
-  const key = host.os === Platform.Win32 ? permission.toLowerCase() : permission;
-  const target = host.os === Platform.Win32 ? name.toLowerCase() : name;
+  const key = toolKey(permission);
+  const target = toolKey(name);
   const pattern = key.replace(/ \*$/, '');
   if (pattern === target || pattern === '*') return true;
-  return /^[\w?*-]+$/.test(pattern) && /[?*]/.test(pattern) && posix.matchesGlob(target, pattern);
+  // 工具名不是文件名。macOS 上路径 glob 会折叠大小写，实测 OpenCode 仅在 Windows 忽略大小写。
+  if (!/^[\w?*-]+$/.test(pattern) || !/[?*]/.test(pattern)) return false;
+  if (/^[\w-]+\*$/.test(pattern)) return target.startsWith(pattern.slice(0, -1));
+  return new RegExp('^' + pattern.replace(/\*+/g, '.*').replaceAll('?', '.') + '$').test(target);
 }
 
 export function lastToolRule(rules: PermissionRule[], name: string) {
-  return rules.findLast((rule) => matches(rule, name));
+  return rules.findLast((rule) => matchesTool(rule.permission, name));
 }
 
 const search = 'websearch';
 const deny: PermissionRule = { permission: search, pattern: '*', action: OFFLINE_CONFIG.permission.websearch };
 const denies = (rule: PermissionRule | undefined) => rule?.action === 'deny' && rule.pattern === '*';
 
-export type SessionPolicy = { applied: PermissionRule[]; metadata: Record<string, unknown> };
+export type SessionPolicy = { applied: PermissionRule[]; metadata: Record<string, unknown>; model?: string };
 const boundary = z.object({ from: z.number().int().nonnegative(), through: z.number().int().nonnegative() });
 
 export function searchMetadata(from: number, through: number) {
@@ -62,7 +66,7 @@ export async function reconcilePermissions(
       // 恢复目录中当前角色的完整策略，包括宿主的 deny、ask 和更具体的匹配项。
       const rules = await defaults();
       if (!rules) throw new AppError(ErrorCode.AssistantAgentUnavailable, 'OpenCode agent unavailable');
-      const applicable = [...rules, ...applied.slice(0, from)].filter((rule) => matches(rule, search));
+      const applicable = [...rules, ...applied.slice(0, from)].filter((rule) => matchesTool(rule.permission, search));
       const start = applicable.findLastIndex((rule) => rule.pattern === '*');
       const restore: PermissionRule[] = applicable
         .slice(Math.max(0, start))

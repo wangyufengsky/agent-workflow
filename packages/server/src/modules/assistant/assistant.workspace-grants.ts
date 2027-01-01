@@ -16,7 +16,7 @@ function entries(record: Record<string, unknown> = {}) {
 // 清单缓存与持久授权共用目标身份。连接、登录状态和超时不改变目标，声明的凭据仅参与摘要。
 export function targetSignature(directory: string, name: string, config: WorkspaceIntegrations) {
   const server = config.mcp[name];
-  if (!server || !('type' in server)) return undefined;
+  if (config.globalFailed || !server || !('type' in server) || server.enabled === false) return undefined;
   let target: unknown[];
   if (server.type === 'local') {
     // 服务可以有独立于仓库的 cwd。相同的路径名未必还是用户启用时的物理目录。

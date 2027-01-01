@@ -1,8 +1,11 @@
 import {
   AppError,
+  changeHostSelectionOp,
   changeWorkspaceMcpOp,
   DevelopmentRole,
   ErrorCode,
+  type HostSelection,
+  HostSelectionKind as Kind,
   ExternalMcpStatus as Status,
   type WorkspaceToolsDTO,
   workspaceDiagnosticsOp,
@@ -10,26 +13,26 @@ import {
 } from '@aw/shared';
 import { and, eq } from 'drizzle-orm';
 import { implement } from '../../core/operations/operations.ts';
-import type { WorkspaceIntegrations } from '../opencode/index.ts';
-import { assistantMcpGrantsTable as grants } from './assistant.collaboration.table.ts';
+import {
+  assistantMcpGrantsTable as grants,
+  assistantHostSelectionsTable as selections,
+} from './assistant.collaboration.table.ts';
 import { assertDelegationScope, denied, isExternal } from './assistant.collaboration-scope.ts';
 import { diagnostics, languagesOf } from './assistant.diagnostics.ts';
+import {
+  choicesFor,
+  chosen,
+  displayFailure,
+  hostAccess,
+  mcpSource,
+  readHostCatalog,
+  removeChoice,
+} from './assistant.host-tools.ts';
+import { projectMcpNames } from './assistant.project-config.ts';
 import type { AssistantService, AssistantServiceDeps } from './assistant.service.ts';
 import { grantsFor, stillConnected, targetSignature } from './assistant.workspace-grants.ts';
 import { createWorkspaceMcpCatalog, workspaceToolUnavailable } from './assistant.workspace-mcp.ts';
 
-function displayFailure(error: string | undefined, config: WorkspaceIntegrations['mcp'][string] | undefined) {
-  if (!error || !config || !('type' in config)) return error;
-  const sensitive =
-    config.type === 'remote'
-      ? [
-          config.url,
-          ...Object.values(config.headers ?? {}),
-          config.oauth === false ? '' : (config.oauth?.clientSecret ?? ''),
-        ]
-      : [...config.command.slice(1), ...Object.values(config.environment ?? {})];
-  return sensitive.filter(Boolean).reduce((message, value) => message.replaceAll(value, '[redacted]'), error);
-}
 export function createWorkspaceTools(
   deps: Pick<AssistantServiceDeps, 'db' | 'unit' | 'clock' | 'opencode' | 'skills' | 'settings'>,
   scope: (id: string) => string,
@@ -39,54 +42,134 @@ export function createWorkspaceTools(
   const pending = new Map<string, symbol>();
 
   function operations(assistant: AssistantService) {
+    function modelOf(id: string) {
+      const chat = assistant.get(id);
+      return chat.modelPreference?.model ?? chat.agent?.modelPreference?.model ?? deps.settings.get('ai.defaultModel');
+    }
     async function list(id: string): Promise<WorkspaceToolsDTO> {
       const directory = scope(id);
-      const [config, servers] = await Promise.all([
-        opencode.workspaceIntegrations(directory),
-        opencode.mcpStatus(directory),
-      ]);
+      const host = await readHostCatalog(opencode, directory, modelOf(id), true, assistant.contextSource(id).sessionId);
+      const { config, failed } = host;
+      const servers = host.servers ?? {};
+      const project = projectMcpNames(directory, config?.mcp);
       const shared = assistant
         .list()
         .filter((c) => c.id !== id && c.workspace?.directory === directory)
         .map(({ id, title }) => ({ id, title }));
       const canEnable = assistant.get(id).agent?.role === DevelopmentRole.Build;
       const saved = grantsFor(db, id);
+      const choices = choicesFor(db, id);
+      const access = hostAccess(db, id, directory, scope, canEnable, host, choices);
       const unavailableGrants = [...saved.keys()].filter((name) => isExternal(name) && !Object.hasOwn(servers, name));
-      const { owned, needsReenable, current } = await catalog.verify(id, canEnable ? saved : new Map(), {
-        directory,
-        config,
-        servers,
-      });
-      if (owned.size && !current()) throw workspaceToolUnavailable();
-      const { blocked } = await catalog.resolveTools(directory, owned, config, servers);
-      if (!current()) throw workspaceToolUnavailable();
+      const names = new Set(Object.keys(servers).filter(isExternal));
+      for (const row of choices) if (row.kind === Kind.DynamicMcp) names.add(row.name);
+      const staticConfig = config && !config.globalFailed && host.servers ? config : undefined;
+      const verified =
+        staticConfig &&
+        (await catalog.verify(id, canEnable ? saved : new Map(), { directory, config: staticConfig, servers }));
+      const resolved =
+        staticConfig &&
+        verified &&
+        (await catalog.resolveTools(directory, verified.owned, staticConfig, servers, undefined, host.ids ?? []));
+      if (scope(id) !== directory || (verified && !verified.current())) throw workspaceToolUnavailable();
       return {
         directory,
         shared,
         canEnable,
+        failed,
+        hostTools: access.tools(),
         ...(unavailableGrants.length && { unavailableGrants }),
-        languages: languagesOf(directory, config),
-        servers: Object.entries(servers)
-          .filter(([name]) => isExternal(name))
-          .map(([name, state]) => {
-            const active = owned.get(name);
-            const cached = catalog.cachedNames(directory, name, config);
+        languages: config ? languagesOf(directory, config) : [],
+        servers: [...names].map((name): WorkspaceToolsDTO['servers'][number] => {
+          const state = servers[name];
+          const status = state?.status ?? Status.Disabled;
+          const source = state ? mcpSource(config, name, project) : 'opencode';
+          const dynamic = { kind: Kind.DynamicMcp, name };
+          const wasDynamic = chosen(choices, dynamic);
+          const wasStatic = saved.has(name);
+          if (source === 'runtime' || (wasDynamic && (!config || !state))) {
+            const availability = access.check(dynamic);
             return {
               name,
-              status: state.status,
-              source: config.globalNames.includes(name) ? 'global' : 'workspace',
-              ...(config.controllableMcp &&
-                !config.controllableMcp.includes(name) && { hostControlled: true as const }),
-              tools: cached ?? active,
-              ...(saved.has(name) && { hasGrant: true }),
-              enabled: Boolean(canEnable && active?.length),
-              allowed: canEnable ? (active ?? []) : [],
-              ...(needsReenable.has(name) && { needsReenable: true }),
-              blocked: blocked.get(name),
-              error: displayFailure(state.error, config.mcp[name]),
+              status,
+              source,
+              hostControlled: true,
+              dynamic: true,
+              selected: wasDynamic,
+              enabled: wasDynamic && availability.available,
+              ...availability,
+              ...(wasStatic && { previousKind: 'static', needsReenable: true }),
             };
-          }),
+          }
+          const active = verified?.owned.get(name);
+          const cached = staticConfig && catalog.cachedNames(directory, name, staticConfig);
+          const blocked = resolved?.blocked.get(name);
+          const available =
+            !!staticConfig &&
+            canEnable &&
+            status === Status.Connected &&
+            !!staticConfig.mcp[name] &&
+            'type' in staticConfig.mcp[name] &&
+            staticConfig.mcp[name].enabled !== false;
+          return {
+            name,
+            status,
+            source,
+            ...((!staticConfig || (staticConfig.controllableMcp && !staticConfig.controllableMcp.includes(name))) && {
+              hostControlled: true as const,
+            }),
+            tools: cached ?? active,
+            ...(wasStatic && { hasGrant: true }),
+            selected: wasStatic,
+            enabled: !!active?.length && available && (blocked?.length ?? 0) < active.length,
+            available,
+            allowed: canEnable ? (active ?? []) : [],
+            ...(wasDynamic && { previousKind: 'dynamicMcp' }),
+            ...((verified?.needsReenable.has(name) || wasDynamic) && { needsReenable: true }),
+            blocked,
+            error: displayFailure(state?.error, config?.mcp[name]),
+          };
+        }),
       };
+    }
+    function deleteStatic(id: string, name: string) {
+      db.delete(grants)
+        .where(and(eq(grants.conversationId, id), eq(grants.name, name)))
+        .run();
+    }
+    async function changeHost(input: HostSelection) {
+      const { id, kind, name, enabled } = input;
+      const directory = scope(id);
+      const key = JSON.stringify(kind === Kind.DynamicMcp ? [id, name] : [id, kind, name]);
+      const token = Symbol();
+      pending.set(key, token);
+      try {
+        if (enabled) {
+          const model = modelOf(id);
+          const host = await readHostCatalog(
+            opencode,
+            directory,
+            model,
+            kind === Kind.PluginTool,
+            assistant.contextSource(id).sessionId,
+          );
+          if (scope(id) !== directory || modelOf(id) !== model || pending.get(key) !== token)
+            throw workspaceToolUnavailable();
+          if (assistant.get(id).agent?.role !== DevelopmentRole.Build) throw denied();
+          assertDelegationScope(db, id, DevelopmentRole.Build);
+          const access = hostAccess(db, id, directory, scope, true, host, choicesFor(db, id));
+          if (!access.check(input).available) throw workspaceToolUnavailable();
+        }
+        unit.transact(() => {
+          if (!enabled) return removeChoice(db, id, input);
+          if (kind === Kind.DynamicMcp) deleteStatic(id, name);
+          db.insert(selections).values({ conversationId: id, kind, name }).onConflictDoNothing().run();
+        });
+        catalog.grantChanged(id, name);
+      } finally {
+        if (pending.get(key) === token) pending.delete(key);
+      }
+      return list(id);
     }
     async function enable(id: string, name: string, directory: string, key: string) {
       if (assistant.get(id).agent?.role !== DevelopmentRole.Build) throw denied();
@@ -101,6 +184,7 @@ export function createWorkspaceTools(
         ]);
         const signature = targetSignature(directory, name, config);
         if (
+          config.globalFailed ||
           !signature ||
           servers[name]?.status !== Status.Connected ||
           pending.get(key) !== token ||
@@ -138,18 +222,19 @@ export function createWorkspaceTools(
           throw workspaceToolUnavailable();
         if (assistant.get(id).agent?.role !== DevelopmentRole.Build) throw denied();
         assertDelegationScope(db, id, DevelopmentRole.Build);
-        unit.transact(() =>
-          db
-            .insert(grants)
+        unit.transact(() => {
+          removeChoice(db, id, { kind: Kind.DynamicMcp, name });
+          db.insert(grants)
             .values({ conversationId: id, name, tools, signature })
             .onConflictDoUpdate({ target: [grants.conversationId, grants.name], set: { tools, signature } })
-            .run(),
-        );
+            .run();
+        });
       } finally {
         if (pending.get(key) === token) pending.delete(key);
       }
     }
     return [
+      implement(changeHostSelectionOp, changeHost),
       implement(workspaceToolsOp, ({ id }) => list(id)),
       implement(changeWorkspaceMcpOp, async ({ id, name, action }) => {
         const directory = scope(id);
@@ -157,12 +242,7 @@ export function createWorkspaceTools(
         const key = JSON.stringify([id, name]);
         if (action === 'disable') {
           pending.delete(key);
-          unit.transact(() =>
-            db
-              .delete(grants)
-              .where(and(eq(grants.conversationId, id), eq(grants.name, name)))
-              .run(),
-          );
+          unit.transact(() => deleteStatic(id, name));
         } else if (action === 'enable') {
           await enable(id, name, directory, key);
         } else {

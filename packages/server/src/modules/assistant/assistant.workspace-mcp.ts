@@ -1,4 +1,11 @@
-import { AppError, DevelopmentRole, ErrorCode, type PermissionRule, ExternalMcpStatus as Status } from '@aw/shared';
+import {
+  AppError,
+  DevelopmentRole,
+  ErrorCode,
+  HostSelectionKind as Kind,
+  type PermissionRule,
+  ExternalMcpStatus as Status,
+} from '@aw/shared';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -7,11 +14,14 @@ import { measureDefinition } from '../../core/tool-definition.ts';
 import {
   createMcpTransport,
   type McpServerState,
+  matchesTool,
   type OpencodeClient,
   OpencodeEventType,
+  toolKey,
   type WorkspaceIntegrations,
 } from '../opencode/index.ts';
 import { delegationDescendants, isExternal, toolName, workspaceToolName } from './assistant.collaboration-scope.ts';
+import { type Choice, choicesFor, chosen, hostAccess, readHostCatalog } from './assistant.host-tools.ts';
 import { createWorkspaceGrants, grantsFor, targetSignature } from './assistant.workspace-grants.ts';
 
 type Definition = { raw: string; bytes: number; digest: string };
@@ -149,7 +159,7 @@ export function createWorkspaceMcpCatalog(
     for (const [name, state] of Object.entries(servers)) {
       if (state.status !== Status.Connected || !isExternal(name)) continue;
       const prefix = `${toolName(name)}_`;
-      if (!granted.some((g) => g.tool.startsWith(prefix))) continue;
+      if (!granted.some((g) => matchesTool(prefix + '*', g.tool))) continue;
       try {
         inspected.set(name, await toolList(directory, name, config, current));
       } catch (error) {
@@ -166,9 +176,9 @@ export function createWorkspaceMcpCatalog(
       }
       for (const entry of tools) {
         const tool = workspaceToolName(name, entry.raw);
-        const matches = candidates.get(tool) ?? [];
+        const matches = candidates.get(toolKey(tool)) ?? [];
         matches.push({ name, ...entry });
-        candidates.set(tool, matches);
+        candidates.set(toolKey(tool), matches);
       }
     }
     return { candidates, unavailableLists };
@@ -181,19 +191,21 @@ export function createWorkspaceMcpCatalog(
     config: WorkspaceIntegrations,
     servers: Record<string, McpServerState>,
     current?: Snapshot,
+    nativeIds?: string[],
   ) {
     const granted = [...owned]
       .filter(([name]) => isExternal(name) && servers[name]?.status === Status.Connected)
       .flatMap(([name, tools]) => tools.map((raw) => ({ name, raw, tool: workspaceToolName(name, raw) })));
     const blocked = new Map<string, { tool: string; other: string; reason: 'list' | 'conflict' }[]>();
     const { candidates, unavailableLists } = await candidatesFor(directory, granted, config, servers, current);
+    const ids = nativeIds ?? (granted.length ? await opencode.nativeToolIds(directory).catch(() => []) : []);
     const rules = [];
     const visible = new Map<string, Definition>();
     for (const { name, raw, tool } of granted) {
-      const missing = [...unavailableLists].find((other) => tool.startsWith(`${toolName(other)}_`));
-      const matches = candidates.get(tool) ?? [];
+      const missing = [...unavailableLists].find((other) => matchesTool(toolName(other) + '_*', tool));
+      const matches = candidates.get(toolKey(tool)) ?? [];
       const conflict = matches.find((candidate) => candidate.name !== name || candidate.raw !== raw);
-      const other = missing ?? conflict?.name;
+      const other = missing ?? conflict?.name ?? ids.find((id) => matchesTool(tool, id));
       if (other !== undefined) {
         const issues = blocked.get(name) ?? [];
         issues.push({ tool, other, reason: missing === undefined ? 'conflict' : 'list' });
@@ -223,24 +235,31 @@ export function createWorkspaceMcpCatalog(
     directory: string,
     id: string,
     role: DevelopmentRole,
+    model: string | null = null,
+    initial?: Choice[],
     previous?: Visibility,
   ): Promise<WorkspacePermissions> {
     snapshots.delete(id);
     if (role !== DevelopmentRole.Build) return { rules: [] };
     const saved = grantsFor(db, id);
+    const choices = choicesFor(db, id).filter((row) => !initial || chosen(initial, row));
     // 先登记本次解析。中途撤权或切换目录会移除条目，迟到响应只写它自己的对象。
-    const snapshot: Snapshot = { directory, servers: [...saved.keys()] };
+    const snapshot: Snapshot = { directory, servers: [...saved.keys(), ...choices.map((c) => c.name)] };
     snapshots.set(id, snapshot);
     const oldest = snapshots.keys().next().value;
     if (snapshots.size > MAX_SNAPSHOTS && oldest !== undefined) snapshots.delete(oldest);
-    if (!saved.size) {
+    if (!saved.size && !choices.length) {
       snapshot.measure = { externalToolBytes: 0, externalToolDigests: [] };
       return { rules: [] };
     }
-    const [config, servers] = await Promise.all([
-      opencode.workspaceIntegrations(directory),
-      opencode.mcpStatus(directory),
-    ]);
+    const catalog = await readHostCatalog(
+      opencode,
+      directory,
+      model,
+      choices.some((row) => row.kind === Kind.PluginTool),
+    );
+    const { config, servers, ids } = catalog;
+    if (!config || !servers) return { rules: [] };
     const { owned, current } = await verify(id, saved, { directory, config, servers });
     if (!current()) return { rules: [] };
     // 权限从创建原生会话到真正提交之间只收窄。原始工具和目标同时匹配，防止同名替换。
@@ -257,18 +276,31 @@ export function createWorkspaceMcpCatalog(
       });
       owned.set(name, keep);
     }
-    const result = await resolveTools(directory, owned, config, servers, snapshot);
+    const result = await resolveTools(directory, owned, config, servers, snapshot, ids ?? []);
     if (!current()) return { rules: [] };
     const allowed = new Set(result.rules.map((rule) => rule.permission));
     for (const tool of sources.keys()) if (!allowed.has(tool)) sources.delete(tool);
+    const access = hostAccess(db, id, directory, scope, true, catalog, choices);
+    const permitted: PermissionRule[] = result.rules;
+    let unknown = false;
+    for (const choice of choices) {
+      const additions = access.rules(choice);
+      const key = JSON.stringify([choice.kind, choice.name]);
+      const signature = JSON.stringify(additions);
+      if (!additions.length || (previous && previous.get(key)?.signature !== signature)) continue;
+      sources.set(key, { signature, raw: choice.name });
+      permitted.push(...additions);
+      if (choice.kind === Kind.DynamicMcp) unknown = true;
+    }
     // 若首次查清单期间发生连接切换，按新连接再核一次。反复变化时不下发不确定的工具。
-    if (snapshot.connectionsChanged) return previous ? { rules: [] } : rules(directory, id, role, sources);
+    if (snapshot.connectionsChanged)
+      return previous ? { rules: [] } : rules(directory, id, role, model, initial, sources);
     if (snapshots.get(id) !== snapshot) return { rules: [] };
-    snapshot.measure = result.measure;
+    if (!unknown) snapshot.measure = result.measure;
     return {
-      rules: result.rules,
+      rules: permitted,
       ...(sources.size > 0 && {
-        refresh: () => rules(directory, id, role, sources),
+        refresh: () => rules(directory, id, role, model, initial, sources),
         assertCurrent() {
           // 复核检出仍需异步读取 Git。其间撤权或配置失效，旧规则不能用于发送。
           if (snapshots.get(id) !== snapshot || !current()) throw workspaceToolUnavailable();

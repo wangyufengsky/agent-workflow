@@ -1,5 +1,7 @@
 export const DevelopmentRole = { Plan: 'plan', Build: 'build', Readonly: 'readonly' } as const;
 export type DevelopmentRole = (typeof DevelopmentRole)[keyof typeof DevelopmentRole];
+export const HostSelectionKind = { DynamicMcp: 'dynamicMcp', PluginTool: 'pluginTool' } as const;
+export type HostSelectionKind = (typeof HostSelectionKind)[keyof typeof HostSelectionKind];
 export const DevelopmentWorkspaceKind = { Direct: 'direct', Isolated: 'isolated' } as const;
 export type DevelopmentWorkspaceKind = (typeof DevelopmentWorkspaceKind)[keyof typeof DevelopmentWorkspaceKind];
 export const DevelopmentWorkspaceStatus = {

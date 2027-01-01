@@ -1058,6 +1058,13 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 
 用户从讨论点击创建的三个操作只供客户端使用，沿用原业务校验与授权。提交前选取的 seq 须指向当前对话中的用户消息或助手回复。没有原消息时，成功创建的实体记录提供回跳位置。工具发起按原权限策略处理。
 
+## 宿主工具（64）
+
+- `GET /assistant/conversations/:id/workspace-tools` 返回 servers、hostTools 和 failed。selected 表示已选，available 表示当前条件允许，reason 和 conflict 解释暂停原因。连接管理仍由 hostControlled 区分。来源值为 global、workspace、runtime、opencode。
+- `POST /assistant/conversations/:id/workspace-tools/host` 对应 assistant.changeHostSelection，仅界面可用。提交 kind、name、enabled，返回更新后的面板。启用时服务端核实当前对话的 Build 权限与清单。停用不要求工具仍在清单中。静态配置仍使用 /mcp 操作。
+- `GET /assistant/external-mcp?id=…` 按实际目录查询，普通对话附带宿主工具与局部错误，省略 id 时保留设置页契约。待审批请求可带 callId，界面据此关联本次工具参数。
+
+
 ## 统一检索、经验候选与自管外部 MCP
 
 | 路径 | 操作 ID | 输入与结果 | 风险 |

@@ -126,7 +126,7 @@ export function assistantOperations(
     implement(previewAssistantFileOp, ({ id, path, sheet }) =>
       office.previewFile(conversations.fileOf(id, path), sheet),
     ),
-    implement(listExternalMcpOp, async ({ id }) => ({ items: await conversations.externalMcp(id) })),
+    implement(listExternalMcpOp, ({ id }) => conversations.externalMcp(id)),
     implement(listConfirmationsOp, ({ id }) => {
       conversations.get(id);
       return { items: confirmations.list(id) };

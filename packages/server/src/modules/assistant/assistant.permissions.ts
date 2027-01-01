@@ -159,6 +159,7 @@ export class AssistantPermissions {
     const { permissionId, permission, patterns } = event;
     this.pending.set(permissionId, {
       permissionId,
+      ...(event.callId && { callId: event.callId }),
       ...(permission === 'bash' ? { bashGrant } : {}),
       permission,
       patterns,

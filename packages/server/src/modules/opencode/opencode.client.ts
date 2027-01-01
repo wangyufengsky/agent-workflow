@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -112,6 +112,10 @@ export type PromptInput = {
 export type WorkspaceIntegrations = {
   mcp: NonNullable<Config['mcp']>;
   globalNames: string[];
+  model?: string;
+  permissions?: PermissionRule[];
+  languagesFailed?: boolean;
+  globalFailed?: boolean;
   /** 复用服务时，只有 AW 登记的 MCP 可以被 AW 连接和断开。 */
   controllableMcp?: string[];
   lsp: Config['lsp'];
@@ -128,6 +132,9 @@ export type OpencodeClient = {
   sessionTodos(input: SessionRequest): Promise<Array<{ content: string; status: string; priority: string }>>;
   createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
+  defaultToolModel(directory: string): Promise<string | undefined>;
+  nativeToolIds(directory: string): Promise<string[]>;
+  nativeTools(directory: string, model: ModelRef): Promise<{ id: string; description: string; parameters: unknown }[]>;
   nativeToolSizes(directory: string, model: ModelRef): Promise<{ id: string; bytes: number; digest: string }[]>;
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
@@ -296,7 +303,11 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     const { data } = await request('session.get', () =>
       runtime.sdk().session.get({ sessionID: sessionId, directory }, requestOptions(signal)),
     );
-    return { applied: data.permission ?? [], metadata: data.metadata ?? {} };
+    return {
+      applied: data.permission ?? [],
+      metadata: data.metadata ?? {},
+      ...(data.model && { model: data.model.providerID + '/' + data.model.id }),
+    };
   }
 
   async function listModels(directory?: string, signal?: AbortSignal) {
@@ -487,12 +498,39 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         return undefined;
       });
     },
-    async nativeToolSizes(directory, { providerId, modelId }) {
+    async defaultToolModel(directory) {
+      const sdk = runtime.sdk();
+      const { data } = await request('config.providers', () => sdk.config.providers({ directory }, THROW));
+      const providers = data.providers.filter((p) => availableProvider(p.id));
+      // 1.19.0 新会话未指定模型时，先取服务状态目录里仍然可用的最近模型，再取首个提供方的默认值。
+      try {
+        const { data: paths } = await request('path.get', () => sdk.path.get({ directory }, THROW));
+        const state = z
+          .object({ recent: z.array(z.object({ providerID: z.string(), modelID: z.string() })) })
+          .parse(JSON.parse(await readFile(join(paths.state, 'model.json'), 'utf8')));
+        const recent = state.recent.find(({ providerID, modelID }) =>
+          providers.some((p) => p.id === providerID && Object.hasOwn(p.models, modelID)),
+        );
+        if (recent) return recent.providerID + '/' + recent.modelID;
+      } catch {
+        // 新安装或没有最近使用记录时，OpenCode 同样使用目录的提供方默认值。
+      }
+      const provider = providers[0];
+      const model = provider && data.default[provider.id];
+      return provider && model ? provider.id + '/' + model : undefined;
+    },
+    async nativeToolIds(directory) {
+      return (await request('tool.ids', () => runtime.sdk().tool.ids({ directory }, THROW))).data;
+    },
+    async nativeTools(directory, { providerId, modelId }) {
       const result = await request('tool.list', () =>
         runtime.sdk().tool.list({ directory, provider: providerId, model: modelId }, THROW),
       );
+      return result.data;
+    },
+    async nativeToolSizes(directory, model) {
       // OpenCode 的 tool.list 含全部原生工具及本地插件，按定义留尺寸，调用方逐会话筛掉隐藏项。
-      return result.data.map(({ id, description, parameters }) => ({
+      return (await this.nativeTools(directory, model)).map(({ id, description, parameters }) => ({
         id,
         ...measureDefinition({ type: 'function', function: { name: id, description, parameters } }),
       }));
@@ -811,22 +849,37 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     async workspaceIntegrations(directory) {
       await prepare(directory);
       const sdk = runtime.sdk();
-      const [{ data: config }, { data: global }, { data: languages }] = await Promise.all([
+      // 配置决定 MCP 归属。全局来源或 LSP 不可读时，保留其他分组。
+      const [{ data: config }, global, languages] = await Promise.all([
         request('config.get', () => sdk.config.get({ directory }, THROW)),
-        request('global.config.get', () => sdk.global.config.get(THROW)),
-        request('lsp.status', () => sdk.lsp.status({ directory }, THROW)),
+        request('global.config.get', () => sdk.global.config.get(THROW)).catch(() => undefined),
+        request('lsp.status', () => sdk.lsp.status({ directory }, THROW)).catch(() => undefined),
       ]);
       const connection = runtime.external;
       const registered = connection && (await request('mcp.status', () => connection.targets(directory)));
       const mcp = { ...config.mcp, ...registered };
-      const globalNames = Object.keys(global.mcp ?? {}).filter((name) =>
-        isDeepStrictEqual(global.mcp?.[name], mcp[name]),
+      const globalNames = Object.keys(global?.data.mcp ?? {}).filter((name) =>
+        isDeepStrictEqual(global?.data.mcp?.[name], mcp[name]),
       );
+      const permissions: PermissionRule[] = [];
+      for (const [permission, enabled] of Object.entries(config.tools ?? {}))
+        permissions.push({ permission, pattern: '*', action: enabled ? 'allow' : 'deny' });
+      const policy = typeof config.permission === 'string' ? { '*': config.permission } : config.permission;
+      for (const [permission, value] of Object.entries(policy ?? {})) {
+        if (typeof value === 'string') permissions.push({ permission, pattern: '*', action: value });
+        else
+          for (const [pattern, action] of Object.entries(value ?? {}))
+            permissions.push({ permission, pattern, action });
+      }
       return {
         mcp,
         globalNames,
+        permissions,
+        ...(config.model && { model: config.model }),
+        ...(!global && { globalFailed: true }),
+        ...(!languages && { languagesFailed: true }),
         lsp: config.lsp,
-        languages,
+        languages: languages?.data ?? [],
         ...(registered && { controllableMcp: Object.keys(registered) }),
       };
     },

@@ -9,6 +9,7 @@ import {
   delegationChangesSchema,
   delegationInputSchema,
   delegationSchema,
+  hostSelectionSchema,
   sessionMessageSchema,
   workspaceDiagnosticsSchema,
   workspaceMcpInputSchema,
@@ -103,6 +104,16 @@ export const changeWorkspaceMcpOp = defineOperationContract({
   risk: OperationRisk.Critical,
   http: { method: 'POST', path: tools + '/mcp' },
 });
+export const changeHostSelectionOp = defineOperationContract({
+  ...common,
+  id: 'assistant.changeHostSelection',
+  title: 'op.assistant.changeHostSelection',
+  description: 'Enable or remove a host tool or dynamic MCP for this conversation',
+  input: hostSelectionSchema,
+  output: workspaceToolsSchema,
+  risk: OperationRisk.Critical,
+  http: { method: 'POST', path: tools + '/host' },
+});
 export const workspaceDiagnosticsOp = defineOperationContract({
   ...common,
   id: 'assistant.workspaceDiagnostics',
@@ -166,5 +177,6 @@ export const collaborationOperations = [
   discardDelegationWorktreeOp,
   workspaceToolsOp,
   changeWorkspaceMcpOp,
+  changeHostSelectionOp,
   workspaceDiagnosticsOp,
 ] as const;

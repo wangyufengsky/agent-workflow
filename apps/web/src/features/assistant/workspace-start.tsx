@@ -147,7 +147,7 @@ export function WorkspaceStart({
         {panels
           .filter((kind) => {
             if (kind === 'changes') return c.workspace !== undefined || c.projectId !== null;
-            if (kind === 'terminal' || kind === 'tools') return c.workspace !== undefined;
+            if (kind === 'terminal') return c.workspace !== undefined;
             return true;
           })
           .map((kind) => (

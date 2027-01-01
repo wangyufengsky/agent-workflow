@@ -59,9 +59,11 @@ function findOwningToolSeq(
 
 /** 按历史顺序在同一对话内配对。重复使用的原生 ID 不可把旧答复或当前按钮套到另一条请求。 */
 export function permissionHistory(entries: readonly TranscriptEntry[]) {
+  const calls = new Map<string, ToolCallEntry['data']>();
   const pending = new Map<string, number>();
   const replies = new Map<number, Reply>();
   for (const entry of entries) {
+    if (entry.kind === TranscriptEntryKind.ToolCall) calls.set(entry.data.callId, entry.data);
     if (entry.kind === TranscriptEntryKind.Permission) pending.set(entry.data.permissionId, entry.seq);
     if (entry.kind !== TranscriptEntryKind.PermissionReply) continue;
     const seq = pending.get(entry.data.permissionId);
@@ -83,7 +85,7 @@ export function permissionHistory(entries: readonly TranscriptEntry[]) {
     else mergedByToolSeq.set(toolSeq, [record]);
     foldedPermissionSeqs.add(entry.seq);
   });
-  return { pending, replies, mergedByToolSeq, foldedPermissionSeqs };
+  return { calls, pending, replies, mergedByToolSeq, foldedPermissionSeqs };
 }
 
 export function PermissionRecord({ request, decision }: { request: Request; decision: Reply | undefined }) {

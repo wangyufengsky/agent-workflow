@@ -12,6 +12,7 @@ import {
   snapshotAssistantContextRequestSchema,
   updateConversationRequestSchema,
 } from '../contracts/api/assistant.ts';
+import { hostToolSchema, workspaceToolsSchema } from '../contracts/api/assistant-collaboration.ts';
 import { assistantSourceSchema } from '../contracts/api/assistant-source.ts';
 import { attachmentIdsSchema, attachmentSchema, officeFilePreviewSchema } from '../contracts/api/attachments.ts';
 import { transcriptPageSchema, transcriptQuerySchema } from '../contracts/api/attempts.ts';
@@ -297,7 +298,11 @@ export const listExternalMcpOp = defineOperationContract({
   title: 'op.assistant.externalMcp',
   description: "MCP servers of the user's own opencode configuration the assistant can use, and their status",
   input: z.object({ id: z.string().min(1).optional() }),
-  output: z.object({ items: z.array(externalMcpServerSchema) }),
+  output: z.object({
+    items: z.array(externalMcpServerSchema),
+    hostTools: z.array(hostToolSchema).optional(),
+    failed: workspaceToolsSchema.shape.failed.optional(),
+  }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/assistant/external-mcp' },
 });

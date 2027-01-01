@@ -1,6 +1,7 @@
-import { ErrorCode, type PermissionRule } from '@aw/shared';
+import { ErrorCode, type PermissionRule, Platform } from '@aw/shared';
 import { expect, it } from 'vitest';
-import { reconcilePermissions, sessionPermissions } from './opencode.permission-rules.ts';
+import { host as platform } from '../../core/platform.ts';
+import { matchesTool, reconcilePermissions, sessionPermissions } from './opencode.permission-rules.ts';
 
 const base: PermissionRule[] = [{ permission: 'bash', pattern: '*', action: 'ask' }];
 const deny: PermissionRule = { permission: 'websearch', pattern: '*', action: 'deny' };
@@ -48,4 +49,13 @@ it('已有角色拒绝时不追加规则，无法读取角色时禁止猜测授�
   await expect(
     reconcilePermissions(base, false, { applied: [...base, deny], metadata: {} }, async () => undefined),
   ).rejects.toMatchObject({ code: ErrorCode.AssistantAgentUnavailable });
+});
+
+it('工具权限与宿主一致，路径 glob 的大小写及扩展语法不影响服务前缀', () => {
+  expect(matchesTool('REPORTS_*', 'reports_view')).toBe(platform.os === Platform.Win32);
+  expect(matchesTool('reports_?i*w', 'reports_view')).toBe(true);
+  expect(matchesTool('reports_?i*w', 'reports_new')).toBe(false);
+  expect(matchesTool('reports_*', 'reports')).toBe(false);
+  expect(matchesTool('reports_*', 'reports_extra_view')).toBe(true);
+  expect(matchesTool('reports_[ab]', 'reports_a')).toBe(false);
 });

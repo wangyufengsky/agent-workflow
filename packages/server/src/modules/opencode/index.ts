@@ -42,7 +42,7 @@ export {
   ToolCallStatus,
 } from './opencode.events.ts';
 export { createMessageId } from './opencode.message-id.ts';
-export { lastToolRule } from './opencode.permission-rules.ts';
+export { lastToolRule, matchesTool, toolKey } from './opencode.permission-rules.ts';
 export { createLocalPlugin } from './opencode.plugin.ts';
 export { recallPage, visibleRecallTool } from './opencode.recall.ts';
 export { createMcpTransport } from './opencode.registration.ts';

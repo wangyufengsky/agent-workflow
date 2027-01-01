@@ -142,6 +142,7 @@ function PermissionCard({
     if (permissions.foldedPermissionSeqs.has(entry.seq)) return null;
     return <PermissionRecord request={entry.data} decision={permissions.replies.get(entry.seq)} />;
   }
+  const call = open.callId ? permissions.calls.get(open.callId) : undefined;
   const answer = (decision: PermissionDecision) => reply.mutate({ id: conversation.id, permissionId, reply: decision });
   return (
     <section className={cards.card} data-tone="wait" aria-label={C.permissionTitle}>
@@ -166,11 +167,19 @@ function PermissionCard({
         />
       </header>
       {open.reason && <p>{open.reason}</p>}
+      {open.bashGrant !== null && patterns.length === 1 && patterns[0] === '*' && (
+        <p className="hint">{C.wildcardPermission}</p>
+      )}
       {permission === SKILL_PERMISSION && <p className="hint">{C.skillPermissionNotice}</p>}
       <pre className={cards.json}>
         {open.bashGrant?.command ??
           ATTEMPT_COPY.permission(permission, patterns.join(permission === SKILL_PERMISSION ? '\n' : ' '))}
       </pre>
+      {call &&
+        call.tool === permission &&
+        patterns.length === 1 &&
+        patterns[0] === '*' &&
+        Object.keys(call.input).length > 0 && <pre className={cards.json}>{JSON.stringify(call.input, null, 2)}</pre>}
       {open.bashGrant && <p className="hint">{open.bashGrant.directory}</p>}
       <div className={cards.actions}>
         <Button size="sm" variant="primary" disabled={reply.isPending} onClick={() => answer(PermissionDecision.Once)}>

@@ -4,7 +4,7 @@ import { MCP_ASSISTANT_TOOL_PREFIX } from '../../constants/opencode.ts';
 import { AssistantToolName, assistantTurnStatusSchema, externalMcpStatusSchema } from '../../enums/assistant.ts';
 import { deckStatusSchema } from '../../enums/deck.ts';
 import { designStatusSchema } from '../../enums/design.ts';
-import { DevelopmentRole, DevelopmentWorkspaceKind } from '../../enums/development.ts';
+import { DevelopmentRole, DevelopmentWorkspaceKind, HostSelectionKind } from '../../enums/development.ts';
 import { EntityKind } from '../../enums/entity.ts';
 import { initiativeStatusSchema } from '../../enums/initiative.ts';
 import { knowledgeTurnStatusSchema } from '../../enums/knowledge.ts';
@@ -155,15 +155,42 @@ export const applyDelegationResultSchema = z.object({
 });
 export type ApplyDelegationResultDTO = z.infer<typeof applyDelegationResultSchema>;
 export const workspaceToolNamesSchema = z.array(key);
+export const hostSelectionSchema = z.object({
+  id: key,
+  kind: z.enum(HostSelectionKind),
+  name: key,
+  enabled: z.boolean(),
+});
+export type HostSelection = z.infer<typeof hostSelectionSchema>;
+export const mcpSourceSchema = z.enum(['global', 'workspace', 'runtime', 'opencode']);
+const availability = {
+  available: z.boolean(),
+  reason: z.enum(['role', 'parent', 'offline', 'model', 'conflict', 'unavailable', 'denied', 'missing']).optional(),
+  conflict: key.optional(),
+};
+export const hostToolSchema = z.object({
+  ...availability,
+  name: key,
+  description: z.string().optional(),
+  parameters: z.array(z.string()).optional(),
+  selected: z.boolean(),
+});
+export type HostToolDTO = z.infer<typeof hostToolSchema>;
 export const workspaceToolsSchema = z.object({
   directory: key,
   shared: z.array(z.object({ id: key, title: z.string() })),
   canEnable: z.boolean(),
+  hostTools: z.array(hostToolSchema),
+  failed: z.array(z.enum(['config', 'mcp', 'tools', 'languages'])),
   unavailableGrants: z.array(key).optional(),
   servers: z.array(
     z.object({
       name: key,
-      source: z.enum(['global', 'workspace']),
+      source: mcpSourceSchema,
+      dynamic: z.literal(true).optional(),
+      ...availability,
+      selected: z.boolean(),
+      previousKind: z.enum(['static', 'dynamicMcp']).optional(),
       hostControlled: z.literal(true).optional(),
       status: externalMcpStatusSchema,
       error: z.string().optional(),

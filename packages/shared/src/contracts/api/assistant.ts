@@ -17,7 +17,7 @@ import { permissionDecisionSchema } from '../../enums/inbox.ts';
 import { operationRiskSchema, permissionModeSchema } from '../../enums/system.ts';
 import { errorInfoSchema } from '../../errors/codes.ts';
 import { excelProgressSchema } from '../mcp/excel-script.ts';
-import { workReferenceSchema } from './assistant-collaboration.ts';
+import { mcpSourceSchema, workReferenceSchema } from './assistant-collaboration.ts';
 import { assistantCommandSchema } from './assistant-commands.ts';
 import {
   assistantWorkspaceSchema,
@@ -35,6 +35,7 @@ import { assistantSkillIdsSchema } from './skills.ts';
 /** A permission request of the assistant's session, answered in the panel (15 §6). Kept in memory, like opencode's. */
 export const assistantPermissionRequestSchema = z.object({
   permissionId: z.string(),
+  callId: z.string().optional(),
   permission: z.string(),
   patterns: z.array(z.string()),
   reason: z.string().optional(),
@@ -272,6 +273,7 @@ export const confirmAssistantCallRequestSchema = z.object({
 
 /** An MCP server of the user's own opencode configuration (calendar and the like) the assistant can use (28 §4). */
 export const externalMcpServerSchema = z.object({
+  source: mcpSourceSchema.optional(),
   name: z.string(),
   status: externalMcpStatusSchema,
   /** Why it failed, as opencode tells it; null unless failed. */
