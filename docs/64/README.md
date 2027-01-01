@@ -1,6 +1,6 @@
 # 64 · 在 AW 使用宿主 OpenCode 的能力
 
-**详细设计 · 精简修订稿**　基线 AW v2.2.0（`535d7a4c`）与 OpenCode 1.19.0。第一阶段已实现宿主工具与动态 MCP。Skill、命令按后续两个 PR 交付，验收范围见开发计划。
+**详细设计 · 精简修订稿**　基线 AW v2.2.0（`535d7a4c`）与 OpenCode 1.19.0。前两阶段已实现宿主工具、动态 MCP 和 Skill 直接选用。命令按第三个 PR 交付，验收范围见开发计划。
 
 [工具与权限](tools.md) · [Skill 与命令](skills-commands.md) · [三个 PR 与验收](plan.md)
 

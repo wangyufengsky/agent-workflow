@@ -2,6 +2,7 @@ import {
   type AssistantConversationDTO,
   AssistantTurnStatus,
   DevelopmentRole,
+  hostSkillName,
   TranscriptEntryKind as Kind,
   type ProjectDTO,
   type SkillRef,
@@ -64,7 +65,7 @@ function Materials({
   const skills = new Map<string, SkillRef>();
   const attachments = new Map<string, { id: string; name: string }>();
   for (const e of users) {
-    for (const item of e.data.skills ?? []) skills.set(item.id, item);
+    for (const item of e.data.skills ?? []) if (!hostSkillName(item.id)) skills.set(item.id, item);
     for (const file of e.data.attachments ?? []) attachments.set(file.id, file);
   }
   const library = useQuery({ ...skillsQuery, enabled: skills.size > 0 || draftSkills.length > 0 });
@@ -82,7 +83,7 @@ function Materials({
         .map(({ id, name, version }) => ({ id, name, version }))
     : seq === undefined
       ? [...skills.values()]
-      : (turn?.data.skills ?? []);
+      : (turn?.data.skills ?? []).filter((item) => !hostSkillName(item.id));
   for (const file of files) attachments.set(file.id, file);
   for (const item of defaults) skills.set(item.id, item);
   const [selection, setChosen] = useState<SkillRef[]>();

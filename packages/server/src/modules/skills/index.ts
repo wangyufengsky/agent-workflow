@@ -19,6 +19,7 @@ import { createSkillGeneration, type GenerationDeps } from './skill-generation.t
 import { createSkillsService } from './skills.service.ts';
 
 export type { ExcelSkills } from './skill-excel.ts';
+export type { HostSnapshot } from './skill-host.ts';
 export { createSkillRuntime, type SkillRuntime } from './skill-runtime.ts';
 export type { FixedPromptCost, SkillsService } from './skills.service.ts';
 

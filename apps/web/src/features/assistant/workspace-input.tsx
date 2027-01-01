@@ -294,8 +294,8 @@ export function useWorkspaceInput(
     props: {
       ...slash.props,
       'data-assistant-input': true,
-      onBlur: () => {
-        slash.props.onBlur();
+      onBlur: (event: React.FocusEvent<HTMLTextAreaElement>) => {
+        slash.props.onBlur(event);
         at(null);
       },
       ...(mention === undefined

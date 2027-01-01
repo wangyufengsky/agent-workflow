@@ -1,4 +1,4 @@
-import { ErrorCode, type SkillRef } from '@aw/shared';
+import { ErrorCode, hostSkillName, type SkillRef } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
@@ -29,7 +29,8 @@ function PublishedFiles({ skill }: { skill: SkillRef }) {
   );
 }
 
-const versionName = ({ name, version }: SkillRef) => `${name} · ${C.version(version)}`;
+export const versionName = ({ id, name, version }: SkillRef) =>
+  hostSkillName(id) ? C.hostLabel(name) : `${name} · ${C.version(version)}`;
 
 export function UsedSkills({ skills, label = C.used }: { skills: readonly SkillRef[]; label?: string }) {
   const [selected, setSelected] = useState<SkillRef>();
@@ -37,7 +38,11 @@ export function UsedSkills({ skills, label = C.used }: { skills: readonly SkillR
     <div className={`hint ${styles.used}`}>
       {label}
       {skills.map((item) =>
-        item.id.startsWith('builtin:') ? (
+        hostSkillName(item.id) ? (
+          <span className="mono" key={item.id} title={C.hostCurrent}>
+            {versionName(item)}
+          </span>
+        ) : item.id.startsWith('builtin:') ? (
           <span className="mono" key={item.id} title={C.builtinReadOnly}>
             {versionName(item)}
           </span>

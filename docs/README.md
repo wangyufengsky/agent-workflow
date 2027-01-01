@@ -61,7 +61,7 @@ agent-workflow 是一个本地桌面应用。用户可以先和助手讨论，�
 | [61-main-conversation-continuity.md](61-main-conversation-continuity.md) | 主会话引用、五类工作往返与一次性条件唤醒，含修复前实测与 [v2.0.19 联合验收](design/main-conversation-continuity/acceptance.md) | 产品 / 开发 / 测试 |
 | [62 · SSH 远程服务器工作台](62/README.md) | 自然语言连接、自动校验主机指纹、记住对话目标、AI 操作时自动展开侧栏、复用 63 传输原件、人工接管、编辑和多环境对比，含[交互原型](62/index.html)和[开发计划](62/plan.md)（A 至 E 已实现） | 产品 / 开发 / 测试 |
 | [63 · 本地文件引用与大文件支持](63/README.md) | 桌面文件选择与拖放、快照与路径引用、AI 按需读取和 SSH 文件来源，含[开发计划](63/plan.md)（A、B 已实现） | 产品 / 开发 / 测试 |
-| [64 · 在 AW 使用宿主 OpenCode 的能力](64/README.md) | 宿主工具与 MCP 已实现。Skill 直接选用和自定义命令待实施，含[三个 PR 与验收用例](64/plan.md) | 产品 / 开发 / 测试 |
+| [64 · 在 AW 使用宿主 OpenCode 的能力](64/README.md) | 宿主工具、MCP 与 Skill 直接选用已实现。自定义命令待实施，含[三个 PR 与验收用例](64/plan.md) | 产品 / 开发 / 测试 |
 
 ## 维护规则
 

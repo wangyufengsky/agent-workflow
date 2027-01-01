@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import {
   AppError,
   ErrorCode,
+  hostSkillName,
   PermissionDecision,
   type PermissionMode,
   RECALL_PAGE_MAX_CHARS,
@@ -16,6 +17,7 @@ import {
 import { execa } from 'execa';
 import { decidePermission, grantKey } from '../permissions/index.ts';
 import { bindExcelSkills } from './skill-excel.ts';
+import type { HostSnapshot } from './skill-host.ts';
 import { skillSummary } from './skill-markdown.ts';
 import type { SkillsService } from './skills.service.ts';
 
@@ -42,7 +44,7 @@ type ScriptAccess = {
 
 /** 固定本轮可见版本。工具参数只能选名字，不能指定其他目录、版本或会话。 */
 export function createSkillRuntime(
-  snapshots: SkillSnapshot[],
+  snapshots: HostSnapshot[],
   library: SkillsService,
   guide?: (name: string, bytes: number) => string,
 ) {
@@ -62,16 +64,15 @@ export function createSkillRuntime(
     return skill;
   }
 
-  async function authorize(
-    skill: SkillSnapshot,
-    context: SkillUseContext,
-    request: Parameters<ScriptAccess['ask']>[0],
-  ) {
+  async function authorize(skill: HostSnapshot, context: SkillUseContext, request: Parameters<ScriptAccess['ask']>[0]) {
     const { access, signal } = context;
     if (!access) throw new AppError(ErrorCode.McpToolNotAllowed, 'This role cannot run scripts');
     // 相同路径可以指向重建后的另一目录，原授权仍只属于原会话产物目录。
     const scope = access.outputIdentity ? [access.outputIdentity] : [];
-    const key = grantKey({ permission: SKILL_PERMISSION, patterns: [skill.id, ...scope, ...request.patterns] });
+    const key = grantKey({
+      permission: SKILL_PERMISSION,
+      patterns: [skill.id, ...(skill.hostRoot ? [skill.hostRoot] : []), ...scope, ...request.patterns],
+    });
     const decision = await decidePermission(access.mode, () =>
       access.grants.has(key) ? { reply: PermissionDecision.Once } : {},
     );
@@ -157,17 +158,23 @@ export function createSkillRuntime(
           skills: skills.map((skill) => ({
             name: skill.name,
             description: skill.description ?? skillSummary(skill),
-            version: skill.version,
+            ...(hostSkillName(skill.id) ? { source: 'OpenCode' as const } : { version: skill.version }),
           })),
         };
       }
       const skill = select(input.name, context);
-      const { name, version } = skill;
+      const { name } = skill;
+      const reference = hostSkillName(skill.id)
+        ? { name, source: 'OpenCode' as const }
+        : { name, version: skill.version };
       // 旧任务和手选的内置指令只有正文快照，不能按名字读取其他包里的文件。
-      const instructionsOnly = skill.description === undefined || skill.id.startsWith('builtin:');
+      const instructionsOnly =
+        skill.description === undefined ||
+        skill.id.startsWith('builtin:') ||
+        (hostSkillName(skill.id) && !skill.hostRoot);
       if (input.action === 'load') {
         const files = instructionsOnly ? [] : library.files(skill);
-        return { name, version, files, ...page(skill.body, { action: 'load', name }, input.offset) };
+        return { ...reference, files, ...page(skill.body, { action: 'load', name }, input.offset) };
       }
       if (instructionsOnly) throw new AppError(ErrorCode.McpToolNotAllowed, 'This snapshot contains only instructions');
       if (!input.path) throw new AppError(ErrorCode.ValidationFailed, 'A package-relative path is required');
@@ -179,8 +186,7 @@ export function createSkillRuntime(
             path: input.path,
           });
         return {
-          name,
-          version,
+          ...reference,
           ...page(data.toString('utf8'), { action: 'read', name, path: input.path }, input.offset),
         };
       }
@@ -191,7 +197,7 @@ export function createSkillRuntime(
         permissionId: randomUUID(),
         permission: SKILL_PERMISSION,
         patterns: [
-          `${name} · v${version}`,
+          hostSkillName(skill.id) ? name + ' · OpenCode' : name + ' · v' + skill.version,
           JSON.stringify([interpreter, input.path, ...args]),
           directory === outputDirectory
             ? `工作目录：包副本 · 输入和输出：${directory}`
@@ -221,7 +227,7 @@ export function createSkillRuntime(
             stderr: result.stderr,
           });
         publishOutputs?.();
-        return { name, version, outputDirectory, stdout: result.stdout, stderr: result.stderr };
+        return { ...reference, outputDirectory, stdout: result.stdout, stderr: result.stderr };
       } finally {
         release?.();
         await rm(copy, { recursive: true, force: true });

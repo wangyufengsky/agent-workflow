@@ -52,7 +52,10 @@ export async function startService(env: NodeJS.ProcessEnv, cwd: string) {
 /** 同一份脚本模型和业务断言，只改变 OpenCode 的启动方。配置目录均由当前测试创建。 */
 export async function createScriptedApp(
   config: string,
-  options: Pick<TestAppOptions, 'cipher' | 'dataDir' | 'routes' | 'browserHost'> = {},
+  {
+    externalSkills,
+    ...options
+  }: Pick<TestAppOptions, 'cipher' | 'dataDir' | 'routes' | 'browserHost'> & { externalSkills?: boolean } = {},
 ): Promise<TestApp> {
   const home = await realpath(dirname(config));
   const env = isolatedHome(
@@ -82,7 +85,8 @@ export async function createScriptedApp(
   }
   try {
     if (reuse) {
-      service = await startService(env, home);
+      // 只有测试自己启动的外部服务会读取合成的 ~/.agents。独立托管仍按产品默认策略。
+      service = await startService(externalSkills ? { ...env, OPENCODE_DISABLE_EXTERNAL_SKILLS: '0' } : env, home);
       const saved = await t.call(setOpencodeConnectionOp, {
         ...DEFAULT_OPENCODE_CONNECTION,
         mode: OpencodeMode.External,

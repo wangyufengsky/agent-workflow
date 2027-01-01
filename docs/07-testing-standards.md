@@ -468,3 +468,5 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 ## 宿主能力验收（64）
 
 [验收矩阵](64/plan.md)对应真实 OpenCode、自管与复用两组。assistant.host-tools.oc.test.ts 核对请求头、实际工具、权限、媒体、取消及重启，assistant.host-tools.int.test.ts 与原工作区授权测试核对变更顺序、失联和同名授权。host-capabilities.browser.spec.ts 验证局部读取失败、重查保留草稿和通配审批卡。host-capabilities.electron.spec.ts 在临时用户目录启动 Electron，用本机脚本模型核对点击、工具调用与原对话回执。
+
+宿主 Skill 验收见 [T12–T15、T21](64/plan.md)。在测试 HOME 写入独有标记，核对宿主有效清单、模型的实际请求、脚本执行次数、包原件与历史。只重载测试创建的临时实例。托管测试保留 D206、D207，五类来源由显式开启外部发现的复用服务验证。

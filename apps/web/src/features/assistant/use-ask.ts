@@ -1,6 +1,7 @@
 import {
   type AssistantCommand,
   type AssistantConversationDTO,
+  hostSkillName,
   type ModelEffort,
   PermissionMode,
   type SendAssistantMessageRequest,
@@ -171,6 +172,8 @@ export function useAsk(
         void navigate({ to: ROUTES.home, search: (s) => ({ projectId: s.projectId, ...originalSession(target) }) });
     }
 
+    const fixed = skillIds.filter((id) => !hostSkillName(id));
+    const hostSkillNames = skillIds.flatMap((id) => hostSkillName(id) ?? []);
     send.mutate({
       id: conversation?.id ?? createTarget,
       onAccepted: accepted,
@@ -180,7 +183,8 @@ export function useAsk(
       ...(refs.length && { workspaceFiles: refs }),
       ...(command && { command }),
       ...delivery,
-      ...(skillIds.length && { skillIds }),
+      ...(fixed.length && { skillIds: fixed }),
+      ...(hostSkillNames.length && { hostSkillNames }),
       ...(attachmentIds.length && { attachmentIds }),
     });
   }

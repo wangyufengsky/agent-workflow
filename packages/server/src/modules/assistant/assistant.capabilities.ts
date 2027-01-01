@@ -7,6 +7,8 @@ import {
   DevelopmentRole,
   type DevelopmentWorkspaceKind,
   ErrorCode,
+  hostSkillId,
+  hostSkillName,
   MCP_ASSISTANT_TOOL_PREFIX,
   McpToolName,
   modelEfforts,
@@ -118,17 +120,25 @@ export function selectUserSkills(
   projectId: string | null,
   ids: string[],
   prior: SkillRef[] = [],
+  hostNames: string[] = [],
 ) {
   // 工具按名称调用。曾选的版本可能已改名，原名又被另一个包使用。
   // 本轮明确选择优先，其次才是原方案的版本，自动候选不能替代任何手选包。
   const selectedNow = library.selected(ids, projectId);
   const overlaps = (ref: SkillRef, selected: SkillRef[]) =>
     selected.some((item) => item.id === ref.id || item.name === ref.name);
-  const carry = prior.filter((ref) => !overlaps(ref, selectedNow));
+  const live = hostNames.map((name) => ({ id: hostSkillId(name), name, version: 0 }));
+  const names = new Set(selectedNow.map((skill) => skill.name));
+  for (const { name } of live) {
+    if (names.has(name)) throw new AppError(ErrorCode.SkillNameTaken, 'Choose one source per skill name', { name });
+    names.add(name);
+  }
+  // 方案转开发只携带固定版本，不把原目录的活引用按名字带进新项目。
+  const carry = prior.filter((ref) => !hostSkillName(ref.id) && !overlaps(ref, [...selectedNow, ...live]));
   const pinned = library.resumeSelected(carry, projectId);
   if (pinned.length !== carry.length)
     throw new AppError(ErrorCode.SkillAssistantDisabled, 'A selected skill is no longer available');
-  const selected = [...pinned, ...selectedNow];
+  const selected = [...pinned, ...selectedNow, ...live];
   const automatic = library.automatic(projectId).filter((item) => !overlaps(item, selected));
-  return { selected, available: [...selected, ...automatic] };
+  return { selected, available: [...pinned, ...selectedNow, ...automatic] };
 }

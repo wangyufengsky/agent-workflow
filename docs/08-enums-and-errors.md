@@ -913,3 +913,7 @@ class AppError extends Error {
 共享终端写入方 `SshWriter` 为 `assistant` 或 `user`。`SshActivityKind` 增加 `terminal_open`、`terminal_read`、`terminal_write` 和 `terminal_close`。
 
 远程编辑活动为 `SshActivityKind.Edit`（`edit`）。执行中发现版本变化时返回 `failed` 和 `file.conflict`，按回执的最新 `page` 核对。
+
+## 宿主 Skill（64）
+
+宿主 Skill 只按当前目录的有效名称选用。名称已消失返回 `SKILL_NOT_FOUND`，同轮重复选择同一名称返回 `SKILL_NAME_TAKEN`。请求清单失败返回 `OPENCODE_REQUEST_FAILED`，不透传宿主配置。包内资源与脚本沿用已有包错误和权限错误。

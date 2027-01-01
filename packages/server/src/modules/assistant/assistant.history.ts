@@ -10,6 +10,7 @@ import {
   type ForkAssistantMessage,
   type HistoryPreview,
   type HistorySelection,
+  hostSkillName,
   MCP_ASSISTANT_TOOL_PREFIX,
   type OpenDevelopmentConversation,
   PermissionMode,
@@ -351,9 +352,11 @@ export function createAssistantHistory(deps: Deps) {
     idle(input.id);
     const { first, last, count, changes, conflicts, revision } = await selection(input);
     let prompt = '';
+    let hostSkillNames: string[] = [];
     for await (const entry of transcripts.snapshot(get(input.id))) {
       if (entry.seq === first.startSeq && entry.kind === TranscriptEntryKind.UserMessage) {
         prompt = entry.data.text;
+        hostSkillNames = (entry.data.skills ?? []).flatMap((s) => hostSkillName(s.id) ?? []);
         break;
       }
     }
@@ -362,6 +365,7 @@ export function createAssistantHistory(deps: Deps) {
       conflicts,
       revision,
       prompt,
+      ...(hostSkillNames.length && { hostSkillNames }),
       first: first.turnId,
       last: last.turnId,
       count,

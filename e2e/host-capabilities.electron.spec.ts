@@ -6,9 +6,11 @@ import { expect, test } from '@playwright/test';
 import { startProbe } from '../packages/server/test/helpers/external-mcp.ts';
 import { desktop } from './collaboration-desktop.ts';
 import { collaborationModel } from './collaboration-model.ts';
-import { createRepo, openWorkspaceTab } from './helpers.ts';
+import { addFromMenu, createRepo, openWorkspaceTab } from './helpers.ts';
 
-test('T03/T07/T08 在开发对话直接启用宿主插件与运行时 MCP，模型实际调用后在原对话回执', async ({ request }, info) => {
+test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运行时 MCP，模型实际调用后在原对话回执', async ({
+  request,
+}, info) => {
   // 真实桌面冷启动、OpenCode、创建目录实例和三轮模型往返。
   test.setTimeout(120000);
   const root = mkdtempSync(join(tmpdir(), 'aw-host-'));
@@ -30,11 +32,20 @@ test('T03/T07/T08 在开发对话直接启用宿主插件与运行时 MCP，模�
     };
   }}`,
   );
+  const skill = join(repo, '.opencode', 'skills', 'project-guide');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    '---\nname: project-guide\ndescription: 核对发布工单与变更范围\n---\nRELEASE_CHECK_GUIDE',
+  );
+  writeFileSync(join(skill, 'checklist.md'), '核对发布批次和工单');
   const actual: string[][] = [];
+  const received: string[] = [];
   const model = collaborationModel({ projectId: '', workflowId: '' }, ({ messages, tools }) => {
     if (!tools?.length) return '发布检查';
     const names = tools.map((t) => t.function.name);
     actual.push(names);
+    received.push(JSON.stringify(messages));
     // 媒体可由 OpenCode 单独追加用户消息，按本轮原请求找到实际工具结果。
     const start = messages.findLastIndex(
       (m) => m.role === 'user' && /检查发布批次|停用后的工具/u.test(JSON.stringify(m.content)),
@@ -58,7 +69,7 @@ test('T03/T07/T08 在开发对话直接启用宿主插件与运行时 MCP，模�
   let session: Awaited<ReturnType<typeof desktop>> | undefined;
   try {
     session = await desktop(root, join(root, 'profile'), `http://127.0.0.1:${addr.port}`, request);
-    const { page, origin, patch, post } = session;
+    const { page, origin, patch, post, read } = session;
     await expect(page.getByTestId('check-可用的模型')).toContainText('已就绪', { timeout: 60000 });
     const token = await page.evaluate(() => window.aw?.apiToken);
     const { id: projectId } = await (await post('/projects', { repoPath: repo })).json();
@@ -112,7 +123,17 @@ test('T03/T07/T08 在开发对话直接启用宿主插件与运行时 MCP，模�
         scale: 'css',
       });
     }
+    expect(received[0]).not.toContain('RELEASE_CHECK_GUIDE');
+    await addFromMenu(page, '添加 Skill');
+    const picker = page.getByRole('listbox', { name: '选择 Skill' });
+    const fromHost = picker.getByRole('option', { name: /project-guide.*项目配置.*正文与资源/ });
+    await fromHost.click();
+    await expect(page.getByRole('button', { name: '移除 project-guide · 来自 OpenCode' })).toBeVisible();
+    const start = received.length;
     await send('检查发布批次', '批次 42 的工单已核对。');
+    expect(received[start]?.split('RELEASE_CHECK_GUIDE')).toHaveLength(2);
+    await expect(messages).toContainText('project-guide · 来自 OpenCode');
+    expect((await read('/skills')).items).toEqual([]);
     expect(actual.at(-1)).toEqual(expect.arrayContaining(['hostecho', 'tickets_read']));
     expect(probe.mcp.calls.map((c) => c.name)).toEqual(['read']);
     for (const row of [plugin, service]) {
@@ -123,6 +144,37 @@ test('T03/T07/T08 在开发对话直接启用宿主插件与运行时 MCP，模�
     expect(actual.at(-1)).not.toContain('tickets_read');
     expect(actual.at(-1)).not.toContain('hostecho');
     expect(probe.errors).toEqual([]);
+    await addFromMenu(page, '添加 Skill');
+    await fromHost.locator('..').getByRole('button', { name: '保存到我的 Skill' }).click();
+    const editor = page.getByRole('dialog', { name: '保存到我的 Skill' });
+    await expect(editor).toContainText('checklist.md');
+    await editor.getByRole('button', { name: '保存 Skill', exact: true }).click();
+    await expect(editor).toBeHidden();
+    await expect(input).toBeFocused();
+    expect((await read('/skills')).items).toMatchObject([{ name: 'project-guide', version: 1 }]);
+    for (const theme of [ThemeId.Default, ThemeId.Codex]) {
+      await patch('/settings', { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await input.fill('/project-guide');
+      const menu = page.getByRole('listbox');
+      const mine = menu.getByRole('option', { name: /project-guide.*我的版本 v1/ });
+      await expect(mine).toBeVisible();
+      const projectGuide = menu.getByRole('option', { name: /project-guide.*项目配置/ });
+      await expect(projectGuide).toBeVisible();
+      await input.press('ArrowDown');
+      await expect(projectGuide).toHaveAttribute('aria-selected', 'true');
+      await menu
+        .locator('..')
+        .screenshot({ path: info.outputPath('skills-' + theme + '.png'), animations: 'disabled', scale: 'css' });
+      await input.press('Escape');
+      await input.fill('');
+    }
+    await addFromMenu(page, '添加 Skill');
+    await picker.getByRole('option', { name: /project-guide.*我的版本 v1/ }).click();
+    await addFromMenu(page, '添加 Skill');
+    await fromHost.click();
+    await expect(page.getByRole('button', { name: /移除 project-guide/ })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '移除 project-guide · 来自 OpenCode' })).toBeVisible();
   } finally {
     await session?.app.close();
     await probe.close();

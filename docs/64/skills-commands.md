@@ -4,6 +4,8 @@
 
 ## 1. PR 2 · 在「我的 Skill」直接选用
 
+**已实现。** 输入框「＋ → 添加 Skill」或斜杠菜单均可进入。参见[亮色](acceptance/skills-codex.png)、[暗色](acceptance/skills-default.png)与[测试记录](plan.md)。外部服务按其自身配置发现指南。独立托管沿用 D206、D207 的内置路径和外部目录策略。两种模式都只列宿主实际加载的条目，内置方法仍从原白名单选用。
+
 在 [现有选择器](../../apps/web/src/features/skills/assistant-skill-picker.tsx) 增加「来自 OpenCode」。用户可以立即使用宿主提供的内容，也可以明确保存为自己的版本。
 
 ```text

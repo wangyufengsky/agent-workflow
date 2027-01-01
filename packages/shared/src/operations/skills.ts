@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   discoverSkillsSchema,
   getSkillVersionSchema,
+  hostSkillSchema,
   previewSkillSchema,
   projectSkillBindingSchema,
   SKILL_REQUEST_MAX_BYTES,
@@ -20,6 +21,28 @@ import { defineOperationContract } from './define.ts';
 
 const common = { expose: { palette: false, assistant: false }, credentialFields: [] } as const;
 const skillId = z.object({ id: z.uuid() });
+
+const hostScope = z.object({ id: z.string().min(1).optional() });
+export const listHostSkillsOp = defineOperationContract({
+  ...common,
+  id: 'skills.listHost',
+  title: 'op.skills.listHost',
+  description: 'List effective OpenCode skills for this conversation without reading package files',
+  input: hostScope,
+  output: z.object({ items: z.array(hostSkillSchema) }),
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/skills/host' },
+});
+export const previewHostSkillOp = defineOperationContract({
+  ...common,
+  id: 'skills.previewHost',
+  title: 'op.skills.previewHost',
+  description: 'Preview an effective OpenCode skill before saving it to the library',
+  input: hostScope.extend({ name: z.string().min(1) }),
+  output: skillPackageSchema,
+  risk: OperationRisk.Read,
+  http: { method: 'POST', path: '/skills/host/preview' },
+});
 
 export const listSkillsOp = defineOperationContract({
   ...common,

@@ -29,6 +29,7 @@ import type { ProjectsService } from '../projects/index.ts';
 import type { RolesService } from '../roles/index.ts';
 import type { WorkflowsService } from '../workflows/index.ts';
 import { invalidPackage } from './skill-error.ts';
+import { type HostSnapshot, hostCatalog, hostFile, hostPaths } from './skill-host.ts';
 import { checkSkillLimits } from './skill-limits.ts';
 import { assistantSkillPrompt, parseSkillMarkdown, snapshotSkill, withUserSkills } from './skill-markdown.ts';
 import { discoverSkills, previewSkill } from './skill-sources.ts';
@@ -320,11 +321,24 @@ export function createSkillsService(deps: {
         : { system: withUserSkills(system, skills, budget), suggestions: [] };
     },
     list: () => repo.list(),
-    directory: versions.directory,
-    files: versions.files,
+    async host(directory: string, project: boolean) {
+      const items = await deps.opencode.nativeSkills(directory).catch(() => {
+        // 宿主错误体可能带配置文件原文，不回显给对话或写入日志。
+        throw new AppError(ErrorCode.OpencodeRequestFailed, 'Could not read OpenCode skills');
+      });
+      return hostCatalog(items, deps.env, project ? directory : undefined);
+    },
+    directory(skill: HostSnapshot) {
+      if (!skill.hostRoot) return versions.directory(skill);
+      // 只有脚本获批后才准备临时副本。复制前复核整包类型、文件数和大小。
+      hostPaths(skill.hostRoot);
+      return skill.hostRoot;
+    },
+    files: (skill: HostSnapshot) => (skill.hostRoot ? hostPaths(skill.hostRoot) : versions.files(skill)),
     // 使用与用户命令一致的启动环境，隔离桌面后端的内部变量和访问令牌。
     scriptEnv: () => toolEnvironment(deps.env),
-    file: versions.file,
+    file: (skill: HostSnapshot, path: string) =>
+      skill.hostRoot ? hostFile(skill.hostRoot, path) : versions.file(skill, path),
     version(id: string, version: number) {
       // 任务和消息引用的版本独立于当前库条目。删除只解除选用和编辑权限。
       return { ...versions.read({ id, version }), projectId: repo.find(id)?.projectId };
