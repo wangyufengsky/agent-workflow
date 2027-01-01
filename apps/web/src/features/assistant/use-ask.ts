@@ -188,5 +188,5 @@ export function useAsk(
       ...(attachmentIds.length && { attachmentIds }),
     });
   }
-  return { ask, isPending: pending.includes(draftId), error: send.error };
+  return { ask, isPending: pending.includes(draftId), error: send.error, reset: send.reset };
 }

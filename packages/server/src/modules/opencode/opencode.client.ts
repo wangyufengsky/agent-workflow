@@ -15,7 +15,7 @@ import {
   type PermissionRule,
 } from '@aw/shared';
 import { modelInputBudget } from '@aw/shared/context';
-import type { AppSkillsResponse, Config, LspStatus } from '@opencode-ai/sdk/v2';
+import type { AppSkillsResponse, CommandListResponse, Config, LspStatus } from '@opencode-ai/sdk/v2';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
 import { measureDefinition } from '../../core/tool-definition.ts';
@@ -44,6 +44,10 @@ import type { OpencodeRuntime } from './opencode.runtime.ts';
 const THROW = { throwOnError: true } as const;
 const requestOptions = (signal?: AbortSignal) => (signal === undefined ? THROW : { ...THROW, signal });
 
+const commandModelSchema = z.object({
+  temporary: z.string(),
+  prior: z.object({ id: z.string(), providerID: z.string(), variant: z.string().optional() }),
+});
 const responseCauseSchema = z.object({ status: z.number() });
 const permissionNotFoundCauseSchema = z.object({
   status: z.literal(404),
@@ -98,7 +102,7 @@ export type PromptInput = {
   model?: ModelRef;
   /** Appended to the agent prompt for this message (role prompt, 12 §2). */
   system?: string;
-  command?: string;
+  command?: string | { name: string; arguments: string; restoreModel?: ModelRef };
   text: string;
   /** 主会话模型声明支持图片输入时，随本条消息直接附带的 PNG / JPEG 原图（30 §3.2）。 */
   images?: readonly PromptImage[];
@@ -133,6 +137,7 @@ export type OpencodeClient = {
   createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
   defaultToolModel(directory: string): Promise<string | undefined>;
+  nativeCommands(directory: string): Promise<CommandListResponse>;
   nativeSkills(directory: string): Promise<AppSkillsResponse>;
   nativeToolIds(directory: string): Promise<string[]>;
   nativeTools(directory: string, model: ModelRef): Promise<{ id: string; description: string; parameters: unknown }[]>;
@@ -140,7 +145,7 @@ export type OpencodeClient = {
   sessionMessages(input: SessionRequest): Promise<import('@aw/shared/context').Messages>;
   agentRules(directory: string, agent: string, signal?: AbortSignal): Promise<PermissionRule[] | undefined>;
   sessionRules(input: SessionRequest): Promise<PermissionRule[]>;
-  sessionPolicy(input: SessionRequest): Promise<SessionPolicy>;
+  sessionPolicy(input: SessionRequest & { resume?: boolean }): Promise<SessionPolicy>;
   setPermissions(
     input: SessionRequest & { permission: PermissionRule[]; sync?: SessionPolicy & { agent: string } },
   ): Promise<void>;
@@ -300,15 +305,36 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       throw new AppError(ErrorCode.AssistantModelUnavailable, 'Provider unavailable in offline mode');
   }
 
-  async function sessionPolicy({ sessionId, directory, signal }: SessionRequest): Promise<SessionPolicy> {
-    const { data } = await request('session.get', () =>
-      runtime.sdk().session.get({ sessionID: sessionId, directory }, requestOptions(signal)),
-    );
-    return {
-      applied: data.permission ?? [],
-      metadata: data.metadata ?? {},
-      ...(data.model && { model: data.model.providerID + '/' + data.model.id }),
-    };
+  async function sessionPolicy({
+    sessionId,
+    directory,
+    signal,
+    resume,
+  }: SessionRequest & { resume?: boolean }): Promise<SessionPolicy> {
+    const sdk = runtime.sdk();
+    const options = requestOptions(signal);
+    const at = { sessionID: sessionId, directory };
+    const { data } = await request('session.get', () => sdk.session.get(at, options));
+    const metadata = data.metadata ?? {};
+    const marker = commandModelSchema.safeParse(metadata.awCommandModel);
+    let model = data.model;
+    if (marker.success) {
+      // 1.19.0 会记住命令模型。清单只预览下一轮的值，实际续聊时才恢复，不受上一轮断线影响。
+      if (model && marker.data.temporary === model.providerID + '/' + model.id) {
+        const { id, providerID, variant } = marker.data.prior;
+        const prior = { id, providerID, ...(variant && { variant }) };
+        model = prior;
+        if (resume)
+          await request('session.switchModel', () =>
+            sdk.v2.session.switchModel({ sessionID: sessionId, model: prior }, options),
+          );
+      }
+      if (resume) {
+        delete metadata.awCommandModel;
+        await request('session.update', () => sdk.session.update({ ...at, metadata }, options));
+      }
+    }
+    return { applied: data.permission ?? [], metadata, ...(model && { model: model.providerID + '/' + model.id }) };
   }
 
   async function listModels(directory?: string, signal?: AbortSignal) {
@@ -382,6 +408,7 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     }: Parameters<OpencodeClient['runCommand']>[0],
     context?: string,
     images?: readonly PromptImage[],
+    native?: Exclude<PromptInput['command'], string | undefined>,
   ) {
     const selected = await selection(sessionId, directory, model, efforts, signal);
     const separator = text.search(/\s/);
@@ -398,18 +425,28 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         : []),
       ...imageParts(images),
     ];
+    const sdk = runtime.sdk();
+    if (native?.restoreModel && model) {
+      const at = { sessionID: sessionId, directory };
+      const { data } = await request('session.get', () => sdk.session.get(at, requestOptions(signal)));
+      const prior = data.model ?? { providerID: native.restoreModel.providerId, id: native.restoreModel.modelId };
+      const awCommandModel = { temporary: model.providerId + '/' + model.modelId, prior };
+      await request('session.update', () =>
+        sdk.session.update({ ...at, metadata: { ...data.metadata, awCommandModel } }, requestOptions(signal)),
+      );
+    }
     const { data } = await request('session.command', () =>
-      runtime.sdk().session.command(
+      sdk.session.command(
         {
           sessionID: sessionId,
           directory,
           agent,
           ...(selected.model ? { model: selected.model.providerID + '/' + selected.model.modelID } : {}),
           ...(selected.variant ? { variant: selected.variant } : {}),
-          command: text.slice(1, separator === -1 ? undefined : separator),
+          command: native?.name ?? text.slice(1, separator === -1 ? undefined : separator),
           ...(messageId === undefined ? {} : { messageID: messageId }),
           ...(parts.length > 0 ? { parts } : {}),
-          arguments: separator === -1 ? '' : text.slice(separator).trimStart(),
+          arguments: native?.arguments ?? (separator === -1 ? '' : text.slice(separator).trimStart()),
         },
         requestOptions(signal),
       ),
@@ -520,6 +557,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       const model = provider && data.default[provider.id];
       return provider && model ? provider.id + '/' + model : undefined;
     },
+    async nativeCommands(directory) {
+      return (await request('command.list', () => runtime.sdk().command.list({ directory }, THROW))).data;
+    },
     async nativeSkills(directory) {
       return (await request('app.skills', () => runtime.sdk().app.skills({ directory }, THROW))).data;
     },
@@ -612,35 +652,38 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         }
       };
       listeners.add(observe);
-      const result = command
-        ? runCommand(
-            {
-              sessionId,
-              directory,
-              agent,
-              ...(model ? { model } : {}),
-              ...(efforts ? { efforts } : {}),
-              text: '/aw-explicit Follow the attached command in the current conversation.',
-              messageId,
-              signal: abort.signal,
-            },
-            [system, command, text].filter(Boolean).join('\n\n'),
-            images,
-          )
-        : request('session.prompt', async () =>
-            runtime.sdk().session.prompt(
+      const native = typeof command === 'object' ? command : undefined;
+      const result =
+        command !== undefined
+          ? runCommand(
               {
-                sessionID: sessionId,
-                messageID: messageId,
+                sessionId,
                 directory,
                 agent,
-                ...(await selection(sessionId, directory, model, efforts, abort.signal)),
-                ...(system === undefined ? {} : { system }),
-                parts: [{ type: 'text', text }, ...imageParts(images)],
+                ...(model ? { model } : {}),
+                ...(efforts ? { efforts } : {}),
+                text: '/aw-explicit Follow the attached command in the current conversation.',
+                messageId,
+                signal: abort.signal,
               },
-              { ...THROW, signal: abort.signal },
-            ),
-          ).then(({ data }) => data);
+              [system, typeof command === 'string' ? command : undefined, text].filter(Boolean).join('\n\n'),
+              images,
+              native,
+            )
+          : request('session.prompt', async () =>
+              runtime.sdk().session.prompt(
+                {
+                  sessionID: sessionId,
+                  messageID: messageId,
+                  directory,
+                  agent,
+                  ...(await selection(sessionId, directory, model, efforts, abort.signal)),
+                  ...(system === undefined ? {} : { system }),
+                  parts: [{ type: 'text', text }, ...imageParts(images)],
+                },
+                { ...THROW, signal: abort.signal },
+              ),
+            ).then(({ data }) => data);
       const completed = result
         .then(
           ({ info, parts }) => {

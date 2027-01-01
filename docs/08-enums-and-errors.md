@@ -836,8 +836,8 @@ class AppError extends Error {
 | ASSISTANT_WORKSPACE_BUSY | 409 | 停止占用，核对锁定与未保存文件后再释放 |
 | ASSISTANT_AGENT_UNAVAILABLE | 409 | 重新选择当前项目可用的 Agent |
 | WORKSPACE_FILE_CHANGED | 409 | 按新内容重新选区 |
-| ASSISTANT_COMMAND_CHANGED | 409 | 重新选择命令并核对脚本 |
-| ASSISTANT_COMMAND_DENIED | 403 | 核对角色与脚本授权 |
+| ASSISTANT_COMMAND_CHANGED | 409 | 宿主有效定义或本地模板已变更，重新选择命令并核对脚本 |
+| ASSISTANT_COMMAND_DENIED | 403 | 核对角色、原名执行条件与脚本授权。无法确认文件范围时 details.reference 指出引用，改用模板和附件 |
 | ASSISTANT_TERMINAL_CLOSED | 409 | 新建终端，旧命令不会重放 |
 | ASSISTANT_HISTORY_CONFLICT | 409 | 检查提示的冲突路径、暂存与基准，再次预览 |
 | ASSISTANT_HISTORY_INTERRUPTED | 409 | 核对失败位置，继续未完成的文件操作 |

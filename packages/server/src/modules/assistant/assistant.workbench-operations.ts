@@ -2,7 +2,6 @@ import {
   API_PREFIX,
   closeAssistantTerminalOp,
   createAssistantTerminalOp,
-  DevelopmentWorkspaceStatus,
   listAssistantCommandsOp,
   listAssistantTerminalsOp,
   listHostSkillsOp,
@@ -14,7 +13,6 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { parseInput } from '../../core/http/errors.ts';
 import { implement } from '../../core/operations/operations.ts';
-import { listAssistantCommands } from './assistant.commands.ts';
 import type { AssistantService } from './assistant.service.ts';
 
 export function workbenchOperations(assistant: AssistantService) {
@@ -22,14 +20,7 @@ export function workbenchOperations(assistant: AssistantService) {
   return [
     implement(listHostSkillsOp, async ({ id }) => ({ items: (await assistant.hostSkillsAt(id)).list() })),
     implement(previewHostSkillOp, async ({ id, name }) => (await assistant.hostSkillsAt(id)).preview(name)),
-    implement(listAssistantCommandsOp, ({ id }) => {
-      const workspace = id ? assistant.get(id).workspace : undefined;
-      return {
-        items: listAssistantCommands(
-          workspace?.trusted && workspace.status === DevelopmentWorkspaceStatus.Ready ? workspace.directory : undefined,
-        ),
-      };
-    }),
+    implement(listAssistantCommandsOp, ({ id }) => assistant.commandCatalog(id)),
     implement(listAssistantTerminalsOp, async ({ id, activeId }) => {
       assistant.get(id);
       return { items: await terminals.inspect(id, activeId) };

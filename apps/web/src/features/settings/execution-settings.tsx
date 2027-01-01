@@ -1,14 +1,20 @@
 import {
   BashPolicy,
   type CommitIdentity,
+  commandReferences,
+  commandShell,
   commitIdentitySchema,
   LOCAL_MERGE_STRATEGIES,
+  listAssistantCommandsOp,
   modelEfforts,
   type Settings,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, useState } from 'react';
+import { callOperation } from '../../api/client.ts';
+import { Button } from '../../components/button.tsx';
 import { effortLabel, ModelEffortField, ModelFields } from '../../components/model-effort-field.tsx';
+import { COMMAND_COPY as CMD } from '../../copy/commands.ts';
 import { DELIVERY_COPY } from '../../copy/delivery.ts';
 import { SETTINGS_COPY as C } from '../../copy/settings.ts';
 import { environmentQuery } from '../onboarding/environment.queries.ts';
@@ -71,6 +77,66 @@ function CommitIdentitySetting({
       {invalid && <p className="error-text">{C.commitIdentityInvalid}</p>}
       <p className="hint">{C.commitIdentityHint}</p>
     </fieldset>
+  );
+}
+
+// 只帮助填写现有首尾命令设置。实际运行仍由执行节点在各自目录按原名触发。
+function SessionCommands({ set }: { set: (patch: Partial<Settings>) => void }) {
+  const [open, show] = useState(false);
+  const commands = useQuery({
+    queryKey: ['settings', 'commands'],
+    enabled: open,
+    staleTime: 0,
+    queryFn: () => callOperation(listAssistantCommandsOp, {}),
+  });
+  const items = commands.data?.items ?? [];
+  return (
+    <details className={styles.usage} onToggle={(e) => show(e.currentTarget.open)}>
+      <summary>{CMD.sessionPicker}</summary>
+      <p className="hint">{CMD.sessionHelp}</p>
+      {commands.isError || commands.data?.failed.length ? (
+        <Button size="sm" pending={commands.isFetching} onClick={() => void commands.refetch()}>
+          {CMD.refresh}
+        </Button>
+      ) : null}
+      {commands.isSuccess && items.length === 0 && <p className="hint">{CMD.sessionEmpty}</p>}
+      <dl>
+        {items.map((item) => {
+          const name = '/' + item.name;
+          const reason = !item.native
+            ? CMD.notEffective
+            : item.changesRole
+              ? CMD.sessionRole
+              : item.modelUnavailable && item.model
+                ? CMD.sessionModel
+                : commandShell(item.template).length
+                  ? CMD.sessionShell
+                  : commandReferences(item.template).length
+                    ? CMD.sessionFile
+                    : undefined;
+          return (
+            <div key={item.id}>
+              <dt>{name}</dt>
+              <dd>
+                <p>{[item.description, item.hints.join(' '), item.model].filter(Boolean).join(' · ')}</p>
+                {reason ? (
+                  <p className="hint">{reason}</p>
+                ) : (
+                  <div className="row">
+                    <Button size="sm" onClick={() => set({ 'ai.sessionStartCommand': name })}>
+                      {CMD.start}
+                    </Button>
+                    <Button size="sm" onClick={() => set({ 'ai.sessionEndCommand': name })}>
+                      {CMD.end}
+                    </Button>
+                  </div>
+                )}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </details>
   );
 }
 
@@ -147,6 +213,7 @@ export function ExecutionSettings({ settings, set }: { settings: Settings; set: 
           />
           <p className="hint">{C.concurrencyHint}</p>
         </div>
+        <SessionCommands set={set} />
         <div className="field">
           <label className="label" htmlFor="session-start-command">
             {C.sessionStartCommand}
