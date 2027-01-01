@@ -711,7 +711,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           root,
           c.id,
           agent.role,
-          turn.selectedModel ? turn.selectedModel.providerId + '/' + turn.selectedModel.modelId : null,
+          turn.selectedModel
+            ? turn.selectedModel.providerId + '/' + turn.selectedModel.modelId
+            : (previous?.model ?? null),
           turn.hostChoices,
         )
       : undefined;
@@ -1943,7 +1945,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       if (c && !c.workspaceId) mkdirSync(root, { recursive: true });
       const host =
         c &&
-        (await readHostCatalog(opencode, root, selectModel(c, agentOf(c), settings.getAll()).model, !c.workspaceId));
+        (await readHostCatalog(
+          opencode,
+          root,
+          selectModel(c, agentOf(c), settings.getAll()).model,
+          !c.workspaceId,
+          c.opencodeSessionId,
+        ));
       const servers = host ? (host.servers ?? {}) : await opencode.mcpStatus(root);
       const project = c?.workspaceId ? projectMcpNames(root, host?.config?.mcp) : undefined;
       const items: ExternalMcpServerDTO[] = Object.entries(servers)

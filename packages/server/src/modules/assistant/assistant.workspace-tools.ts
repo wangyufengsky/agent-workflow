@@ -48,7 +48,7 @@ export function createWorkspaceTools(
     }
     async function list(id: string): Promise<WorkspaceToolsDTO> {
       const directory = scope(id);
-      const host = await readHostCatalog(opencode, directory, modelOf(id), true);
+      const host = await readHostCatalog(opencode, directory, modelOf(id), true, assistant.contextSource(id).sessionId);
       const { config, failed } = host;
       const servers = host.servers ?? {};
       const project = projectMcpNames(directory, config?.mcp);
@@ -146,7 +146,13 @@ export function createWorkspaceTools(
       try {
         if (enabled) {
           const model = modelOf(id);
-          const host = await readHostCatalog(opencode, directory, model, kind === Kind.PluginTool);
+          const host = await readHostCatalog(
+            opencode,
+            directory,
+            model,
+            kind === Kind.PluginTool,
+            assistant.contextSource(id).sessionId,
+          );
           if (scope(id) !== directory || modelOf(id) !== model || pending.get(key) !== token)
             throw workspaceToolUnavailable();
           if (assistant.get(id).agent?.role !== DevelopmentRole.Build) throw denied();

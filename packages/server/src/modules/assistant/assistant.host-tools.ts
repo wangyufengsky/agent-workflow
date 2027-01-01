@@ -128,6 +128,7 @@ export async function readHostCatalog(
   directory: string,
   model: string | null,
   includePlugins: boolean,
+  sessionId?: string | null,
 ) {
   const failed: WorkspaceToolsDTO['failed'] = [];
   const [config, servers, ids] = await Promise.all([
@@ -138,11 +139,16 @@ export async function readHostCatalog(
   if (!config || config.globalFailed) failed.push('config');
   if (config?.languagesFailed) failed.push('languages');
   if (!servers) failed.push('mcp');
-  const selectedModel = model ?? config?.model;
-  const definitions =
-    includePlugins && selectedModel && ids?.some(pluginId)
-      ? await opencode.nativeTools(directory, parseModelRef(selectedModel)).catch(() => undefined)
-      : [];
+  async function loadPlugins() {
+    // 查询与发送时都尊重自动选模。续聊沿用实际会话的模型，新会话才回退到目录默认值。
+    const selectedModel =
+      model ??
+      (sessionId ? (await opencode.sessionPolicy({ sessionId, directory })).model : undefined) ??
+      config?.model ??
+      (await opencode.defaultToolModel(directory));
+    return selectedModel ? opencode.nativeTools(directory, parseModelRef(selectedModel)) : [];
+  }
+  const definitions = includePlugins && ids?.some(pluginId) ? await loadPlugins().catch(() => undefined) : [];
   if (!ids || !definitions) failed.push('tools');
   return { config, servers, ids, definitions, failed };
 }

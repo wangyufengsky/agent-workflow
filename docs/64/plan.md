@@ -39,7 +39,7 @@
 ### PR 1 验收证据
 
 - [真实服务](../../packages/server/src/modules/assistant/assistant.host-tools.oc.test.ts)覆盖 T01–T05、T07、T08 的实际调用、T09 的同名双向转换以及 T11 的进度、取消、图片、续聊及原生压缩期间撤权。暂停摘要时停用旧服务并启用新服务，核实续发请求不带这两个服务。复用测试还创建独立原生会话核对插件与 AW 上下文隔离。T06 的点号、空格和大小写均在模型请求中核实。
-- [数据库集成](../../packages/server/src/modules/assistant/assistant.host-tools.int.test.ts)覆盖 T04 的原生答复、T06 的冲突、T08 的模型清单变化、T09 的同名转换、T10 的委派、T11 的排队撤权及 T21 的局部失败。新描述与切换模型用真实服务和实际请求核对，模型不提供某一插件的情形用受控清单模拟。旧记录沿用 workspace-grants 套件，工作流角色沿用 execution-inventory、delegation 和 permissions 原生套件。
+- [数据库集成](../../packages/server/src/modules/assistant/assistant.host-tools.int.test.ts)覆盖 T04 的原生答复、T06 的冲突、T08 的模型清单变化、T09 的同名转换、T10 的委派、T11 的排队撤权及 T21 的局部失败。新描述、切换模型、未配置模型时的默认值、最近选择与原会话续聊都用真实服务和实际请求核对，模型不提供某一插件的情形用受控清单模拟。旧记录沿用 workspace-grants 套件，工作流角色沿用 execution-inventory、delegation 和 permissions 原生套件。
 - [桌面验收](../../e2e/host-capabilities.electron.spec.ts)从项目插件注入服务，在工具页启用两个选择并实际调用，停用后检查模型收到的下一次请求。[浏览器用例](../../e2e/host-capabilities.browser.spec.ts)核对 T04 的审批范围、T21 的失败重查与草稿保留。Windows 的权限大小写由本机平台适用的集成断言随全平台验证执行，桌面实操范围单独报告。
 
 ### PR 2 · 宿主 Skill

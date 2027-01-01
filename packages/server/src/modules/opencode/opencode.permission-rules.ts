@@ -27,7 +27,7 @@ const search = 'websearch';
 const deny: PermissionRule = { permission: search, pattern: '*', action: OFFLINE_CONFIG.permission.websearch };
 const denies = (rule: PermissionRule | undefined) => rule?.action === 'deny' && rule.pattern === '*';
 
-export type SessionPolicy = { applied: PermissionRule[]; metadata: Record<string, unknown> };
+export type SessionPolicy = { applied: PermissionRule[]; metadata: Record<string, unknown>; model?: string };
 const boundary = z.object({ from: z.number().int().nonnegative(), through: z.number().int().nonnegative() });
 
 export function searchMetadata(from: number, through: number) {

@@ -26,7 +26,7 @@ import {
   updateSettingsOp,
   workspaceToolsOp,
 } from '@aw/shared';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { TestApp } from '../../../test/helpers/app.ts';
 import { compactionProvider, handoff, type Request, text } from '../../../test/helpers/compaction-provider.ts';
@@ -448,5 +448,63 @@ it('@opencode T11 原生压缩期间撤权，交接后的请求不再带旧工�
     await t.close();
     await provider.close();
     await probe.close();
+  }
+});
+
+it('@opencode T08 未指定模型时按宿主默认及会话实际模型查询插件，保持自动选模', async () => {
+  const provider = compactionProvider();
+  const env = await provider.start();
+  const plugins = join(env.OPENCODE_TEST_HOME, '.opencode', 'plugins');
+  await mkdir(plugins, { recursive: true });
+  await writeFile(join(plugins, 'user.js'), plugin('USER', 'hostecho'));
+  const t = await createScriptedApp(env.OPENCODE_CONFIG);
+  try {
+    const { project, repo } = await addProject(t);
+    const directory = repo.path;
+    const sdk = t.app.services.runtime.sdk();
+    const options = { throwOnError: true } as const;
+    const stateDir = join(env.OPENCODE_TEST_HOME, 'STATE', 'opencode');
+    const { data: models } = await sdk.config.providers({ directory }, options);
+    const fallback = models.default.fixture;
+    expect(fallback).toBeDefined();
+    const inspect = vi.spyOn(t.app.services.opencode, 'nativeTools');
+    const verify = async (expected: string | undefined) => {
+      const id = await open(t, project.id);
+      const available = await t.call(workspaceToolsOp, { id });
+      expect(available.body.hostTools.find((item) => item.name === 'hostecho')).toMatchObject({ available: true });
+      expect(inspect).toHaveBeenLastCalledWith(directory, { providerId: 'fixture', modelId: expected });
+      expect(
+        (await t.call(changeHostSelectionOp, { id, kind: Kind.PluginTool, name: 'hostecho', enabled: true })).status,
+      ).toBe(200);
+      const result = await turn(t, provider, id);
+      expect(result.first.model).toBe(expected);
+      expect(result.tools).toContain('hostecho');
+      expect(t.app.services.assistant.get(id).modelPreference).toBeNull();
+      return id;
+    };
+    await verify(fallback);
+    const recent = fallback === 'inventory' ? 'desktop' : 'inventory';
+    await mkdir(stateDir, { recursive: true });
+    await writeFile(
+      join(stateDir, 'model.json'),
+      JSON.stringify({ recent: [{ providerID: 'fixture', modelID: recent }] }),
+    );
+    const id = await verify(recent);
+    const other = recent === 'inventory' ? 'desktop' : 'inventory';
+    await t.call(updateConversationOp, { id, modelPreference: { model: 'fixture/' + other, variant: null } });
+    expect((await turn(t, provider, id)).first.model).toBe(other);
+    expect((await t.call(updateConversationOp, { id, modelPreference: null })).status).toBe(200);
+    expect(t.app.services.assistant.get(id).modelPreference).toBeNull();
+    inspect.mockClear();
+    expect((await t.call(workspaceToolsOp, { id })).status).toBe(200);
+    expect(inspect).toHaveBeenLastCalledWith(directory, { providerId: 'fixture', modelId: other });
+    inspect.mockClear();
+    const continued = await turn(t, provider, id);
+    expect(continued.first.model).toBe(other);
+    expect(continued.tools).toContain('hostecho');
+    expect(inspect).toHaveBeenLastCalledWith(directory, { providerId: 'fixture', modelId: other });
+  } finally {
+    await t.close();
+    await provider.close();
   }
 });

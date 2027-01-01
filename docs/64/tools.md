@@ -44,7 +44,7 @@
 在 [工作区清单](../../packages/server/src/modules/assistant/assistant.workspace-mcp.ts) 和 [现有逐轮权限](../../packages/server/src/modules/assistant/assistant.capabilities.ts) 上增加两类规则。仅 Build 在自身及父级许可范围内启用。保留开发角色开头的 `* deny` 和显式限制。
 
 1. **动态 MCP**。复用 `opencodeToolName` 把服务原名转成宿主前缀，生成例如 `{ permission: "dynamic_*", pattern: "*", action: "ask" }`。模型的实际定义由 OpenCode 注入，调用沿用原生连接、进度、媒体、取消和历史。工具清单未知时预算显示未知。
-2. **插件工具**。按实际模型看 `tool.list`，复用 [nativeToolSizes](../../packages/server/src/modules/opencode/opencode.client.ts) 的取数。只为启用且可用的具体 ID 给精确规则。`tool.ids` 可检查注册与冲突，单独存在于这个列表不足以证明当前模型能用。原生的 `bash`、`edit`、`task`、`skill` 等不能经此入口重新开放。
+2. **插件工具**。按实际模型看 `tool.list`，复用 [nativeToolSizes](../../packages/server/src/modules/opencode/opencode.client.ts) 的取数。未显式指定模型时，续聊沿用原生会话模型，新会话取当前目录的配置模型、仍可用的最近模型或首个提供方的默认模型。这里只查询工具清单，不会把自动选模改成固定偏好。只为启用且可用的具体 ID 给精确规则。`tool.ids` 可检查注册与冲突，单独存在于这个列表不足以证明当前模型能用。原生的 `bash`、`edit`、`task`、`skill` 等不能经此入口重新开放。
 3. **名称冲突**。沿用 [名称转换](../../packages/shared/src/constants/app.ts) 与 [lastToolRule](../../packages/server/src/modules/opencode/opencode.permission-rules.ts) 的平台匹配规则。点号、空格照常转换。检查转换后同名、服务前缀嵌套、命中独立插件工具或 AW 保留名。例如 `git_*` 可能覆盖 `git_lab_read`。只暂停冲突项，说明另一方名称。无需另写 Windows 分支。
 4. **变化与撤权**。沿用 [assistant.service.ts](../../packages/server/src/modules/assistant/assistant.service.ts) 的会话创建、`setPermissions` 和发送前复核。复用会话按最新规则同步，开发角色规则从全拒绝开始覆盖旧范围。排队和压缩重发时保留原有只减不增的约束。停用后后续请求不再携带工具，已发出的调用用现有「停止」取消。异常重启后仍走同一路径，无独立清理状态机或恢复按钮。
 

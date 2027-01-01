@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -132,6 +132,7 @@ export type OpencodeClient = {
   sessionTodos(input: SessionRequest): Promise<Array<{ content: string; status: string; priority: string }>>;
   createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
+  defaultToolModel(directory: string): Promise<string | undefined>;
   nativeToolIds(directory: string): Promise<string[]>;
   nativeTools(directory: string, model: ModelRef): Promise<{ id: string; description: string; parameters: unknown }[]>;
   nativeToolSizes(directory: string, model: ModelRef): Promise<{ id: string; bytes: number; digest: string }[]>;
@@ -302,7 +303,11 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
     const { data } = await request('session.get', () =>
       runtime.sdk().session.get({ sessionID: sessionId, directory }, requestOptions(signal)),
     );
-    return { applied: data.permission ?? [], metadata: data.metadata ?? {} };
+    return {
+      applied: data.permission ?? [],
+      metadata: data.metadata ?? {},
+      ...(data.model && { model: data.model.providerID + '/' + data.model.id }),
+    };
   }
 
   async function listModels(directory?: string, signal?: AbortSignal) {
@@ -492,6 +497,27 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
         }
         return undefined;
       });
+    },
+    async defaultToolModel(directory) {
+      const sdk = runtime.sdk();
+      const { data } = await request('config.providers', () => sdk.config.providers({ directory }, THROW));
+      const providers = data.providers.filter((p) => availableProvider(p.id));
+      // 1.19.0 新会话未指定模型时，先取服务状态目录里仍然可用的最近模型，再取首个提供方的默认值。
+      try {
+        const { data: paths } = await request('path.get', () => sdk.path.get({ directory }, THROW));
+        const state = z
+          .object({ recent: z.array(z.object({ providerID: z.string(), modelID: z.string() })) })
+          .parse(JSON.parse(await readFile(join(paths.state, 'model.json'), 'utf8')));
+        const recent = state.recent.find(({ providerID, modelID }) =>
+          providers.some((p) => p.id === providerID && Object.hasOwn(p.models, modelID)),
+        );
+        if (recent) return recent.providerID + '/' + recent.modelID;
+      } catch {
+        // 新安装或没有最近使用记录时，OpenCode 同样使用目录的提供方默认值。
+      }
+      const provider = providers[0];
+      const model = provider && data.default[provider.id];
+      return provider && model ? provider.id + '/' + model : undefined;
     },
     async nativeToolIds(directory) {
       return (await request('tool.ids', () => runtime.sdk().tool.ids({ directory }, THROW))).data;
