@@ -59,6 +59,9 @@ export function useSlashSkills(
     [active, setActive] = useState(0);
   const listId = useId(),
     restore = useRef<number | null>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const save = useRef<HTMLButtonElement>(null);
+  const refresh = useRef<HTMLButtonElement>(null);
   const before = text.slice(0, cursor ?? 0);
   const inCode =
     before.split(/```|~~~/u).length % 2 === 0 || before.slice(before.lastIndexOf('\n') + 1).split('`').length % 2 === 0;
@@ -78,10 +81,7 @@ export function useSlashSkills(
   const preview = useMutation({
     gcTime: 0,
     mutationFn: (name: string) => callOperation(previewHostSkillOp, { ...(id && { id }), name }),
-    onSuccess() {
-      setCursor(null);
-      showSkills(false);
-    },
+    onSuccess: close,
   });
   const library = useQuery({ ...skillsQuery, enabled: open || selected.length > 0 });
   const catalog = useQuery({ ...skillCatalogQuery, enabled: open || selected.length > 0 });
@@ -188,16 +188,39 @@ export function useSlashSkills(
       restore.current = start;
     }
     if (!item.run || item.run(remaining)) setText(remaining);
+    close();
+    setActive(0);
+  }
+  function close() {
     showSkills(false);
     setCursor(null);
-    setActive(0);
+  }
+  // 菜单渲染在 body 下。输入框与菜单间切换焦点时保留光标、筛选和草稿。
+  function onBlur({ relatedTarget }: React.FocusEvent) {
+    if (relatedTarget === input.current || (relatedTarget instanceof Node && popup.current?.contains(relatedTarget)))
+      return;
+    close();
+  }
+  function actionKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
+    const backToInput = e.currentTarget === refresh.current ? !e.shiftKey : e.shiftKey;
+    if (e.key === 'Escape') close();
+    else if (e.key !== 'Tab' || !backToInput) return;
+    e.preventDefault();
+    input.current?.focus();
   }
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
     if (!open) return false;
+    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey) {
+      const action = e.shiftKey ? refresh.current : save.current;
+      if (action && !action.disabled) {
+        e.preventDefault();
+        action.focus();
+        return true;
+      }
+    }
     if (e.key === 'Escape') {
-      showSkills(false);
-      setCursor(null);
+      close();
       e.preventDefault();
       return true;
     }
@@ -221,10 +244,10 @@ export function useSlashSkills(
     <div className={styles.anchor}>
       {open &&
         createPortal(
-          <div className={styles.menu} style={position}>
+          <div ref={popup} className={styles.menu} style={position}>
             <div className={styles.heading}>
               {leading ? CMD.title : C.title + ' · ' + C.pickForMessage}
-              <small>{leading ? CMD.keys : C.slashKeys}</small>
+              <small>{results[index]?.host ? C.hostKeys : leading ? CMD.keys : C.slashKeys}</small>
             </div>
             {library.isError || catalog.isError ? <ErrorState error={library.error ?? catalog.error} /> : null}
             {host.isError || results.some((item) => item.host) ? (
@@ -232,10 +255,17 @@ export function useSlashSkills(
                 <span>{host.isError ? C.hostLoadFailed : C.hostCurrent}</span>
                 <button
                   type="button"
+                  ref={refresh}
+                  onBlur={onBlur}
+                  aria-keyshortcuts="Shift+Tab"
+                  onKeyDown={actionKeyDown}
                   disabled={host.isFetching}
                   aria-label={C.refreshHost}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void host.refetch()}
+                  onClick={() => {
+                    input.current?.focus();
+                    void host.refetch();
+                  }}
                 >
                   {host.isError ? COMMON_COPY.retry : C.refresh}
                 </button>
@@ -265,10 +295,18 @@ export function useSlashSkills(
                     {s.host && (
                       <button
                         type="button"
+                        ref={i === index ? save : undefined}
+                        onBlur={onBlur}
+                        tabIndex={i === index ? 0 : -1}
+                        aria-keyshortcuts={i === index ? 'Tab' : undefined}
+                        onKeyDown={actionKeyDown}
                         className={styles.save}
                         disabled={preview.isPending}
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => preview.mutate(s.name)}
+                        onClick={() => {
+                          input.current?.focus();
+                          preview.mutate(s.name);
+                        }}
                       >
                         {C.saveHost}
                       </button>
@@ -295,8 +333,12 @@ export function useSlashSkills(
         <SkillEditor
           draft={{ ...preview.data, title: C.saveHost }}
           library={library.data ?? []}
-          onSaved={() => input.current?.focus()}
           onClose={() => preview.reset()}
+          onCloseAutoFocus={(event) => {
+            // 弹窗的原触发按钮随菜单卸载，保存和取消后都回到原输入框。
+            event.preventDefault();
+            input.current?.focus({ preventScroll: true });
+          }}
         />
       )}
       {selected.length > 0 && (
@@ -336,10 +378,7 @@ export function useSlashSkills(
       onKeyUp: (e: KeyboardEvent<HTMLTextAreaElement>) => {
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) sync(e.currentTarget);
       },
-      onBlur: () => {
-        showSkills(false);
-        setCursor(null);
-      },
+      onBlur,
     },
   };
 }

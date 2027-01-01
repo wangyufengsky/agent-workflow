@@ -72,12 +72,14 @@ export function SkillEditor({
   draft,
   library,
   onClose,
+  onCloseAutoFocus,
   onSaved,
 }: {
   draft: SkillDraft;
   library: UserSkillDTO[];
   onClose(): void;
-  onSaved(id: string): void;
+  onCloseAutoFocus?(event: Event): void;
+  onSaved?(id: string): void;
 }) {
   const [source, setSource] = useState(draft.source);
   const [files, setFiles] = useState(draft.files ?? []);
@@ -103,7 +105,7 @@ export function SkillEditor({
     },
     onSuccess: async ({ id, name, version }) => {
       await cache.invalidateQueries({ queryKey: queryKeys.skills });
-      onSaved(id);
+      onSaved?.(id);
       onClose();
       toast(C.saved(name, version));
     },
@@ -116,6 +118,7 @@ export function SkillEditor({
   return (
     <Dialog
       open
+      {...(onCloseAutoFocus && { onCloseAutoFocus })}
       onOpenChange={(open) => {
         if (!open && !save.isPending) onClose();
       }}

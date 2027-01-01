@@ -55,7 +55,7 @@
 
 - [真实服务](../../packages/server/src/modules/assistant/assistant.host-skills.oc.test.ts)核对复用模式下五个来源的独有标记在同一请求中各出现一次，未选内容不进入请求。托管模式核对四类有效来源，保留 D207 对外部目录的限制。测试插件在托管配置的内置路径后追加测试目录。直接使用不创建个人记录，保存后更新原件，刷新隔离实例前后的正文和个人版本分别断言。真实脚本拒绝时零写入，批准后临时副本写一次，回执与原文件都已核对。
 - [集成测试](../../packages/server/src/modules/assistant/assistant.host-skills.int.test.ts)覆盖仅正文、分页、非法资源、目录替换、脚本取消与角色、同名筛选、数量限制、局部失败和日志。[历史测试](../../packages/server/src/modules/assistant/assistant.history.int.test.ts)验证撤销仅带回名称，重发装入当前定义。
-- [浏览器](../../e2e/host-capabilities.browser.spec.ts)在清单失败后重新加载，来源消失时保留草稿，移除后仍能发送。[桌面](../../e2e/host-capabilities.electron.spec.ts)在同一开发对话直接选用项目指南和工具，核对请求后通过已有编辑器保存并切换同名来源。
+- [浏览器](../../e2e/host-capabilities.browser.spec.ts)在清单失败后重新加载，来源消失时保留草稿，移除后仍能发送。键盘用例验证可在不选用的情况下刷新和打开保存编辑器，关闭后焦点与草稿回到输入框。[桌面](../../e2e/host-capabilities.electron.spec.ts)在同一开发对话直接选用项目指南和工具，核对请求后通过已有编辑器保存并切换同名来源。
 
 ### PR 3 · 自定义命令
 

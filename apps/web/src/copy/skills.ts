@@ -43,6 +43,7 @@ export const SKILLS_COPY = {
   useHost: '使用',
   personalVersion: (version: number) => '我的版本 v' + version,
   slashKeys: '↑ ↓ 选择 · ↵ 加入',
+  hostKeys: '↑ ↓ 选择 · Enter 使用 · Tab 移到保存 · Shift+Tab 移到刷新',
   limit: (n: number) => '每条消息最多选 ' + n + ' 个 Skill',
   loading: '正在读取 Skill…',
   remove: (name: string) => '移除 ' + name,

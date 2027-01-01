@@ -97,3 +97,52 @@ test('T15/T21 宿主 Skill 可局部重查，发送前已移除时保留选择�
   await submit.click();
   await expect(page.getByTestId('home-messages')).toContainText('已按原问题检查。');
 });
+
+test('T13 仅用键盘即可刷新或另存宿主 Skill，不选入本轮或丢掉草稿', async ({ page }) => {
+  const name = 'keyboard-guide';
+  const source = '---\nname: keyboard-guide\ndescription: 键盘操作指南\n---\n\n保存时核对版本。';
+  let queries = 0;
+  await page.route('**/skills/host', (route) => {
+    ++queries;
+    return route.fulfill({
+      json: { items: [{ name, description: '说明 ' + queries, source: 'user', resources: false }] },
+    });
+  });
+  await page.route('**/skills/host/preview', (route) =>
+    route.fulfill({ json: { name, source, files: [], origin: 'OpenCode · ' + name } }),
+  );
+  await page.goto('/?assistant=true');
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  const draft = '保留这段文字 /keyboard-guide';
+  await input.fill(draft);
+  const save = page.getByRole('button', { name: '保存到我的 Skill', exact: true });
+  await expect(save).toBeVisible();
+  await input.press('Tab');
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  const refresh = page.getByRole('button', { name: '刷新来自 OpenCode 的 Skill' });
+  await expect(refresh).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option', { name: /keyboard-guide.*说明 2/ })).toBeVisible();
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(save).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(draft);
+  await input.press('End');
+  await expect(save).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '保存到我的 Skill' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(draft);
+  await expect(page.getByRole('button', { name: /移除 keyboard-guide/ })).toHaveCount(0);
+});

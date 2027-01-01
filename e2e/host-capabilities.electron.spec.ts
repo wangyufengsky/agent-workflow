@@ -150,6 +150,7 @@ test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运
     await expect(editor).toContainText('checklist.md');
     await editor.getByRole('button', { name: '保存 Skill', exact: true }).click();
     await expect(editor).toBeHidden();
+    await expect(input).toBeFocused();
     expect((await read('/skills')).items).toMatchObject([{ name: 'project-guide', version: 1 }]);
     for (const theme of [ThemeId.Default, ThemeId.Codex]) {
       await patch('/settings', { 'ui.theme': theme });
@@ -158,7 +159,10 @@ test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运
       const menu = page.getByRole('listbox');
       const mine = menu.getByRole('option', { name: /project-guide.*我的版本 v1/ });
       await expect(mine).toBeVisible();
-      await expect(menu.getByRole('option', { name: /project-guide.*项目配置/ })).toBeVisible();
+      const projectGuide = menu.getByRole('option', { name: /project-guide.*项目配置/ });
+      await expect(projectGuide).toBeVisible();
+      await input.press('ArrowDown');
+      await expect(projectGuide).toHaveAttribute('aria-selected', 'true');
       await menu
         .locator('..')
         .screenshot({ path: info.outputPath('skills-' + theme + '.png'), animations: 'disabled', scale: 'css' });
