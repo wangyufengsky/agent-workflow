@@ -121,9 +121,18 @@ import { prepareDelivery } from './assistant.delivery.ts';
 import { acceptsDevelopment, latestProposal, suggestDevelopment } from './assistant.direct.ts';
 import { locate } from './assistant.file-scope.ts';
 import { createAssistantHistory } from './assistant.history.ts';
+import {
+  type Choice,
+  choicesFor,
+  displayFailure,
+  hostAccess,
+  mcpSource,
+  readHostCatalog,
+} from './assistant.host-tools.ts';
 import type { AssistantMemory } from './assistant.memory.ts';
 import { createConversationFiles, type OutputWatch } from './assistant.output-files.ts';
 import { AssistantPermissions, type PermissionTurn } from './assistant.permissions.ts';
+import { projectMcpNames } from './assistant.project-config.ts';
 import { renderTurnPrompt, turnReferences } from './assistant.prompt.ts';
 import {
   interruptedTodoContext,
@@ -162,7 +171,13 @@ export type AssistantServiceDeps = BusinessDeps & {
   preloadGuide(c: Conversation, name: string, bytes: number): string;
   historyInput(name: string, args: Record<string, unknown>): Record<string, unknown> | undefined;
   workspaceOccupied(id: string | undefined, directory: string): boolean;
-  workspaceRules(directory: string, id: string, role: DevelopmentRole): Promise<WorkspacePermissions>;
+  workspaceRules(
+    directory: string,
+    id: string,
+    role: DevelopmentRole,
+    model: string | null,
+    initial?: Choice[],
+  ): Promise<WorkspacePermissions>;
   locks: RepoLocks;
   permissionReviewer: PermissionReviewer;
   skills: SkillsService;
@@ -225,6 +240,7 @@ type Turn = PeerTurn &
   PermissionTurn & {
     appCalls?: Map<string, TurnAppCall>;
     selectedModel?: OpencodeModel;
+    hostChoices?: Choice[];
     efforts: ModelEffort[];
     source: 'user' | 'app';
     delegatedSkills?: DelegatedSkill[];
@@ -690,7 +706,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const session = previousSessionId === null ? undefined : { sessionId: previousSessionId, directory: root };
     const previous = session ? await previousRules(current, session) : undefined;
     assertActive();
-    let external = agent ? await deps.workspaceRules(root, c.id, agent.role) : undefined;
+    let external = agent
+      ? await deps.workspaceRules(
+          root,
+          c.id,
+          agent.role,
+          turn.selectedModel ? turn.selectedModel.providerId + '/' + turn.selectedModel.modelId : null,
+          turn.hostChoices,
+        )
+      : undefined;
     const permission = turnPermissions(agent, external?.rules ?? []);
     assertActive();
     if (session && previous)
@@ -749,9 +773,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 模型与档位在入队时固定。开始时仍要按现有授权重查角色、工作区与连接。
     const agent = agentOf(c);
     const selection = selectModel(c, agent, settings.getAll());
+    const initial = agent?.role === DevelopmentRole.Build ? choicesFor(db, c.id) : undefined;
     const grant = () => {
       state.queued = false;
-      beginTurn(c, input, true, selection).catch((err: unknown) =>
+      beginTurn(c, input, true, selection, initial).catch((err: unknown) =>
         log.warn({ err, conversationId: c.id }, 'queued assistant turn did not start'),
       );
     };
@@ -779,7 +804,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       else development.writes.release(c.id);
       throw error;
     }
-    await beginTurn(c, input, false, selection);
+    await beginTurn(c, input, false, selection, initial);
   }
 
   /** 建会话之前占住发送入口；请求返回前的空闲事件只结束模型回合，不释放发送权。 */
@@ -788,6 +813,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     input: AcceptedTurn,
     queued: boolean,
     selection: TurnSelection,
+    initial?: Choice[],
   ): Promise<void> {
     const state = liveOf(c.id);
     const agent = agentOf(c);
@@ -807,6 +833,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     );
     const turn: Turn = {
       firstSeq: transcripts.nextSeq(c),
+      ...(initial && { hostChoices: initial }),
       autoHop: 0,
       agent,
       directory: filesDir(c.id),
@@ -1910,12 +1937,32 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     get: (id: string): AssistantConversationDTO => toDto(get(id)),
     permissionMode: (id: string): PermissionMode => get(id).permissionMode,
     /** The MCP servers the user added to opencode themself (28 §4); the app's own two are not theirs to manage. */
-    async externalMcp(id?: string): Promise<ExternalMcpServerDTO[]> {
-      const servers = await opencode.mcpStatus(id === undefined ? directory : runDirectory(id));
-      return Object.entries(servers)
+    async externalMcp(id?: string) {
+      const root = id === undefined ? directory : runDirectory(id);
+      const c = id === undefined ? undefined : get(id);
+      if (c && !c.workspaceId) mkdirSync(root, { recursive: true });
+      const host =
+        c &&
+        (await readHostCatalog(opencode, root, selectModel(c, agentOf(c), settings.getAll()).model, !c.workspaceId));
+      const servers = host ? (host.servers ?? {}) : await opencode.mcpStatus(root);
+      const project = c?.workspaceId ? projectMcpNames(root, host?.config?.mcp) : undefined;
+      const items: ExternalMcpServerDTO[] = Object.entries(servers)
         .filter(([name]) => name !== MCP_SERVER_NAME && name !== MCP_ASSISTANT_SERVER_NAME)
-        .map(([name, { status, error }]) => ({ name, status, error: error ?? null }))
+        .map(([name, { status, error }]) => ({
+          name,
+          status,
+          error: (host ? displayFailure(error, host.config?.mcp[name]) : error) ?? null,
+          ...(host && { source: mcpSource(host.config, name, project) }),
+        }))
         .sort((a, b) => a.name.localeCompare(b.name));
+      return {
+        items,
+        ...(host &&
+          c && {
+            failed: host.failed,
+            ...(!c.workspaceId && { hostTools: hostAccess(db, c.id, root, runDirectory, true, host, []).tools() }),
+          }),
+      };
     },
     list: () => list(),
     async dispose() {

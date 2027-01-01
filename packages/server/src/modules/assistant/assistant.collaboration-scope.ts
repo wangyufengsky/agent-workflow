@@ -12,6 +12,7 @@ import {
 } from '@aw/shared';
 import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../core/db/database.ts';
+import { toolKey } from '../opencode/index.ts';
 import { assistantDelegationsTable as jobs } from './assistant.collaboration.table.ts';
 import { developmentAgentsTable } from './assistant.development.table.ts';
 import { assistantConversationsTable as chats, assistantTurnsTable as turns } from './assistant.table.ts';
@@ -184,7 +185,7 @@ export function assertScopeChange(
 export { toolName };
 export const workspaceToolName = (server: string, tool: string) => toolName(server) + '_' + toolName(tool);
 export function isExternal(name: string) {
-  const prefix = toolName(name);
+  const prefix = toolKey(toolName(name));
   return ![MCP_SERVER_NAME, MCP_ASSISTANT_SERVER_NAME].some(
     (internal) => prefix === internal || prefix.startsWith(internal + '_') || internal.startsWith(prefix + '_'),
   );

@@ -464,3 +464,7 @@ T01、T02 在六题之外用 `pnpm build:plugin && node --test --test-concurrenc
 共享终端用 `pnpm test:int shared.ssh.int` 和 `pnpm exec playwright test ssh-shared.browser --project browser` 覆盖写入权、无回显、游标、焦点与陈旧确认。构建后显式选择已核实免费的 `AW_OC_TEST_MODEL` 运行 `pnpm exec playwright test ssh-shared-live.electron --project electron`。三次进程号应一致，交回后用相对路径核实目录，用户接管时读出的合成随机值须出现在模型最终答复。
 
 编辑与多环境用 `pnpm test:int editing.ssh.int` 和 `pnpm exec playwright test ssh-editing.browser --project browser`。选择两台同名服务器，以相同路径、修改时间和长度但不同内容的文件检查版本冲突、原账号写回、权限位、选区引用和本地 Git 视图。手动打开两个草稿，确认对比只读远端实际值。显式核实并设置免费 `AW_OC_TEST_MODEL`，构建后运行 `pnpm exec playwright test ssh-editing-live.electron --project electron`。只有从两个独立远端读出未出现在提问里的随机值，批准后仅一台改变，移除后另一台仍能读出新值，才算通过。
+
+## 宿主能力验收（64）
+
+[验收矩阵](64/plan.md)对应真实 OpenCode、自管与复用两组。assistant.host-tools.oc.test.ts 核对请求头、实际工具、权限、媒体、取消及重启，assistant.host-tools.int.test.ts 与原工作区授权测试核对变更顺序、失联和同名授权。host-capabilities.browser.spec.ts 验证局部读取失败、重查保留草稿和通配审批卡。host-capabilities.electron.spec.ts 在临时用户目录启动 Electron，用本机脚本模型核对点击、工具调用与原对话回执。

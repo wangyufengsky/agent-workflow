@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
-import { ATTEMPT_COPY as C, STREAM_COPY } from '../../copy/attempts.ts';
+import { ATTEMPT_KIND_LABEL, ATTEMPT_COPY as C, STREAM_COPY } from '../../copy/attempts.ts';
 import { CONTEXT_COPY } from '../../copy/context.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import { ConversationStream } from '../stream/conversation-stream.tsx';
@@ -34,6 +34,14 @@ export function AttemptView({
       : C.tokenUsage(attempt.tokensInput, attempt.tokensOutput);
   return (
     <div className="col">
+      <details className="hint">
+        <summary>{C.toolScope}</summary>
+        <div>
+          {ATTEMPT_KIND_LABEL[attempt.kind]} · {attempt.model ?? C.defaultModel}
+        </div>
+        <code>{attempt.directory}</code>
+        <p>{C.nodeScope}</p>
+      </details>
       <ConversationStream
         key={attempt.id}
         attemptId={attempt.id}

@@ -15,6 +15,7 @@ import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_SETTINGS_COPY } from '../../copy/assistant.ts';
+import { COLLABORATION_COPY } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { DEVELOPMENT_COPY as C } from '../../copy/development.ts';
 import { conversationsQuery, useUpdateConversation } from './assistant.queries.ts';
@@ -130,7 +131,8 @@ function WorkspaceMcp({ conversation: c }: { conversation: AssistantConversation
       {servers.data?.length === 0 && C.noMcp}
       {servers.data?.map((server) => (
         <div key={server.name}>
-          {server.name} · {ASSISTANT_SETTINGS_COPY.externalMcpStatus[server.status]} {server.error}
+          {server.name} · {server.source && COLLABORATION_COPY[server.source]} ·{' '}
+          {ASSISTANT_SETTINGS_COPY.externalMcpStatus[server.status]} {server.error}
         </div>
       ))}
     </details>

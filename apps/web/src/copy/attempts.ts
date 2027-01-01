@@ -56,6 +56,8 @@ export const TRANSCRIPT_SYSTEM_LABEL: Record<TranscriptSystemEvent, string> = {
 };
 
 export const ATTEMPT_COPY = {
+  toolScope: '本节点的工具范围',
+  nodeScope: '使用本节点的工作目录、角色和模型，不继承开发对话的工具开关。实际调用及回执见下方记录。',
   defaultModel: 'opencode 默认',
   /** Waiting for a model slot (D186); 1 = next. */
   queued: (position: number) =>

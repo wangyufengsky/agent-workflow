@@ -129,6 +129,7 @@ export const ASSISTANT_COPY = {
   },
   reveal: REVEAL[UI_PLATFORM],
   permissionTitle: '助手请求权限',
+  wildcardPermission: '选择「本对话内允许」后，本次运行期间该工具的其他参数也会获准，不会授权其他工具。',
   skillPermissionNotice: '脚本会使用本机账号的权限，可能读取文件或访问网络。请核对来源和处理范围后再允许。',
   permissionAllowOnce: '允许一次',
   permissionConversation: '本对话内允许',

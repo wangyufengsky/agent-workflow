@@ -4,6 +4,9 @@
   overflow-wrap: anywhere;
   font-size: var(--fs-sm);
 }
+.integrations {
+  padding: var(--s-3);
+}
 .options {
   display: grid;
   gap: var(--s-5);

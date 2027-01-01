@@ -40,6 +40,7 @@ import { MaterialDetail } from './collaboration-materials.tsx';
 import { CollaborationPanel } from './collaboration-panel.tsx';
 import { kindOf } from './collaboration-status.ts';
 import { TaskDetail } from './collaboration-task.tsx';
+import { ConversationToolsPane } from './conversation-tools.tsx';
 import { WorkspaceDialog } from './development-workspaces.tsx';
 import { usePane, useWide } from './pane.tsx';
 import { TerminalPanel, useTerminals } from './terminal-panel.tsx';
@@ -273,7 +274,8 @@ export function WorkspaceRail({ conversation: c }: Props) {
             <MaterialDetail kind={tab.kind} conversation={c} id={tab.id} />
           )}
           {tab.kind === 'context' && <WorkspaceContext conversation={c} />}
-          {tab.kind === 'tools' && inWorkspace(c) && <WorkspaceToolsPane conversation={c} />}
+          {tab.kind === 'tools' &&
+            (inWorkspace(c) ? <WorkspaceToolsPane conversation={c} /> : <ConversationToolsPane conversation={c} />)}
           {panel === 'files' && <WorkspaceFiles conversation={c} />}
           {panel === 'changes' && (inWorkspace(c) || c.projectId !== null) && <WorkspaceChangesPane conversation={c} />}
           {tab.kind === 'terminal' &&

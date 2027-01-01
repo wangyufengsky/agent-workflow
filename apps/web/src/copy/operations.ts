@@ -298,6 +298,7 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.assistant.applyDelegation': '应用子会话改动到工作区',
   'op.assistant.discardDelegationWorktree': '丢弃子会话隔离工作树',
   'op.assistant.workspaceTools': '查看工作区工具',
+  'op.assistant.changeHostSelection': '选择本对话的宿主工具',
   'op.assistant.changeWorkspaceMcp': '管理 MCP 连接与授权',
   'op.assistant.workspaceDiagnostics': '读取语言服务诊断',
   'op.assistant.workspaceActivity': '查看工作区占用',

@@ -666,6 +666,13 @@
       "when": 1798534392956,
       "tag": "0094_ssh_servers",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1798771210906,
+      "tag": "0095_assistant_host_selections",
+      "breakpoints": true
     }
   ]
 }

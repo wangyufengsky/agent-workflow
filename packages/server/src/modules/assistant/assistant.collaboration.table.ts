@@ -3,6 +3,7 @@ import {
   type CollaborationSourceKind,
   type DevelopmentRole,
   delegationCallSchema,
+  type HostSelectionKind,
   type PermissionMode,
 } from '@aw/shared';
 import { customType, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
@@ -68,6 +69,19 @@ export const assistantSessionMessages = sqliteTable(
     index('assistant_session_messages_from_idx').on(t.fromConversationId),
     index('assistant_session_messages_to_idx').on(t.toConversationId),
   ],
+);
+
+// 运行时服务与插件没有静态目标签名。行只表达本对话的选择，实际权限在发送时核对。
+export const assistantHostSelectionsTable = sqliteTable(
+  'assistant_host_selections',
+  {
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => assistantConversationsTable.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<HostSelectionKind>().notNull(),
+    name: text('name').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.conversationId, t.kind, t.name] })],
 );
 
 export const assistantMcpGrantsTable = sqliteTable(

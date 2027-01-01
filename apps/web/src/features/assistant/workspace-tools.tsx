@@ -1,6 +1,11 @@
 import {
+  changeHostSelectionOp,
   changeWorkspaceMcpOp,
   ExternalMcpStatus,
+  type HostSelection,
+  HostSelectionKind as Kind,
+  opencodeToolName,
+  PermissionMode,
   type WorkspaceDiagnosticsDTO,
   workspaceDiagnosticsOp,
   type workspaceMcpInputSchema,
@@ -14,7 +19,9 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_SETTINGS_COPY } from '../../copy/assistant.ts';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
+import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
 import s from './development.module.css';
+import { HostReason, HostTools } from './host-tools.tsx';
 import panel from './workspace.module.css';
 import {
   type DevelopmentConversation,
@@ -163,10 +170,17 @@ function Diagnostics({ c }: { c: DevelopmentConversation }) {
 export function WorkspaceToolsPane({ conversation: c }: { conversation: DevelopmentConversation }) {
   const client = useQueryClient();
   const scroll = useTabScroll(c.id);
-  const queryKey = [...workspaceKey(c), 'tools'];
+  const queryKey = [
+    ...workspaceKey(c),
+    'tools',
+    c.agent?.role,
+    c.modelPreference?.model,
+    c.agent?.modelPreference?.model,
+  ];
   const state = useQuery({ queryKey, queryFn: () => callOperation(workspaceToolsOp, { id: c.id }) });
   const change = useMutation({
-    mutationFn: (params: z.infer<typeof workspaceMcpInputSchema>) => callOperation(changeWorkspaceMcpOp, params),
+    mutationFn: (params: z.infer<typeof workspaceMcpInputSchema> | HostSelection) =>
+      'kind' in params ? callOperation(changeHostSelectionOp, params) : callOperation(changeWorkspaceMcpOp, params),
     onSuccess: (data) => {
       client.setQueryData(queryKey, data);
       for (const other of data.shared) void client.invalidateQueries({ queryKey: ['workspace', other.id] });
@@ -188,8 +202,18 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
       : undefined;
   return (
     <div className={panel.scroll} ref={scroll}>
-      <div className={s.content}>
-        <h3>{C.mcp}</h3>
+      <div className={[s.content, s.integrations].join(' ')}>
+        {state.data.failed.length > 0 && (
+          <ErrorState
+            error={state.data.failed.join(', ')}
+            message={state.data.failed.map((key) => C.hostFailure[key]).join(' · ')}
+            onRetry={() => void state.refetch()}
+          />
+        )}
+        <div className={s.row}>
+          <h3>{C.mcp}</h3>
+          <span className="hint">{PERMISSIONS_COPY[c.permissionMode ?? PermissionMode.Ask].name}</span>
+        </div>
         <span className="hint">{directory}</span>
         {servers.length ? (
           <>
@@ -199,11 +223,11 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
                 {C.others} · {shared.map((row) => row.title || C.unknown).join('、')}
               </span>
             )}
-            <span className="hint">{C.inspectHelp}</span>
+            {servers.some((server) => !server.dynamic) && <span className="hint">{C.inspectHelp}</span>}
             {!canEnable && <span>{C.readOnly}</span>}
           </>
         ) : (
-          <span className="hint">{C.noMcp}</span>
+          !state.data.failed.includes('mcp') && <span className="hint">{C.noMcp}</span>
         )}
         {state.data.unavailableGrants?.map((name) => (
           <section className={s.block} key={name} aria-label={name}>
@@ -221,6 +245,15 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
         ))}
         {servers.map((server) => {
           const failed = change.isError && change.variables.id === c.id && failedServer === server.name;
+          const dynamicChange = (enabled: boolean) => (
+            <Button
+              size="sm"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ id: c.id, kind: Kind.DynamicMcp, name: server.name, enabled })}
+            >
+              {enabled ? C.enable : C.disable}
+            </Button>
+          );
           const connected = server.status === ExternalMcpStatus.Connected;
           const action = (action: z.infer<typeof workspaceMcpInputSchema>['action']) => (
             <Button
@@ -232,17 +265,30 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
             </Button>
           );
           return (
-            <section className={s.block} key={server.name} aria-label={server.name}>
+            <section
+              className={s.block}
+              key={server.name}
+              aria-label={server.name}
+              data-selected={server.enabled || undefined}
+            >
               <div className={s.row}>
                 <strong>{server.name}</strong>
                 <span>{C[server.source]}</span>
               </div>
               <span>
                 {ASSISTANT_SETTINGS_COPY.externalMcpStatus[server.status]} ·{' '}
-                {server.enabled ? C.active : server.hasGrant ? C.grantUnavailable : C.inaccessible}
+                {server.enabled ? C.active : server.selected ? C.grantUnavailable : C.inaccessible}
               </span>
               {server.error && <span role="alert">{server.error}</span>}
-              {server.needsReenable && <span role="alert">{C.needsReenable}</span>}
+              {server.needsReenable && (
+                <span role="alert">{server.previousKind ? C.previousKind[server.previousKind] : C.needsReenable}</span>
+              )}
+              {server.dynamic && (
+                <>
+                  <span className="hint">{C.dynamicHint}</span>
+                  <HostReason item={server} />
+                </>
+              )}
               {server.blocked?.map(({ tool, other, reason }) => (
                 <span role="alert" key={tool}>
                   {C.pausedTool(tool)}{' '}
@@ -259,24 +305,38 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
                     {action('reconnect')}
                   </>
                 )}
-                {connected && action('inspect')}
+                {connected && !server.dynamic && !state.data.failed.includes('config') && action('inspect')}
               </div>
               {!(failed && listFailed) && server.tools?.length === 0 && <span>{C.noTools}</span>}
               {(failed && listFailed ? server.allowed : server.tools)?.map((name) => (
                 <span key={name}>
                   {name} ·{' '}
-                  {server.allowed?.includes(name)
-                    ? C.active
-                    : server.hasGrant && !server.enabled
-                      ? C.toolUnavailable
-                      : C.inaccessible}
+                  {server.blocked?.some((b) => b.tool === opencodeToolName(server.name) + '_' + opencodeToolName(name))
+                    ? C.toolUnavailable
+                    : server.allowed?.includes(name)
+                      ? C.active
+                      : server.hasGrant && !server.enabled
+                        ? C.toolUnavailable
+                        : C.inaccessible}
                 </span>
               ))}
-              {(server.hasGrant || server.enabled || server.needsReenable) && action('disable')}
-              {!server.enabled && canEnable && connected && action('enable')}
+              <div className={s.row}>
+                {(server.hasGrant || server.previousKind === 'static') && action('disable')}
+                {((server.dynamic && server.selected) || server.previousKind === Kind.DynamicMcp) &&
+                  dynamicChange(false)}
+                {!server.enabled && server.available && (server.dynamic ? dynamicChange(true) : action('enable'))}
+              </div>
             </section>
           );
         })}
+        <HostTools
+          tools={state.data.hostTools}
+          unavailable={state.data.failed.includes('tools')}
+          pending={change.isPending}
+          failed={failedServer}
+          error={change.error}
+          change={(name, enabled) => change.mutate({ id: c.id, kind: Kind.PluginTool, name, enabled })}
+        />
         <h3>{C.lsp}</h3>
         {languages.map((service) => (
           <div key={service.id + service.root}>

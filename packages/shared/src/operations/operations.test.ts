@@ -42,6 +42,7 @@ describe('操作清单的标注（M5-10）', () => {
     expect(critical.sort()).toEqual(
       [
         'assistant.actBrowser',
+        'assistant.changeHostSelection',
         'assistant.changeWorkspaceMcp',
         'assistant.closeTerminal',
         'assistant.deleteDevelopmentAgent',

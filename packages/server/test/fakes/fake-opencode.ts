@@ -708,6 +708,12 @@ export function createFakeOpencode(clock = systemClock) {
     async promptImage() {
       throw new Error('This test did not configure an image reader response');
     },
+    async nativeToolIds(): Promise<string[]> {
+      return [];
+    },
+    async nativeTools(): ReturnType<OpencodeClient['nativeTools']> {
+      return [];
+    },
     async nativeToolSizes() {
       return [];
     },

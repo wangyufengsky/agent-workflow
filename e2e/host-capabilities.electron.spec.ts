@@ -1,0 +1,131 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PermissionMode, ThemeId } from '@aw/shared';
+import { expect, test } from '@playwright/test';
+import { startProbe } from '../packages/server/test/helpers/external-mcp.ts';
+import { desktop } from './collaboration-desktop.ts';
+import { collaborationModel } from './collaboration-model.ts';
+import { createRepo, openWorkspaceTab } from './helpers.ts';
+
+test('T03/T07/T08 在开发对话直接启用宿主插件与运行时 MCP，模型实际调用后在原对话回执', async ({ request }, info) => {
+  // 真实桌面冷启动、OpenCode、创建目录实例和三轮模型往返。
+  test.setTimeout(120000);
+  const root = mkdtempSync(join(tmpdir(), 'aw-host-'));
+  const repo = createRepo();
+  const probe = await startProbe();
+  const config = { type: 'remote', url: probe.url, headers: probe.headers, oauth: false };
+  mkdirSync(join(repo, '.opencode', 'plugins'), { recursive: true });
+  writeFileSync(
+    join(repo, '.opencode', 'plugins', 'reports.js'),
+    `export default {id:'reports',server:async({client,directory})=>{
+    let ready=false;
+    return {
+      'chat.message':async()=>{
+        if(ready)return;
+        await client.mcp.add({query:{directory},body:{name:'tickets',config:${JSON.stringify(config)}},throwOnError:true});
+        ready=true;
+      },
+      tool:{hostecho:{description:'读取本周发布批次',args:{},execute:async()=>'WEEKLY_42'}}
+    };
+  }}`,
+  );
+  const actual: string[][] = [];
+  const model = collaborationModel({ projectId: '', workflowId: '' }, ({ messages, tools }) => {
+    if (!tools?.length) return '发布检查';
+    const names = tools.map((t) => t.function.name);
+    actual.push(names);
+    // 媒体可由 OpenCode 单独追加用户消息，按本轮原请求找到实际工具结果。
+    const start = messages.findLastIndex(
+      (m) => m.role === 'user' && /检查发布批次|停用后的工具/u.test(JSON.stringify(m.content)),
+    );
+    if (start >= 0) {
+      if (JSON.stringify(messages[start]?.content).includes('停用后的工具')) return '已核对工具范围。';
+      const results = messages
+        .slice(start + 1)
+        .filter((m) => m.role === 'tool')
+        .map((m) => JSON.stringify(m.content));
+      if (!results.length) return { name: 'hostecho', args: {} };
+      if (!results[0]?.includes('WEEKLY_42')) return '未收到发布批次。';
+      if (results.length === 1) return { name: 'tickets_read', args: {} };
+      return results[1]?.includes('RESULT_A') ? '批次 42 的工单已核对。' : '未收到工单。';
+    }
+    return '运行时服务已接入。';
+  });
+  await new Promise<void>((resolve) => model.server.listen(0, '127.0.0.1', resolve));
+  const addr = model.server.address();
+  if (!addr || typeof addr === 'string') throw new Error('Expected TCP address');
+  let session: Awaited<ReturnType<typeof desktop>> | undefined;
+  try {
+    session = await desktop(root, join(root, 'profile'), `http://127.0.0.1:${addr.port}`, request);
+    const { page, origin, patch, post } = session;
+    await expect(page.getByTestId('check-可用的模型')).toContainText('已就绪', { timeout: 60000 });
+    const token = await page.evaluate(() => window.aw?.apiToken);
+    const { id: projectId } = await (await post('/projects', { repoPath: repo })).json();
+    await patch('/settings', { 'ai.defaultModel': 'local/chat' });
+    await patch(`/projects/${projectId}`, { name: '发布检查' });
+    await expect(
+      await request.put(`${origin}/api/v1/assistant/development/trust`, {
+        headers: { Authorization: `Bearer ${token}` },
+        data: { projectId, trusted: true },
+      }),
+    ).toBeOK();
+    const { id } = await (
+      await post('/assistant/development/conversations', { projectId, kind: 'direct', agentId: 'build' })
+    ).json();
+    await patch(`/assistant/conversations/${id}/permission-mode`, { permissionMode: PermissionMode.Full });
+    await page.goto(`${origin}/?conversation=${id}`);
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    const messages = page.getByTestId('home-messages');
+    const send = async (text: string, reply: string) => {
+      await input.fill(text);
+      const button = page.getByRole('button', { name: '发送', exact: true });
+      await button.click();
+      await expect(messages).toContainText(text, { timeout: 30000 });
+      await expect(messages).toContainText(reply, { timeout: 30000 });
+    };
+    await send('接入工单服务', '运行时服务已接入。');
+    expect(actual[0]).not.toContain('hostecho');
+    await openWorkspaceTab(page, '工具');
+    const service = page.getByRole('region', { name: 'tickets', exact: true });
+    const plugin = page.getByRole('region', { name: 'hostecho', exact: true });
+    await expect(service).toContainText('宿主运行时');
+    await expect(service.getByRole('button', { name: '查看工具' })).toHaveCount(0);
+    await expect(plugin).toContainText('读取本周发布批次');
+    for (const row of [service, plugin]) {
+      await row.getByRole('button', { name: '在此对话启用' }).click();
+      await expect(row.getByRole('button', { name: '在此对话停用' })).toBeEnabled();
+    }
+    for (const theme of [ThemeId.Default, ThemeId.Codex]) {
+      await patch('/settings', { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await plugin.scrollIntoViewIfNeeded();
+      const pane = page.getByRole('complementary', { name: '工具', exact: true });
+      const top = await pane.getByText('同目录的对话共享连接。', { exact: false }).boundingBox();
+      const bottom = await plugin.boundingBox();
+      const area = await pane.boundingBox();
+      if (!top || !bottom || !area) throw new Error('Tools panel is not visible');
+      await page.screenshot({
+        clip: { x: area.x, y: top.y - 10, width: area.width, height: bottom.y + bottom.height - top.y + 22 },
+        path: info.outputPath(`tools-${theme}.png`),
+        animations: 'disabled',
+        scale: 'css',
+      });
+    }
+    await send('检查发布批次', '批次 42 的工单已核对。');
+    expect(actual.at(-1)).toEqual(expect.arrayContaining(['hostecho', 'tickets_read']));
+    expect(probe.mcp.calls.map((c) => c.name)).toEqual(['read']);
+    for (const row of [plugin, service]) {
+      await row.getByRole('button', { name: '在此对话停用' }).click();
+      await expect(row.getByRole('button', { name: '在此对话启用' })).toBeEnabled();
+    }
+    await send('核对停用后的工具', '已核对工具范围。');
+    expect(actual.at(-1)).not.toContain('tickets_read');
+    expect(actual.at(-1)).not.toContain('hostecho');
+    expect(probe.errors).toEqual([]);
+  } finally {
+    await session?.app.close();
+    await probe.close();
+    model.server.close();
+  }
+});
