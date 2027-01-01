@@ -773,7 +773,7 @@ Excel 的 `meta.visibility`、`meta.modelStructure` 可选。旧附件使用默�
 | `skills.listProjectBindings` | GET `/projects/:projectId/skill-bindings` | 兼容原流程绑定，返回 `{items}`，每项有 `projectId`、`workflowKey`、`skillIds`。完整授权见 `skills.catalog` |
 | `skills.setProjectBinding` | PUT `/projects/:projectId/skill-bindings/:workflowKey` | 仅替换原流程绑定，用有序 `{skillIds}` 设置，传空数组解除。跨流程的角色授权独立保留 |
 
-每个 Skill 的每个项目范围只允许一组角色。所有项目、指定项目和原流程授权取并集，同一 Skill 只列一次。新建任务按角色提供按需候选，任务详情的列表不代表实际调用记录。项目来源不匹配时返回 `SKILL_ASSISTANT_DISABLED`，角色不存在或为审批员时返回 `ROLE_NOT_FOUND`。助手发送消息可传允许选用的 `skillIds`。任务详情的可选 `skills` 返回创建时绑定的 Skill ID、名称和版本。角色范围保存在任务快照里。助手的任务页面上下文可携带 `params.artifactVersionId`，仅在该版本属于当前任务时描述它。
+每个 Skill 的每个项目范围只允许一组角色。所有项目、指定项目和原流程授权取并集，同一 Skill 只列一次。新建任务按角色提供按需候选，任务详情的列表不代表实际调用记录。项目来源不匹配时返回 `SKILL_ASSISTANT_DISABLED`，角色不存在或为审批员时返回 `ROLE_NOT_FOUND`。助手发送消息可传允许选用的 `skillIds` 与可选 `hostSkillNames: string[]`，合计最多 5 个，同轮同名限一个来源。撤销预览在原消息用了宿主 Skill 时返回 `hostSkillNames`，重发按当前定义取正文。任务详情的可选 `skills` 返回创建时绑定的 Skill ID、名称和版本。角色范围保存在任务快照里。助手的任务页面上下文可携带 `params.artifactVersionId`，仅在该版本属于当前任务时描述它。
 
 ## 功能测试运行与报告
 
@@ -959,6 +959,8 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | 操作 | 方法与路径 | 输入、结果与风险 |
 | --- | --- | --- |
 | `skills.discover` | GET `/skills/discover` | 可选 projectId。读候选 items 与 issues（路径和原因），不启用。 |
+| `skills.listHost` | GET `/skills/host?id=…` | 读。按对话实际目录读取 `app.skills`，无 id 时使用普通对话默认目录。返回 `items`，含 name、description、source（user、project 或 opencode）和 resources。 |
+| `skills.previewHost` | POST `/skills/host/preview` | 读。输入 name 与可选对话 id。按名称解析当前有效定义，返回单份 SkillPackage 交给原导入编辑器。客户端不提交宿主路径。 |
 | `skills.preview` | POST `/skills/preview` | 读。input 接受 files、zip 与 filename，或 location 与可选 projectId。ZIP 本身和展开后总大小各限 128 MiB，最多 2,048 个文件。返回按入口拆分的 items。 |
 | `skills.getVersion` | GET `/skills/:id/versions/:version` | 读指定版本的 source、files、来源、名称和版本列表。删除后仍能从历史消息和任务按原 ID 读取已发布版本。 |
 | `skills.create`、`skills.update` | POST `/skills`、PUT `/skills/:id` | 写。入口 source 之外可传 files（相对 path 和 Base64 data）、origin、projectId。合计大小和文件数与预览相同，预览、创建和更新的请求体上限均为 256 MiB。更新可带 baseVersion 阻止覆盖已发布的新版本。范围设置另接受 assistantAuto。 |

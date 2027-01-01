@@ -2,6 +2,7 @@ import { SKILL_FILE } from '@aw/builtin';
 import {
   AppError,
   ErrorCode,
+  hostSkillName,
   type SkillSnapshot,
   USER_SKILL_PROMPT_MAX_BYTES,
   USER_SKILL_SUMMARY_MAX_CHARS,
@@ -71,7 +72,7 @@ export function withUserSkills(system: string, skills: readonly SkillSnapshot[],
   const required = skills
     .filter((skill) => !skill.automatic)
     .map((skill) => {
-      const title = `${skill.name} (v${skill.version})`;
+      const title = skill.name + (hostSkillName(skill.id) ? ' (OpenCode)' : ' (v' + skill.version + ')');
       const label = `Required: ${title}`;
       return { skill, title, label, summary: `${label} — ${skillSummary(skill)}` };
     });

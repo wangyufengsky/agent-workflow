@@ -31,6 +31,17 @@ const issueReasons: Record<SkillIssue['reason'], string> = {
 
 export const SKILLS_COPY = {
   title: '我的 Skill',
+  host: '来自 OpenCode',
+  hostLabel: (name: string) => name + ' · 来自 OpenCode',
+  hostCurrent: '随本条消息使用宿主当前的正文。需要固定版本时，请保存到我的 Skill。',
+  hostSource: { user: '用户配置', project: '项目配置', opencode: 'OpenCode' },
+  withResources: '正文与资源',
+  textOnly: '仅正文',
+  saveHost: '保存到我的 Skill',
+  hostLoadFailed: '未能读取来自 OpenCode 的 Skill',
+  refreshHost: '刷新来自 OpenCode 的 Skill',
+  useHost: '使用',
+  personalVersion: (version: number) => '我的版本 v' + version,
   slashKeys: '↑ ↓ 选择 · ↵ 加入',
   limit: (n: number) => '每条消息最多选 ' + n + ' 个 Skill',
   loading: '正在读取 Skill…',

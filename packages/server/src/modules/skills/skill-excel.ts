@@ -7,6 +7,7 @@ import {
   type ExcelAction,
   type ExcelPlan,
   excelTemplateSchema,
+  hostSkillName,
   type SkillSnapshot,
   USER_SKILL_MAX_CHARS,
 } from '@aw/shared';
@@ -15,6 +16,7 @@ import { host } from '../../core/platform.ts';
 import type { ExcelBatch } from '../office/index.ts';
 import { manifest } from './skill-excel-manifest.ts';
 import { runExcelBatches } from './skill-excel-process.ts';
+import type { HostSnapshot } from './skill-host.ts';
 import type { SkillsService } from './skills.service.ts';
 
 const invalid = (reason: string) => new AppError(ErrorCode.SkillInvalid, reason);
@@ -48,8 +50,12 @@ export function bindExcelSkills(
   select: (name: string) => SkillSnapshot,
   authorize: (skill: SkillSnapshot, patterns: string[]) => Promise<void>,
 ) {
-  const file = (skill: SkillSnapshot, path: string) => {
-    if (skill.description === undefined || skill.id.startsWith('builtin:'))
+  const file = (skill: HostSnapshot, path: string) => {
+    if (
+      skill.description === undefined ||
+      skill.id.startsWith('builtin:') ||
+      (hostSkillName(skill.id) && !skill.hostRoot)
+    )
       throw invalid('Choose a user Skill with package files');
     return library.file(skill, path);
   };
@@ -87,7 +93,7 @@ export function bindExcelSkills(
       };
       const interpreter = locate(command.interpreter);
       for (const name of command.requires) locate(name);
-      const title = `${skill.name} · v${skill.version} · ${command.name}`;
+      const title = [skill.name, hostSkillName(skill.id) ? 'OpenCode' : 'v' + skill.version, command.name].join(' · ');
       return {
         id: skill.id,
         version: skill.version,

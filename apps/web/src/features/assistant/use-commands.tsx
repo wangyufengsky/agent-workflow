@@ -79,7 +79,7 @@ export function useCommands(
       error: custom.error,
       pending: custom.isPending,
     },
-    c?.agent,
+    c,
   );
   if (!choice || choice.owner !== c?.id) return slash;
   const { command, args } = choice;

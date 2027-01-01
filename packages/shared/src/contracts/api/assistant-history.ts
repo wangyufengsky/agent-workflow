@@ -30,6 +30,7 @@ export const historyPreviewSchema = z.object({
   files: z.array(fileDiffSchema),
   conflicts: z.array(z.string()),
   prompt: z.string(),
+  hostSkillNames: z.array(z.string().min(1)).optional(),
   revision: z.string(),
   first: seq,
   last: seq,

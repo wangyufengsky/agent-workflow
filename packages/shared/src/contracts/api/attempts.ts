@@ -10,7 +10,7 @@ import { designReadEvidenceSchema } from '../design/citation.ts';
 import { excelReceiptSchema } from '../mcp/excel-script.ts';
 import { officeLossSchema } from '../mcp/office-write.ts';
 import { workReferenceSchema } from './assistant-collaboration.ts';
-import { skillRefSchema } from './skills.ts';
+import { skillRefSchema, usedSkillRefSchema } from './skills.ts';
 
 /** `AttemptSummaryDTO` (11 §6): one AI session working for a node, a plan or a review. */
 export const attemptSummarySchema = z.object({
@@ -75,7 +75,7 @@ export const transcriptEntrySchema = z.discriminatedUnion('kind', [
           }),
         )
         .optional(),
-      skills: z.array(skillRefSchema).optional(),
+      skills: z.array(usedSkillRefSchema).optional(),
       workRefs: z.array(workReferenceSchema).optional(),
     }),
   }),

@@ -53,3 +53,42 @@
 .menu p {
   padding: 6px 8px;
 }
+
+.choice,
+.hostStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.hostStatus {
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.menu .hostStatus span,
+.choice button[role="option"] {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+.choice button[role="option"] {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.choice button strong {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.menu .choice button span {
+  flex: 1 1 120px;
+}
+.menu .save,
+.hostStatus button {
+  width: auto;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--accent);
+}
+.menu .save:hover,
+.hostStatus button:hover {
+  background: var(--fill-2);
+}

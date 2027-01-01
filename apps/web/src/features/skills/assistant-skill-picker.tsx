@@ -1,10 +1,23 @@
-import { builtinSkillId, type DevelopmentAgentDTO, DevelopmentRole, SKILL_SELECTION_MAX } from '@aw/shared';
-import { useQuery } from '@tanstack/react-query';
+import {
+  type AssistantConversationDTO,
+  builtinSkillId,
+  DevelopmentRole,
+  hostSkillId,
+  hostSkillName,
+  listHostSkillsOp,
+  previewHostSkillOp,
+  SKILL_SELECTION_MAX,
+} from '@aw/shared';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { callOperation } from '../../api/client.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMAND_COPY as CMD } from '../../copy/commands.ts';
+import { COMMON_COPY } from '../../copy/common.ts';
 import { BUILTIN_SKILL_COPY, SKILLS_COPY as C } from '../../copy/skills.ts';
+import { SkillEditor } from './skill-editor.tsx';
+import { PackageError } from './skill-import.tsx';
 import { skillCatalogQuery, skillsQuery } from './skills.queries.ts';
 import styles from './slash-skills.module.css';
 
@@ -14,6 +27,7 @@ type Choice = {
   title: string;
   description: string;
   group: string;
+  host?: boolean;
   run?: (remaining: string) => boolean;
 };
 type Commands = { items: Choice[]; pending: boolean; error: unknown };
@@ -37,8 +51,9 @@ export function useSlashSkills(
   enabled = true,
   projectId?: string | null,
   commands?: Commands,
-  agent?: DevelopmentAgentDTO,
+  conversation?: AssistantConversationDTO,
 ) {
+  const agent = conversation?.agent;
   const [manual, showSkills] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null),
     [active, setActive] = useState(0);
@@ -53,11 +68,42 @@ export function useSlashSkills(
       ? text.slice(0, cursor).match(/(?:^|\s)(\/[^/\s]*)$/u)?.[1]
       : undefined;
   const open = fragment !== undefined;
+  const id = conversation?.id;
+  const host = useQuery({
+    queryKey: ['skills', 'host', id, conversation?.workspace?.id, conversation?.workspace?.trusted],
+    queryFn: async () => (await callOperation(listHostSkillsOp, id ? { id } : {})).items,
+    enabled: open,
+    staleTime: 0,
+  });
+  const preview = useMutation({
+    gcTime: 0,
+    mutationFn: (name: string) => callOperation(previewHostSkillOp, { ...(id && { id }), name }),
+    onSuccess() {
+      setCursor(null);
+      showSkills(false);
+    },
+  });
   const library = useQuery({ ...skillsQuery, enabled: open || selected.length > 0 });
   const catalog = useQuery({ ...skillCatalogQuery, enabled: open || selected.length > 0 });
   const user = (library.data ?? [])
     .filter((s) => s.assistantEnabled && (s.projectId === undefined || s.projectId === projectId))
-    .map((s) => ({ id: s.id, name: s.name, title: s.name, description: s.description }));
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      title: s.name,
+      description: [C.personalVersion(s.version), s.description].join(' · '),
+      group: C.title,
+    }));
+  const external = (host.data ?? []).map((s) => ({
+    id: hostSkillId(s.name),
+    name: s.name,
+    title: s.name,
+    host: true,
+    description: [C.hostSource[s.source], s.resources ? C.withResources : C.textOnly, s.description]
+      .filter(Boolean)
+      .join(' · '),
+    group: C.host,
+  }));
   const builtin = (catalog.data?.builtin ?? [])
     .filter((s) => s.assistantEnabled)
     .map((s) => {
@@ -67,12 +113,15 @@ export function useSlashSkills(
         id: builtinSkillId(s.name),
         name: s.name,
         title: copy?.title ?? s.name,
+        group: CMD.skill,
         description: copy?.description ?? s.description,
       };
     });
   const available = (name: string) => agent?.builtinSkillNames?.includes(name) ?? true;
-  const all = [...user, ...builtin.filter((s) => available(s.name))];
+  const all = [...user, ...external, ...builtin.filter((s) => available(s.name))];
   const label = (id: string) => {
+    const name = hostSkillName(id);
+    if (name) return C.hostLabel(name);
     const original = builtin.find((s) => s.id === id);
     if (original && !available(original.name)) return C.unavailableForRole(original.title);
     return all.find((s) => s.id === id)?.title ?? id;
@@ -80,9 +129,7 @@ export function useSlashSkills(
   const search = fragment?.slice(1).toLowerCase() ?? '';
   const atLimit = selected.length >= SKILL_SELECTION_MAX;
   const leading = !manual && commands && before.trimStart() === fragment ? commands : undefined;
-  const skills: Choice[] = atLimit
-    ? []
-    : all.filter((s) => !selected.includes(s.id)).map((s) => ({ ...s, group: CMD.skill }));
+  const skills: Choice[] = atLimit ? [] : all.filter((s) => !selected.includes(s.id));
   const items = leading?.items ?? [];
   const results = [
     ...items.filter((i) => i.group === CMD.builtin),
@@ -133,7 +180,11 @@ export function useSlashSkills(
     const start = cursor - fragment.length;
     const remaining = text.slice(0, start) + text.slice(cursor);
     if (!item.run) {
-      select([...selected, item.id]);
+      // 工具按名称取正文。明确改选同名项时只保留刚选的来源。
+      const different = selected.filter(
+        (key) => (hostSkillName(key) ?? all.find((s) => s.id === key)?.name) !== item.name,
+      );
+      select([...different, item.id]);
       restore.current = start;
     }
     if (!item.run || item.run(remaining)) setText(remaining);
@@ -172,28 +223,57 @@ export function useSlashSkills(
         createPortal(
           <div className={styles.menu} style={position}>
             <div className={styles.heading}>
-              {leading ? CMD.title : C.pickForMessage}
+              {leading ? CMD.title : C.title + ' · ' + C.pickForMessage}
               <small>{leading ? CMD.keys : C.slashKeys}</small>
             </div>
             {library.isError || catalog.isError ? <ErrorState error={library.error ?? catalog.error} /> : null}
+            {host.isError || results.some((item) => item.host) ? (
+              <div className={styles.hostStatus}>
+                <span>{host.isError ? C.hostLoadFailed : C.hostCurrent}</span>
+                <button
+                  type="button"
+                  disabled={host.isFetching}
+                  aria-label={C.refreshHost}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void host.refetch()}
+                >
+                  {host.isError ? COMMON_COPY.retry : C.refresh}
+                </button>
+              </div>
+            ) : null}
+            {preview.isError && <PackageError error={preview.error} />}
             {leading?.error ? <ErrorState error={leading.error} /> : null}
             <div id={listId} role="listbox" aria-label={leading ? CMD.title : C.pick}>
               {results.map((s, i) => (
                 <div key={s.id}>
-                  {leading && s.group !== results[i - 1]?.group && <div className={styles.heading}>{s.group}</div>}
-                  <button
-                    type="button"
-                    role="option"
-                    id={listId + '-' + i}
-                    aria-selected={i === index}
-                    tabIndex={-1}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onPointerMove={() => setActive(i)}
-                    onClick={() => choose(i)}
-                  >
-                    <strong>{s.title}</strong>
-                    <span>{s.description}</span>
-                  </button>
+                  {s.group !== results[i - 1]?.group && <div className={styles.heading}>{s.group}</div>}
+                  <div className={styles.choice}>
+                    <button
+                      type="button"
+                      role="option"
+                      id={listId + '-' + i}
+                      aria-selected={i === index}
+                      tabIndex={-1}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onPointerMove={() => setActive(i)}
+                      onClick={() => choose(i)}
+                    >
+                      <strong>{s.title}</strong>
+                      <span>{s.description}</span>
+                      {s.host && <small>{C.useHost}</small>}
+                    </button>
+                    {s.host && (
+                      <button
+                        type="button"
+                        className={styles.save}
+                        disabled={preview.isPending}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => preview.mutate(s.name)}
+                      >
+                        {C.saveHost}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -201,12 +281,24 @@ export function useSlashSkills(
               <p>{C.limit(SKILL_SELECTION_MAX)}</p>
             ) : (
               !results.length && (
-                <p>{leading?.pending || library.isPending || catalog.isPending ? C.loading : C.noMatches}</p>
+                <p>
+                  {leading?.pending || host.isPending || library.isPending || catalog.isPending
+                    ? C.loading
+                    : C.noMatches}
+                </p>
               )
             )}
           </div>,
           document.body,
         )}
+      {preview.data && (
+        <SkillEditor
+          draft={{ ...preview.data, title: C.saveHost }}
+          library={library.data ?? []}
+          onSaved={() => input.current?.focus()}
+          onClose={() => preview.reset()}
+        />
+      )}
       {selected.length > 0 && (
         <div className="row wrap">
           {selected.map((id) => (

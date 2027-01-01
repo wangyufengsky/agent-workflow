@@ -43,8 +43,9 @@ function readIssue(error: unknown, path: string): SkillIssue {
   return { path, reason: error.code === 'ELOOP' ? 'cycle' : 'read' };
 }
 
-function readDirectory(root: string) {
-  const files: SkillFile[] = [];
+// 列资源只看文件类型和长度。点击保存时才把整包读入导入草稿。
+export function packagePaths(root: string) {
+  const files: string[] = [];
   let size = 0;
   function collect(prefix: string) {
     for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
@@ -55,12 +56,17 @@ function readDirectory(root: string) {
         const file = join(root, path);
         size += lstatSync(file).size;
         checkSize(size, files.length + 1, path);
-        files.push({ path, data: readFileSync(file, 'base64') });
+        checkPath(path);
+        files.push(path);
       }
     }
   }
   collect('');
   return files;
+}
+
+export function readDirectory(root: string): SkillFile[] {
+  return packagePaths(root).map((path) => ({ path, data: readFileSync(join(root, path), 'base64') }));
 }
 
 export function discoverSkills(names: Set<string>, projectId?: string, project?: string) {

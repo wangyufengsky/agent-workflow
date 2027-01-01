@@ -542,3 +542,46 @@ Verify the files`,
     undoSource ? { code: ErrorCode.McpToolNotAllowed } : { content: 'Verify the files' },
   );
 });
+
+it('T15 撤销后仅带回原消息中的宿主名称，重发取当前定义', async () => {
+  const name = 'team-guide';
+  const body = 'EFFECTIVE_BODY';
+  const host = { name, description: 'Test', content: body, location: '<built-in>' };
+  vi.spyOn(t.fake, 'nativeSkills').mockResolvedValue([host]);
+  const input = (id: string) => message(id, '使用本轮指定的指南');
+  const idle = (id: string) =>
+    waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  const { project } = await addProject(t, { files: { 'one.txt': '1', 'two.txt': '2' } });
+  const chat = (
+    await t.call(openDevelopmentConversationOp, {
+      projectId: project.id,
+      kind: 'direct',
+      agentId: DevelopmentRole.Build,
+    })
+  ).body.id;
+  changeTwoFiles(chat);
+  const done = idle(chat);
+  expect((await t.call(sendAssistantMessageOp, { ...input(chat), hostSkillNames: [name] })).status).toBe(200);
+  await done;
+  const turn = (await t.call(getAssistantHistoryOp, { id: chat })).body.turns.at(-1);
+  if (!turn) throw new Error('No original turn');
+  const selection = { id: chat, turnId: turn.turnId };
+  const preview = (await t.call(previewAssistantHistoryOp, { ...selection, redo: false })).body;
+  expect(preview).toMatchObject({ prompt: input(chat).text, hostSkillNames: [name] });
+  expect(JSON.stringify(preview)).not.toContain(body);
+  expect((await t.call(undoAssistantTurnOp, { ...selection, revision: preview.revision })).status).toBe(200);
+  vi.mocked(t.fake.nativeSkills).mockResolvedValue([{ ...host, content: 'CURRENT_DEFINITION' }]);
+  const resent = idle(chat);
+  expect(
+    (
+      await t.call(sendAssistantMessageOp, {
+        ...input(chat),
+        text: preview.prompt,
+        hostSkillNames: preview.hostSkillNames,
+      })
+    ).status,
+  ).toBe(200);
+  await resent;
+  expect(t.fake.prompts.at(-1)?.system).toContain('CURRENT_DEFINITION');
+  expect(t.fake.prompts.at(-1)?.system).not.toContain(body);
+});

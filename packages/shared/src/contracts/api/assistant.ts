@@ -3,6 +3,7 @@ import {
   ASSISTANT_CONTEXT_MAX_CHARS,
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_TITLE_MAX_CHARS,
+  SKILL_SELECTION_MAX,
 } from '../../constants/limits.ts';
 import { modelEffortSchema } from '../../constants/settings.ts';
 import {
@@ -196,25 +197,30 @@ export const createConversationRequestSchema = z.object({
   projectId: z.string().min(1).nullable().optional(),
 });
 
-export const sendAssistantMessageRequestSchema = z.object({
-  delivery: developmentDeliverySchema.optional(),
-  /** 交付弹窗实际显示的来源，旧客户端未发送时由服务端在接收时固定。 */
-  deliverySource: workspaceChangesSchema
-    .pick({ branch: true, commit: true })
-    .extend({ workspaceId: z.uuid() })
-    .strict()
-    .optional(),
-  delegationId: z.string().min(1).optional(),
-  workRefs: z.array(workReferenceSchema).optional(),
-  workspaceFiles: z.array(workspaceReferenceSchema).optional(),
-  command: assistantCommandSchema.optional(),
-  skillIds: assistantSkillIdsSchema.optional(),
-  id: z.string(),
-  text: z.string().trim().min(1).max(ASSISTANT_MESSAGE_MAX_CHARS),
-  context: assistantPageRefSchema,
-  /** Files attached to the message (30); the rest of the conversation can read them. */
-  attachmentIds: attachmentIdsSchema.optional(),
-});
+export const sendAssistantMessageRequestSchema = z
+  .object({
+    delivery: developmentDeliverySchema.optional(),
+    /** 交付弹窗实际显示的来源，旧客户端未发送时由服务端在接收时固定。 */
+    deliverySource: workspaceChangesSchema
+      .pick({ branch: true, commit: true })
+      .extend({ workspaceId: z.uuid() })
+      .strict()
+      .optional(),
+    delegationId: z.string().min(1).optional(),
+    workRefs: z.array(workReferenceSchema).optional(),
+    workspaceFiles: z.array(workspaceReferenceSchema).optional(),
+    command: assistantCommandSchema.optional(),
+    skillIds: assistantSkillIdsSchema.optional(),
+    hostSkillNames: z.array(z.string().min(1)).max(SKILL_SELECTION_MAX).optional(),
+    id: z.string(),
+    text: z.string().trim().min(1).max(ASSISTANT_MESSAGE_MAX_CHARS),
+    context: assistantPageRefSchema,
+    /** Files attached to the message (30); the rest of the conversation can read them. */
+    attachmentIds: attachmentIdsSchema.optional(),
+  })
+  .refine(
+    ({ skillIds, hostSkillNames }) => (skillIds?.length ?? 0) + (hostSkillNames?.length ?? 0) <= SKILL_SELECTION_MAX,
+  );
 export type SendAssistantMessageRequest = z.infer<typeof sendAssistantMessageRequestSchema>;
 
 export const replyAssistantPermissionRequestSchema = z.object({

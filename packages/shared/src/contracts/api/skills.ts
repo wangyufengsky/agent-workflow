@@ -4,6 +4,16 @@ import { SessionAgent } from '../../enums/workflow.ts';
 import { DEFINITION_KEY_PATTERN } from './workflows.ts';
 
 export const builtinSkillId = (name: string) => 'builtin:' + name;
+// 宿主条目只在草稿与消息回执中以名称标识。个人库、委派和工作流仍只接受原来的固定版本。
+export const hostSkillId = (name: string) => 'host:' + name;
+export const hostSkillName = (id: string) => (id.startsWith('host:') ? id.slice(5) : undefined);
+export const hostSkillSchema = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  source: z.enum(['user', 'project', 'opencode']),
+  resources: z.boolean(),
+});
+export type HostSkillDTO = z.infer<typeof hostSkillSchema>;
 const assistantSkillId = z.union([z.uuid(), z.string().regex(/^builtin:aw-[a-z0-9-]+$/)]);
 export const assistantSkillIdsSchema = z.array(assistantSkillId).max(SKILL_SELECTION_MAX);
 export const skillRefSchema = z.object({
@@ -11,6 +21,10 @@ export const skillRefSchema = z.object({
   name: z.string(),
   version: z.number().int().positive(),
 });
+export const usedSkillRefSchema = z.union([
+  skillRefSchema,
+  z.object({ id: z.string().startsWith('host:'), name: z.string().min(1), version: z.literal(0) }),
+]);
 export type SkillRef = z.infer<typeof skillRefSchema>;
 
 const roleIdsSchema = z.array(z.uuid()).min(1).nullable();

@@ -15,7 +15,7 @@ import {
   type PermissionRule,
 } from '@aw/shared';
 import { modelInputBudget } from '@aw/shared/context';
-import type { Config, LspStatus } from '@opencode-ai/sdk/v2';
+import type { AppSkillsResponse, Config, LspStatus } from '@opencode-ai/sdk/v2';
 import { z } from 'zod';
 import type { Logger } from '../../core/logger.ts';
 import { measureDefinition } from '../../core/tool-definition.ts';
@@ -133,6 +133,7 @@ export type OpencodeClient = {
   createTerminal: ReturnType<typeof terminalClient>;
   readToolOutput(input: SessionRequest & { messageId: string; partId: string }): Promise<string | undefined>;
   defaultToolModel(directory: string): Promise<string | undefined>;
+  nativeSkills(directory: string): Promise<AppSkillsResponse>;
   nativeToolIds(directory: string): Promise<string[]>;
   nativeTools(directory: string, model: ModelRef): Promise<{ id: string; description: string; parameters: unknown }[]>;
   nativeToolSizes(directory: string, model: ModelRef): Promise<{ id: string; bytes: number; digest: string }[]>;
@@ -518,6 +519,9 @@ export function createRuntimeClient(runtime: OpencodeRuntime, log: Logger): Open
       const provider = providers[0];
       const model = provider && data.default[provider.id];
       return provider && model ? provider.id + '/' + model : undefined;
+    },
+    async nativeSkills(directory) {
+      return (await request('app.skills', () => runtime.sdk().app.skills({ directory }, THROW))).data;
     },
     async nativeToolIds(directory) {
       return (await request('tool.ids', () => runtime.sdk().tool.ids({ directory }, THROW))).data;

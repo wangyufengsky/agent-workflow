@@ -32,6 +32,7 @@ import {
   type ExcelReceipt,
   type ExternalMcpServerDTO,
   getWorkbenchActivityOp,
+  hostSkillName,
   DevelopmentWorkspaceKind as Kind,
   MCP_ASSISTANT_SERVER_NAME,
   MCP_ASSISTANT_TOOL_PREFIX,
@@ -92,7 +93,7 @@ import {
 } from '../opencode/index.ts';
 import { decidePermission, type PermissionReviewer } from '../permissions/index.ts';
 import type { SettingsService } from '../settings/index.ts';
-import { createSkillRuntime, type SkillsService } from '../skills/index.ts';
+import { createSkillRuntime, type HostSnapshot, type SkillsService } from '../skills/index.ts';
 import type { SshFileAccess } from '../ssh/index.ts';
 import type { BusinessDeps } from './assistant.business-work.ts';
 import {
@@ -210,6 +211,7 @@ type AcceptedTurn = TurnOrigin &
         deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
         text: string;
         page: AssistantPageRef;
+        hostSkills: HostSnapshot[];
         available: ReturnType<typeof selectUserSkills>['available'];
         attachments: readonly AttachmentDTO[];
         show(): number;
@@ -264,7 +266,7 @@ type Live = {
   /** 外部请求尚未返回时，空闲事件也不能放行下一次发送。 */
   sending: boolean;
   /** 交付目标核对发生在占用模型名额之前。停止也要等发送入口释放。 */
-  preparingDelivery?: Promise<void>;
+  preparingInput?: Promise<void>;
   manualCompaction?: boolean;
   /** 删除外部会话期间禁止新发送和自动回传。 */
   deleting: boolean;
@@ -407,6 +409,12 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   function runDirectory(id: string) {
     const c = get(id);
     return c.workspaceId === null ? filesDir(id) : development.runtime(c);
+  }
+  function hostSkillsAt(id?: string) {
+    const project = !!id && !!get(id).workspaceId;
+    const root = id ? runDirectory(id) : directory;
+    if (!project) mkdirSync(root, { recursive: true });
+    return deps.skills.host(root, project);
   }
   /** 只在执行或授权前校验本轮写入位置。用户切换检出后仍能查看当前状态。 */
   function verifyWriteDirectory(id: string, turn: PermissionTurn) {
@@ -605,15 +613,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     return { ...plan, context: continuationContext(entries, repo.findContinuation(c.id)?.handoffText).text };
   }
 
-  function assertDeliveryActive(state: Live) {
+  function assertPreparingInput(state: Live) {
     if (state.stopping || !opencode.isConnected())
       throw new AppError(ErrorCode.AssistantBusy, 'Delivery stopped before submission', {
         reason: ASSISTANT_DELIVERY_STOPPED,
       });
   }
 
-  // 交付核对和进入队列都可能失败。此时没有回合替输入框恢复空闲或处理准备期间的来信。
-  function finishUnstartedDelivery(id: string) {
+  // 发送前准备和进入队列都可能失败。此时没有回合替输入框恢复空闲或处理准备期间的来信。
+  function finishUnstartedInput(id: string) {
     publish(id);
     flushLater(id);
   }
@@ -622,7 +630,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
   async function startDevelopment(c: Conversation, proposal: DevelopmentProposal) {
     const state = liveOf(c.id);
     // 等待仓库锁期间可能已停止。创建前检查，已开始的 Git 操作仍正常完成并绑定。
-    const workspace = await development.createWorkspace(proposal, async () => assertDeliveryActive(state));
+    const workspace = await development.createWorkspace(proposal, async () => assertPreparingInput(state));
     repo.updateConversation(c.id, {
       projectId: proposal.projectId,
       workspaceId: workspace.id,
@@ -802,7 +810,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       slots.cancel(c.id);
       state.busy = false;
       state.queued = false;
-      if (input.source === 'user' && input.deliveryAtStart) finishUnstartedDelivery(c.id);
+      if (input.source === 'user' && input.deliveryAtStart) finishUnstartedInput(c.id);
       else development.writes.release(c.id);
       throw error;
     }
@@ -980,14 +988,15 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         const source = confirmedUserSource(transcriptFile(c), receipt.confirmationId, history.effective(c));
         if (source?.refs.length === 0) turn.sourceSeq = source.seq;
         else if (source) {
-          const snapshots = deps.skills.resumeSelected(source.refs, c.projectId);
+          const refs = source.refs.filter((s) => !hostSkillName(s.id));
+          const snapshots = deps.skills.resumeSelected(refs, c.projectId);
           const scoped = agentForScope(turn.agent, !!jobFor(db, c.id));
           const eligible = snapshots.filter((skill) => mayUseSkill(skill, scoped));
-          if (snapshots.length === source.refs.length && eligible.length) {
+          if (snapshots.length === refs.length && eligible.length) {
             turn.skills = turnSkills(eligible);
             turn.sourceSeq = source.seq;
           }
-          if (eligible.length !== source.refs.length)
+          if (eligible.length !== refs.length)
             updates.push(
               'A previously selected skill is no longer authorized. Ask the user to select it again before continuing that step.',
             );
@@ -997,7 +1006,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const { text, plan, previous, delegationId, selectedWork } = input;
       turn.intent = plan?.proposal.requirement ?? text;
       if (!plan) turn.userRequest = text;
-      turn.skills = turnSkills(deps.skills.authorizedSelection(input.available, c.projectId));
+      turn.skills = turnSkills([...deps.skills.authorizedSelection(input.available, c.projectId), ...input.hostSkills]);
       ({ section, images } = await turnAttachments(
         deps,
         turn,
@@ -1464,11 +1473,11 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     development.writes.clear();
     for (const [id, state] of live) {
       state.permissions.clearPending();
-      if (!state.busy && !state.preparingDelivery) continue;
+      if (!state.busy && !state.preparingInput) continue;
       // 忙碌时已入队的唤醒不能再等原轮结束，重连后从待发队列恢复。
       if (repo.pendingMessages(id).some((m) => m.kind !== 'app' && m.kind !== 'context')) offlineWakes.add(id);
-      // 准备交付时还未占用模型名额，重连也不能继续执行断线前的确认。
-      if (state.preparingDelivery) {
+      // 准备输入时还未占用模型名额，重连也不能继续执行断线前的确认。
+      if (state.preparingInput) {
         state.stopping = true;
         continue;
       }
@@ -1659,9 +1668,9 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const c = get(id);
     const state = liveOf(id);
     if (state.deleting) throw new AppError(ErrorCode.AssistantBusy, `Conversation ${id} is being deleted`, { id });
-    if (state.preparingDelivery) {
+    if (state.preparingInput) {
       state.stopping = true;
-      return state.preparingDelivery;
+      return state.preparingInput;
     }
     if ((!state.busy && !state.sending) || state.stopping) return;
     if (state.queued) {
@@ -1936,6 +1945,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
             : latest.model,
       };
     },
+    hostSkillsAt,
     get: (id: string): AssistantConversationDTO => toDto(get(id)),
     permissionMode: (id: string): PermissionMode => get(id).permissionMode,
     /** The MCP servers the user added to opencode themself (28 §4); the app's own two are not theirs to manage. */
@@ -1989,7 +1999,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const turn = live.get(id)?.turn;
       const loaded = turn?.delegatedSkills ?? turn?.skills?.loadedSkills();
       const refs = [...new Set(names)].map((name) => {
-        const ref = loaded?.find((item) => item.name === name);
+        const ref = loaded?.find((item) => item.name === name && !hostSkillName(item.id));
         if (!ref)
           throw new AppError(ErrorCode.McpToolNotAllowed, 'Only skills loaded in this turn can be delegated', { name });
         return { id: ref.id, name, version: ref.version, ...(ref.automatic && { automatic: true }) };
@@ -2392,6 +2402,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       context: page,
       attachmentIds = [],
       skillIds = [],
+      hostSkillNames = [],
       command,
       delegationId,
       workRefs = [],
@@ -2433,6 +2444,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         target.projectId,
         skillIds,
         plan?.user.skills,
+        hostSkillNames,
       );
       const scoped = agentForScope(agent, skills.length > 0 && !!jobFor(db, id));
       const blocked = skills.find((skill) => !mayUseSkill(skill, scoped));
@@ -2446,31 +2458,41 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       const preparedAttachments = attachments.assertBindable(attachmentIds, target.projectId);
       let c = original;
       let deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
-      if (delivery) {
+      let hostSkills: HostSnapshot[] = [];
+      if (delivery || hostSkillNames.length) {
         const done = Promise.withResolvers<void>();
+        let preparedInput = false;
         state.sending = true;
-        state.preparingDelivery = done.promise;
+        state.preparingInput = done.promise;
         try {
-          // 等待仓库锁时还没有轮次或模型队列事件，先让输入框提供停止操作。
+          // 读取本轮宿主项、等待仓库锁时还没有轮次或模型队列事件，先让输入框提供停止操作。
           publish(id);
           if (plan) c = await startDevelopment(original, plan.proposal);
-          const workspace = development.of(c);
-          const source = await development.resolveForConversation(c, workspace.projectId, workspace.id);
-          const prepared = await prepareDelivery(
-            delivery,
-            workspace,
-            source,
-            deps.projects.getRepository(workspace.projectId).repoPath,
-            deliverySource,
-          );
-          assertDeliveryActive(state);
-          deliveryAtStart = prepared;
+          // 在占用模型和接收草稿前重新按名称查询。此处只保留本轮正文与资源位置。
+          if (hostSkillNames.length) {
+            hostSkills = (await hostSkillsAt(id)).select(hostSkillNames);
+            assertPreparingInput(state);
+          }
+          if (delivery) {
+            const workspace = development.of(c);
+            const source = await development.resolveForConversation(c, workspace.projectId, workspace.id);
+            const prepared = await prepareDelivery(
+              delivery,
+              workspace,
+              source,
+              deps.projects.getRepository(workspace.projectId).repoPath,
+              deliverySource,
+            );
+            assertPreparingInput(state);
+            deliveryAtStart = prepared;
+          }
+          preparedInput = true;
         } finally {
-          delete state.preparingDelivery;
+          delete state.preparingInput;
           state.sending = false;
           state.stopping = false;
           done.resolve();
-          if (!deliveryAtStart) finishUnstartedDelivery(id);
+          if (!preparedInput) finishUnstartedInput(id);
         }
       }
       repo.updateConversation(id, { updatedAt: clock.now() });
@@ -2523,6 +2545,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         delivery,
         text,
         page,
+        hostSkills,
         available,
         attachments: preparedAttachments,
         show,

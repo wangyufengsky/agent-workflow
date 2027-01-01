@@ -17,7 +17,15 @@ export const userSkillInputSchema = z.object({
 });
 export type UserSkillInput = z.infer<typeof userSkillInputSchema>;
 export const userSkillOutputSchema = z.object({
-  skills: z.array(z.object({ name: z.string(), description: z.string(), version: z.number() })).optional(),
+  skills: z
+    .array(
+      z.union([
+        z.object({ name: z.string(), description: z.string(), version: z.number() }),
+        z.object({ name: z.string(), description: z.string(), source: z.literal('OpenCode') }),
+      ]),
+    )
+    .optional(),
+  source: z.literal('OpenCode').optional(),
   name: z.string().optional(),
   version: z.number().optional(),
   files: z.array(z.string()).optional(),

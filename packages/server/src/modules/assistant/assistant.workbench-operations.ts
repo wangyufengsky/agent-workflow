@@ -5,6 +5,8 @@ import {
   DevelopmentWorkspaceStatus,
   listAssistantCommandsOp,
   listAssistantTerminalsOp,
+  listHostSkillsOp,
+  previewHostSkillOp,
   terminalRefSchema,
   updateAssistantTerminalOp,
   writeAssistantTerminalOp,
@@ -18,6 +20,8 @@ import type { AssistantService } from './assistant.service.ts';
 export function workbenchOperations(assistant: AssistantService) {
   const terminals = assistant.terminals;
   return [
+    implement(listHostSkillsOp, async ({ id }) => ({ items: (await assistant.hostSkillsAt(id)).list() })),
+    implement(previewHostSkillOp, async ({ id, name }) => (await assistant.hostSkillsAt(id)).preview(name)),
     implement(listAssistantCommandsOp, ({ id }) => {
       const workspace = id ? assistant.get(id).workspace : undefined;
       return {

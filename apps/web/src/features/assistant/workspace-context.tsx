@@ -6,6 +6,7 @@ import {
   DevelopmentRole,
   EntityKind,
   getAssistantContextOp,
+  hostSkillName,
   TranscriptEntryKind as Kind,
   type TranscriptEntry,
 } from '@aw/shared';
@@ -19,10 +20,12 @@ import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { CONTEXT_COPY } from '../../copy/context.ts';
 import { ERROR_COPY } from '../../copy/errors.ts';
+import { SKILLS_COPY } from '../../copy/skills.ts';
 import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { ContextDrawer } from '../context/context-drawer.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { skillCatalogQuery, skillsQuery } from '../skills/skills.queries.ts';
+import { versionName } from '../skills/used-skills.tsx';
 import {
   assistantTodosQuery,
   useAssistantHistory,
@@ -150,7 +153,7 @@ function sessionData(entries: TranscriptEntry[], busy: boolean) {
   const error = turn.findLast((e) => e.kind === Kind.Error);
   return {
     tools,
-    loaded: [...new Set(loaded.map((skill) => `${skill.name} · v${skill.version}`))],
+    loaded: [...new Set(loaded.map(versionName))],
     error: error?.kind === Kind.Error ? ERROR_COPY[error.data.code] : undefined,
   };
 }
@@ -174,7 +177,7 @@ export function WorkspaceContext({ conversation: c }: { conversation: AssistantC
     (key) =>
       library.data?.find((skill) => skill.id === key)?.name ??
       catalog.data?.builtin.find((skill) => builtinSkillId(skill.name) === key)?.name ??
-      key,
+      (hostSkillName(key) ? SKILLS_COPY.hostLabel(hostSkillName(key) ?? key) : key),
   );
   const data = context.data;
   const { used, limit, percent, estimated } = contextUsage(data);

@@ -2,6 +2,7 @@ import {
   type AssistantConversationDTO,
   type AssistantHistoryState,
   getAssistantHistoryOp,
+  hostSkillId,
   previewAssistantHistoryOp,
   redoAssistantTurnOp,
   TranscriptEntryKind,
@@ -23,7 +24,7 @@ import { toast } from '../../components/toast.tsx';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { HISTORY_COPY as C } from '../../copy/history-actions.ts';
 import { SESSION_COPY as S } from '../../copy/sessions.ts';
-import { useTextDraft } from '../../state/use-text-draft.ts';
+import { useSkillDraft, useTextDraft } from '../../state/use-text-draft.ts';
 import { conversationsQuery, useAssistantHistory } from './assistant.queries.ts';
 import { Fork } from './conversation-fork.tsx';
 import styles from './history-actions.module.css';
@@ -42,6 +43,7 @@ export const useEdits = (id: string) =>
 export function Preview({ conversation: c, turnId, redo, close }: Props & Close & { turnId: number; redo: boolean }) {
   const id = c.id;
   const qc = useQueryClient();
+  const [skills, setSkills] = useSkillDraft(id);
   const [draft, setDraft] = useTextDraft(`assistant:${id}`);
   const preview = useQuery({
     queryKey: ['edit-preview', id, turnId, redo],
@@ -58,6 +60,13 @@ export function Preview({ conversation: c, turnId, redo, close }: Props & Close 
       if (prompt) {
         if (!redo) setDraft(draft ? `${draft}\n${prompt}` : prompt);
         else if (draft === prompt) setDraft('');
+        // 只恢复当前会话空草稿里的选择。重发时由服务端按名称读取当前正文。
+        const picked = preview.data?.hostSkillNames?.map(hostSkillId);
+        if (picked?.length) {
+          if (!redo && !draft && !skills.length) setSkills(picked);
+          if (redo && draft === prompt && skills.length === picked.length && skills.every((s, i) => s === picked[i]))
+            setSkills([]);
+        }
       }
       close();
     },
