@@ -121,6 +121,9 @@ const empty: View = { tabs: [], active: null };
 export function useWorkbench(id: string) {
   return useViews((s) => s[id] ?? empty);
 }
+export function workbenchView(id: string) {
+  return viewOf(id);
+}
 function viewOf(id: string) {
   return useViews.getState()[id] ?? empty;
 }
@@ -216,6 +219,39 @@ export function closeTab(id: string, key: string) {
   const active = view.active === key ? (next ? tabKey(next) : null) : view.active;
   updateWorkbench(id, { tabs, active });
   if (!tabs.length) setOpen(id, false);
+}
+export function closeOtherTabs(id: string, keepKey?: string) {
+  const view = viewOf(id);
+  const target = keepKey ?? view.active;
+  if (!target) return;
+  const kept = view.tabs.find((t) => tabKey(t) === target);
+  if (!kept) return;
+  if (view.tabs.some((t) => tabKey(t) !== target && (t.kind === 'changes' || t.kind === 'diff'))) {
+    markDiffManuallyClosed(id);
+  }
+  updateWorkbench(id, { tabs: [kept], active: target });
+}
+export function closeTabsToRight(id: string, fromKey?: string) {
+  const view = viewOf(id);
+  const target = fromKey ?? view.active;
+  if (!target) return;
+  const index = view.tabs.findIndex((t) => tabKey(t) === target);
+  if (index < 0 || index >= view.tabs.length - 1) return;
+  const removed = view.tabs.slice(index + 1);
+  if (removed.some((t) => t.kind === 'changes' || t.kind === 'diff')) {
+    markDiffManuallyClosed(id);
+  }
+  const tabs = view.tabs.slice(0, index + 1);
+  const active = tabs.some((t) => tabKey(t) === view.active) ? view.active : target;
+  updateWorkbench(id, { tabs, active });
+}
+export function closeAllTabs(id: string) {
+  const view = viewOf(id);
+  if (view.tabs.some((t) => t.kind === 'changes' || t.kind === 'diff')) {
+    markDiffManuallyClosed(id);
+  }
+  updateWorkbench(id, { tabs: [], active: null, expanded: false });
+  setOpen(id, false);
 }
 export function moveTab(id: string, key: string, target: number) {
   const tabs = viewOf(id).tabs.slice();
