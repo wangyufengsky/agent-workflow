@@ -244,6 +244,17 @@ svg.i.lg {
 }
 .nav-more {
   padding-left: var(--s-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-more-search {
+  margin: var(--s-1) 0;
+}
+.nav-more-group {
+  padding: var(--s-2) var(--s-2) 2px;
+  font-size: var(--fs-xs);
+  color: var(--sub);
 }
 .nav-item kbd {
   margin-left: auto;

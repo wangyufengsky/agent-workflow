@@ -79,6 +79,15 @@ test('窄屏收放侧栏，项目菜单携带实际项目到数据库关联，�
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(nav).toBeVisible();
   await nav.getByRole('button', { name: '更多', exact: true }).click();
+  for (const group of ['项目与代码', '编排与自动化', '文稿与洞察', '能力与环境']) {
+    await expect(nav.getByText(group, { exact: true })).toBeVisible();
+  }
+  const filter = nav.getByRole('searchbox', { name: '筛选更多功能' });
+  await filter.fill('定时');
+  await expect(nav.getByRole('link', { name: '定时任务', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: '数据库', exact: true })).toHaveCount(0);
+  await filter.fill('');
+  await expect(nav.getByRole('link', { name: '数据库', exact: true })).toBeVisible();
   await nav.getByRole('link', { name: '质量与用量', exact: true }).click();
   await page.getByRole('button', { name: '显示详细信息', exact: true }).click();
   await expect(page).toHaveURL('/insights?details=true');

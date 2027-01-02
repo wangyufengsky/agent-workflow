@@ -13,6 +13,7 @@ import { useWorkspaceInput } from '../assistant/workspace-input.tsx';
 import { AttachmentList, pasteFilesInto, useAttachmentPickers } from '../attachments/attachment-bar.tsx';
 import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { projectsQuery } from '../projects/projects.queries.ts';
+import { OpencodeRecoveryBanner } from '../runtime/opencode-recovery-banner.tsx';
 import { AddMenu } from './add-menu.tsx';
 import styles from './assistant.module.css';
 import { useAbortAssistant } from './assistant.queries.ts';
@@ -100,6 +101,7 @@ export function Composer({
 
   return (
     <form className={styles.composer} onSubmit={submit} {...citations.drop}>
+      <OpencodeRecoveryBanner />
       {citations.feedback}
       {error !== null && <SendError error={error} conversation={conversation} draft={text} />}
       {conversation?.excelProgress && (

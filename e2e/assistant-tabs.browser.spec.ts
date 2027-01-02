@@ -88,6 +88,46 @@ test('文件定位复用，标签排序与关闭相邻，全屏和窄窗还原',
   }
 });
 
+test('全部标签菜单支持批量关闭右侧、其他与全部标签', async ({ page, request, ownConversation }) => {
+  const project = await createProject(request, null);
+  const created = await request.post(`${API_BASE}/assistant/development/conversations`, {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'build' },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  ownConversation(id);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/?conversation=${id}`);
+  const tablist = page.getByRole('tablist', { name: '工作台标签' });
+  const tabs = tablist.getByRole('tab');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const start = page.getByRole('complementary', { name: '新标签页' });
+  const open = async (name: string) => {
+    await button('新标签页').click();
+    await start.getByRole('button', { name, exact: true }).click();
+  };
+  await open('文件');
+  await open('工具');
+  await open('上下文');
+  await button('新标签页').click();
+  await expect(tabs).toHaveText(['文件', '工具', '上下文', '新标签页']);
+  await tablist.getByRole('tab', { name: '工具', exact: true }).click();
+  await button('全部标签').click();
+  const menu = page.getByRole('menu', { name: '全部标签' });
+  await menu.getByRole('menuitem', { name: '关闭右侧标签' }).click();
+  await expect(tabs).toHaveText(['文件', '工具']);
+  await button('全部标签').click();
+  await menu.getByRole('menuitem', { name: '关闭其他标签' }).click();
+  await expect(tabs).toHaveText(['工具']);
+  await button('全部标签').click();
+  await expect(menu.getByRole('menuitem', { name: '关闭其他标签' })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: '关闭右侧标签' })).toBeDisabled();
+  await menu.getByRole('menuitem', { name: '关闭全部标签' }).click();
+  await expect(tablist).toHaveCount(0);
+  await expect(page.getByLabel('告诉助手，或开始任务', { exact: true })).toBeFocused();
+});
+
 test('同名文件按工作区分开，跨会话恢复原文件、行号和滚动', async ({ page, request }) => {
   const name = 'orders.ts';
   const create = async (title: string) => {
