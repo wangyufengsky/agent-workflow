@@ -16,20 +16,11 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { toast } from '../../components/toast.tsx';
 import { TERMINAL_COPY as C } from '../../copy/terminal.ts';
 import s from './terminal.module.css';
-import { extractRecentTerminalOutput, type TerminalBufferLine } from './terminal-output.ts';
+import { readRecentTerminalBuffer } from './terminal-output.ts';
 import '@xterm/xterm/css/xterm.css';
 
 function readRecentBufferText(term: Terminal | null, maxLines = 50): string {
-  if (!term) return '';
-  const buffer = term.buffer.active;
-  const end = buffer.baseY + buffer.cursorY;
-  const lines: TerminalBufferLine[] = [];
-  for (let i = 0; i <= end; i++) {
-    const line = buffer.getLine(i);
-    if (!line) continue;
-    lines.push({ text: line.translateToString(true), wrapped: line.isWrapped });
-  }
-  return extractRecentTerminalOutput(lines, maxLines);
+  return term ? readRecentTerminalBuffer(term.buffer.active, term.cols, maxLines) : '';
 }
 
 type TerminalActions = {
