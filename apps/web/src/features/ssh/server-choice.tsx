@@ -1,4 +1,4 @@
-import { type AssistantConversationDTO, type SshServerDTO, sshActive } from '@aw/shared';
+import { type AssistantConversationDTO, isProductionSshEnvironment, type SshServerDTO, sshActive } from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -79,7 +79,12 @@ export function useServerChoice(
       {chosen.map((item) => {
         const active = selection.data?.activities.find((r) => r.serverId === item.id && sshActive(r.state));
         return (
-          <div key={item.id} className={s.chip} data-offline={!item.connectionId || undefined}>
+          <div
+            key={item.id}
+            className={s.chip}
+            data-offline={!item.connectionId || undefined}
+            data-prod={isProductionSshEnvironment(item.environment) || undefined}
+          >
             <button
               type="button"
               title={C.account(item)}

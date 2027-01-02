@@ -6,6 +6,7 @@ import {
   browserTestScopeSchema,
   ErrorCode,
   functionalTestScopeSchema,
+  isProductionSshEnvironment,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router';
@@ -138,20 +139,28 @@ function HomeConversation({
                   <DevelopmentControls ref={development} conversation={conversation} placement="header" />
                 </div>
                 <div className={styles.headerCapsule}>
-                  {current && (activeTab?.kind !== 'server' || activeTab.id !== current.id) && (
-                    <button
-                      type="button"
-                      className={styles.capsulePill}
-                      data-testid="ssh-current"
-                      title={SSH_COPY.location(current)}
-                      aria-label={SSH_COPY.view + ' · ' + SSH_COPY.location(current) + ' · ' + SSH_COPY.access(current)}
-                      onClick={() => showServer(conversation.id, current.id, current.name)}
-                    >
-                      <span className={styles.serverDot} data-connected={!!current.connectionId} />
-                      <Icon name="server" size="sm" />
-                      <span className={`${styles.capsuleLabel} ${styles.serverName} ellipsis`}>{current.name}</span>
-                    </button>
-                  )}
+                  {current &&
+                    (activeTab?.kind !== 'server' || activeTab.id !== current.id) &&
+                    (() => {
+                      const prod = isProductionSshEnvironment(current.environment);
+                      const label = [current.environment, current.name].filter(Boolean).join(' · ');
+                      const hint = prod ? ` · ${SSH_COPY.prodBadgeHint}` : '';
+                      return (
+                        <button
+                          type="button"
+                          className={styles.capsulePill}
+                          data-testid="ssh-current"
+                          data-prod={prod || undefined}
+                          title={`${SSH_COPY.location(current)}${hint}`}
+                          aria-label={`${SSH_COPY.view} · ${SSH_COPY.location(current)}${hint} · ${SSH_COPY.access(current)}`}
+                          onClick={() => showServer(conversation.id, current.id, current.name)}
+                        >
+                          <span className={styles.serverDot} data-connected={!!current.connectionId} />
+                          <Icon name="server" size="sm" />
+                          <span className={`${styles.capsuleLabel} ${styles.serverName} ellipsis`}>{label}</span>
+                        </button>
+                      );
+                    })()}
                   {(conversation.workspace || conversation.projectId) && (
                     <button
                       type="button"

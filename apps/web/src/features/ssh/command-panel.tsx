@@ -1,5 +1,6 @@
 import {
   API_PREFIX,
+  isProductionSshEnvironment,
   SshActivityKind as Kind,
   SSH_RECENT_CHARS,
   type SshPersonalTransfer,
@@ -168,6 +169,12 @@ function ServerTools({
           </div>
         )}
       </section>
+      {isProductionSshEnvironment(server.environment) && (
+        <div className="banner warn" role="note">
+          <Icon name="alert" size="sm" />
+          <span>{C.prodWarning}</span>
+        </div>
+      )}
       {lost && <Button onClick={reconnect}>{C.lostStream}</Button>}
       {panel === 'terminal' ? (
         conversationId ? (

@@ -1,4 +1,4 @@
-import { ErrorCode, type SshUseServer } from '@aw/shared';
+import { ErrorCode, isProductionSshEnvironment, type SshUseServer } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
@@ -31,6 +31,11 @@ export function ConfirmConnection({
     return <span role="status">{ERROR_COPY[ErrorCode.SshTargetChanged]}</span>;
   return (
     <>
+      {isProductionSshEnvironment(server.environment) && (
+        <span className="banner warn" role="note">
+          {C.prodWarning}
+        </span>
+      )}
       <Button
         size="sm"
         variant="primary"

@@ -288,3 +288,42 @@ test('主会话从已保存的配置发起连接，安全表单核实身份后�
     await dispose();
   }
 });
+
+test('生产环境服务器在顶栏胶囊与面板显示警示，但不覆盖完全访问档位', async ({ page, request, ownConversation }) => {
+  const { id, remote, post, dispose } = await sshWorkbench(request, ownConversation);
+  const { id: prodId } = await (
+    await post('/ssh/servers', { config: { ...remote.config, name: '交易主库', environment: 'PROD' } })
+  ).json();
+  try {
+    await request.patch(`${API_BASE}/assistant/conversations/${id}`, {
+      headers: AUTH,
+      data: { permissionMode: 'full' },
+    });
+    await page.setViewportSize({ width: 1440, height: 870 });
+    await page.goto(`/?conversation=${id}`);
+    const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+    await input.fill('@PROD');
+    await page.getByRole('option', { name: /交易主库/ }).click();
+    const login = page.getByRole('dialog', { name: '连接「交易主库」' });
+    await login.getByLabel('密码', { exact: true }).fill(remote.password);
+    await login.getByRole('button', { name: '连接并继续' }).click();
+    await page.getByRole('dialog', { name: '首次连接此服务器' }).getByRole('button', { name: '信任并连接' }).click();
+    const panel = page.getByTestId('ssh-panel');
+    await expect(panel.getByRole('note')).toContainText('生产环境目标');
+    await page.getByRole('button', { name: '收起工作台', exact: true }).first().click();
+    const pill = page.getByTestId('ssh-current');
+    await expect(pill).toHaveAttribute('data-prod', 'true');
+    await expect(pill).toContainText('PROD · 交易主库');
+    await queueAssistantTurn(request, [
+      deferredAppTool('ssh_exec', { serverId: prodId, command: 'echo prod-ok' }),
+      { type: 'text', text: '已在完全访问下执行。' },
+    ]);
+    await input.fill('检查主库输出');
+    await input.press('Enter');
+    await expect(panel).toContainText('prod-ok');
+    await expect(page.getByTestId('home-messages')).toContainText('已在完全访问下执行。');
+  } finally {
+    await request.delete(`${API_BASE}/ssh/servers/${prodId}`, { headers: AUTH });
+    await dispose();
+  }
+});
