@@ -255,6 +255,8 @@ export const SSH_COPY = {
   importUnsupported: {
     proxy_command: '暂不支持 ProxyCommand',
     multi_jump_raw: '暂不支持多级内联 ProxyJump',
+    unresolved_proxy_jump: '跳板机未在配置或已存服务器中定义',
+    match_directive: '暂不支持带动态条件的 Match 配置',
   },
   importEnvHint: '统一环境标签（可选）',
 } as const;

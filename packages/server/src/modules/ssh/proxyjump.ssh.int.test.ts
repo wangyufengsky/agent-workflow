@@ -149,6 +149,11 @@ Host app
   expect(discovered.exists).toBe(true);
   expect(discovered.items.map((item) => item.alias)).toEqual(['bastion', 'app']);
 
+  // Importing only the target without selecting or previously saving its ProxyJump host must fail explicitly.
+  const unresolvedImport = await t.call(importSshConfigOp, { aliases: ['app'], environment: 'SIT', projectIds: [] });
+  expect(unresolvedImport.status).toBe(409);
+  expect(unresolvedImport.raw.json().error).toMatchObject({ code: ErrorCode.SshJumpInvalid });
+
   const imported = (
     await t.call(importSshConfigOp, { aliases: ['app', 'bastion'], environment: 'SIT', projectIds: [] })
   ).body.items;

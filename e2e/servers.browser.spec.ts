@@ -1,3 +1,5 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { API_BASE, AUTH } from './env.ts';
 import { createProject } from './helpers.ts';
@@ -52,56 +54,52 @@ test('命令面板与左栏共用服务器页，配置可独立于对话增删�
 });
 
 test('服务器页支持从 SSH 配置导入并配置跳板机', async ({ page, request }) => {
-  await page.route(`${API_BASE}/ssh/config-candidates`, (route) =>
-    route.fulfill({
-      json: {
-        configPath: '/home/dev/.ssh/config',
-        exists: true,
-        items: [
-          {
-            alias: 'jump-box',
-            host: 'jump.example.com',
-            port: 22,
-            username: 'ops',
-            authKind: 'password',
-            keyPath: '',
-            proxyJump: null,
-            alreadySaved: false,
-            unsupportedReason: null,
-          },
-          {
-            alias: 'internal-app',
-            host: '10.1.0.5',
-            port: 22,
-            username: 'app',
-            authKind: 'password',
-            keyPath: '',
-            proxyJump: 'jump-box',
-            alreadySaved: false,
-            unsupportedReason: null,
-          },
-        ],
-      },
-    }),
+  const discovery = await (await request.get(`${API_BASE}/ssh/config-candidates`, { headers: AUTH })).json();
+  const configPath: string = discovery.configPath;
+  mkdirSync(dirname(configPath), { recursive: true });
+  writeFileSync(
+    configPath,
+    `
+Host jump-box
+  HostName jump.example.com
+  Port 22
+  User ops
+
+Host internal-app
+  HostName 10.1.0.5
+  Port 22
+  User app
+  ProxyJump jump-box
+`,
   );
-  await page.route(`${API_BASE}/ssh/config-import`, (route) =>
-    route.fulfill({
-      status: 201,
-      json: { items: [] },
-    }),
-  );
-  await page.goto('/servers');
-  await page.getByRole('button', { name: '从 SSH 配置导入', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '从本机 SSH 配置导入' });
-  await dialog.getByLabel(/internal-app/).check();
-  await expect(dialog.getByRole('checkbox', { name: /^jump-box/ })).toBeChecked();
-  await expect(dialog.getByRole('button', { name: '导入所选（2）' })).toBeEnabled();
-  await dialog.getByRole('button', { name: '导入所选（2）' }).click();
-  await expect(dialog).toHaveCount(0);
-  // 顺便核对手动添加对话框中的跳板机选项存在。
-  await page.getByRole('button', { name: '添加服务器', exact: true }).click();
-  await expect(page.getByRole('dialog').getByLabel('跳板机')).toBeVisible();
-  await page.unroute(`${API_BASE}/ssh/config-candidates`);
-  await page.unroute(`${API_BASE}/ssh/config-import`);
-  expect(request).toBeDefined();
+  const createdIds: string[] = [];
+  try {
+    await page.goto('/servers');
+    await page.getByRole('button', { name: '从 SSH 配置导入', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '从本机 SSH 配置导入' });
+    await dialog.getByLabel(/internal-app/).check();
+    await expect(dialog.getByRole('checkbox', { name: /^jump-box/ })).toBeChecked();
+    await expect(dialog.getByRole('button', { name: '导入所选（2）' })).toBeEnabled();
+    await dialog.getByRole('button', { name: '导入所选（2）' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^jump-box/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^internal-app/ })).toBeVisible();
+    const listed: { items: Array<{ id: string; name: string; jumpServerId: string | null }> } = await (
+      await request.get(`${API_BASE}/ssh/servers`, { headers: AUTH })
+    ).json();
+    const jumpBox = listed.items.find((s) => s.name === 'jump-box');
+    const internalApp = listed.items.find((s) => s.name === 'internal-app');
+    // Delete dependent target before jump host.
+    if (internalApp) createdIds.push(internalApp.id);
+    if (jumpBox) createdIds.push(jumpBox.id);
+    expect(jumpBox).toBeDefined();
+    expect(internalApp).toBeDefined();
+    expect(internalApp?.jumpServerId).toBe(jumpBox?.id);
+    // 顺便核对手动添加对话框中的跳板机选项存在。
+    await page.getByRole('button', { name: '添加服务器', exact: true }).click();
+    await expect(page.getByRole('dialog').getByLabel('跳板机')).toBeVisible();
+  } finally {
+    for (const id of createdIds) await request.delete(`${API_BASE}/ssh/servers/${id}`, { headers: AUTH });
+    rmSync(configPath, { force: true });
+  }
 });

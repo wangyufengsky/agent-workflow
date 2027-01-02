@@ -50,7 +50,7 @@ export const sshConfigCandidateSchema = z.object({
   keyPath: z.string(),
   proxyJump: z.string().nullable(),
   alreadySaved: z.boolean(),
-  unsupportedReason: z.enum(['proxy_command', 'multi_jump_raw']).nullable(),
+  unsupportedReason: z.enum(['proxy_command', 'multi_jump_raw', 'unresolved_proxy_jump', 'match_directive']).nullable(),
 });
 export type SshConfigCandidate = z.infer<typeof sshConfigCandidateSchema>;
 

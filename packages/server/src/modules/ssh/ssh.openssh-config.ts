@@ -4,7 +4,12 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { SshAuthKind, type SshConfigCandidate, type SshConfigDiscovery } from '@aw/shared';
 import { insideDir } from '../../core/output-path.ts';
 
-type Block = { patterns: string[]; options: Map<string, string[]> };
+type Condition =
+  | { kind: 'host'; patterns: string[] }
+  | { kind: 'target_host'; patterns: string[] }
+  | { kind: 'unsupported_match'; hostPatterns?: string[]; originalHostPatterns?: string[] };
+
+type Block = { conditions: Condition[]; discoveryPatterns: string[]; options: Map<string, string[]> };
 
 const MAX_INCLUDE_DEPTH = 3;
 const DEFAULT_SSH_PORT = 22;
@@ -97,7 +102,57 @@ function allowedInclude(target: string, sshDir: string): boolean {
   }
 }
 
-function parseFile(filePath: string, sshDir: string, home: string, depth: number, visited: Set<string>): Block[] {
+function splitPatterns(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function parseMatchDirective(value: string): Condition[] {
+  const tokens = tokenize(value);
+  if (tokens.length === 1 && tokens[0]?.toLowerCase() === 'all') return [];
+  const pairs: Array<{ key: string; pattern?: string }> = [];
+  let hostPatterns: string[] | undefined;
+  let originalHostPatterns: string[] | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i];
+    if (!raw) continue;
+    const eq = raw.indexOf('=');
+    const key = (eq >= 0 ? raw.slice(0, eq) : raw).toLowerCase();
+    if (key === 'all' || key === 'canonical' || key === 'final') {
+      pairs.push({ key });
+      continue;
+    }
+    const val = eq >= 0 ? raw.slice(eq + 1) : tokens[i + 1];
+    if (eq < 0 && val !== undefined) i++;
+    pairs.push(val !== undefined ? { key, pattern: val } : { key });
+    if (key === 'host' && val) hostPatterns = splitPatterns(val);
+    if (key === 'originalhost' && val) originalHostPatterns = splitPatterns(val);
+  }
+  if (pairs.length === 1 && pairs[0]?.key === 'originalhost' && pairs[0].pattern) {
+    return [{ kind: 'host', patterns: splitPatterns(pairs[0].pattern) }];
+  }
+  if (pairs.length === 1 && pairs[0]?.key === 'host' && pairs[0].pattern) {
+    return [{ kind: 'target_host', patterns: splitPatterns(pairs[0].pattern) }];
+  }
+  return [
+    {
+      kind: 'unsupported_match',
+      ...(hostPatterns ? { hostPatterns } : {}),
+      ...(originalHostPatterns ? { originalHostPatterns } : {}),
+    },
+  ];
+}
+
+function parseFile(
+  filePath: string,
+  sshDir: string,
+  home: string,
+  depth: number,
+  visited: Set<string>,
+  enclosingConditions: readonly Condition[],
+): Block[] {
   if (depth > MAX_INCLUDE_DEPTH || !existsSync(filePath)) return [];
   let real: string;
   try {
@@ -109,6 +164,7 @@ function parseFile(filePath: string, sshDir: string, home: string, depth: number
   visited.add(real);
 
   const blocks: Block[] = [];
+  let activeConditions: readonly Condition[] = enclosingConditions;
   let current: Block | null = null;
   const lines = readFileSync(real, 'utf8').split(/\r?\n/u);
   for (const raw of lines) {
@@ -118,23 +174,28 @@ function parseFile(filePath: string, sshDir: string, home: string, depth: number
       for (const token of tokenize(parsed.value)) {
         for (const inc of expandInclude(token, sshDir, home)) {
           if (allowedInclude(inc, sshDir)) {
-            blocks.push(...parseFile(inc, sshDir, home, depth + 1, visited));
+            blocks.push(...parseFile(inc, sshDir, home, depth + 1, visited, activeConditions));
           }
         }
       }
+      // Keep the parent file's condition context, starting a fresh block for subsequent parent options so ordering matches OpenSSH.
+      current = null;
       continue;
     }
     if (parsed.key === 'match') {
+      activeConditions = [...enclosingConditions, ...parseMatchDirective(parsed.value)];
       current = null;
       continue;
     }
     if (parsed.key === 'host') {
-      current = { patterns: tokenize(parsed.value), options: new Map() };
+      const patterns = tokenize(parsed.value);
+      activeConditions = [...enclosingConditions, { kind: 'host', patterns }];
+      current = { conditions: [...activeConditions], discoveryPatterns: patterns, options: new Map() };
       blocks.push(current);
       continue;
     }
     if (!current) {
-      current = { patterns: ['*'], options: new Map() };
+      current = { conditions: [...activeConditions], discoveryPatterns: [], options: new Map() };
       blocks.push(current);
     }
     const existing = current.options.get(parsed.key) ?? [];
@@ -174,24 +235,47 @@ function normalizeProxyJump(raw: string | undefined): {
   return { proxyJump: hops[0] ?? null, unsupportedReason: 'multi_jump_raw' };
 }
 
+function conditionsMatch(
+  conditions: readonly Condition[],
+  alias: string,
+  effectiveHost: string,
+  allowUnsupported: boolean,
+): boolean {
+  for (const cond of conditions) {
+    if (cond.kind === 'host' && !matchesHost(alias, cond.patterns)) return false;
+    if (cond.kind === 'target_host' && !matchesHost(effectiveHost, cond.patterns)) return false;
+    if (cond.kind === 'unsupported_match') {
+      if (!allowUnsupported) return false;
+      if (cond.originalHostPatterns && !matchesHost(alias, cond.originalHostPatterns)) return false;
+      if (cond.hostPatterns && !matchesHost(effectiveHost, cond.hostPatterns)) return false;
+    }
+  }
+  return true;
+}
+
 /** Reads `<home>/.ssh/config` safely without executing `ProxyCommand` directives. */
 export function discoverOpenSshConfig(
   home: string | undefined,
   env: NodeJS.ProcessEnv,
   savedKeys: ReadonlySet<string>,
   hasAgent: boolean,
+  savedNames: ReadonlySet<string> = new Set(),
 ): SshConfigDiscovery {
   if (!home) return { configPath: '', exists: false, items: [] };
   const sshDir = join(home, '.ssh');
   const configPath = join(sshDir, 'config');
   if (!existsSync(configPath)) return { configPath, exists: false, items: [] };
 
-  const blocks = parseFile(configPath, sshDir, home, 0, new Set());
+  const blocks = parseFile(configPath, sshDir, home, 0, new Set(), []);
   const aliases: string[] = [];
   const seen = new Set<string>();
   for (const block of blocks) {
-    for (const pattern of block.patterns) {
+    for (const pattern of block.discoveryPatterns) {
       if (pattern.startsWith('!') || /[*?]/u.test(pattern) || seen.has(pattern)) continue;
+      const validForHost = block.conditions.every(
+        (cond) => cond.kind !== 'host' || matchesHost(pattern, cond.patterns),
+      );
+      if (!validForHost) continue;
       seen.add(pattern);
       aliases.push(pattern);
     }
@@ -199,34 +283,51 @@ export function discoverOpenSshConfig(
 
   const fallbackUser = defaultUsername(env);
   const items: SshConfigCandidate[] = aliases.map((alias) => {
-    const first = (key: string): string | undefined => {
-      for (const block of blocks) {
-        if (!matchesHost(alias, block.patterns)) continue;
-        const values = block.options.get(key);
-        if (values?.[0] !== undefined) return unquote(values[0]);
-      }
-      return undefined;
-    };
+    const resolvedOptions = new Map<string, string>();
     const identityFiles: string[] = [];
+    let effectiveHost = alias;
+    let hasResolvedHostName = false;
+    let hasUnsupportedMatch = false;
+
     for (const block of blocks) {
-      if (!matchesHost(alias, block.patterns)) continue;
-      for (const value of block.options.get('identityfile') ?? []) {
-        const resolved = expandHome(unquote(value), home);
-        identityFiles.push(isAbsolute(resolved) ? resolved : resolve(dirname(configPath), resolved));
+      const containsUnsupported = block.conditions.some((cond) => cond.kind === 'unsupported_match');
+      if (containsUnsupported) {
+        if (block.options.size > 0 && conditionsMatch(block.conditions, alias, effectiveHost, true)) {
+          hasUnsupportedMatch = true;
+        }
+        continue;
+      }
+      if (!conditionsMatch(block.conditions, alias, effectiveHost, false)) continue;
+      for (const [key, values] of block.options) {
+        if (key === 'identityfile') {
+          for (const value of values) {
+            const resolved = expandHome(unquote(value), home);
+            identityFiles.push(isAbsolute(resolved) ? resolved : resolve(dirname(configPath), resolved));
+          }
+          continue;
+        }
+        if (!resolvedOptions.has(key) && values[0] !== undefined) {
+          resolvedOptions.set(key, unquote(values[0]));
+        }
+      }
+      if (!hasResolvedHostName) {
+        const nextHost = resolvedOptions.get('hostname');
+        if (nextHost !== undefined) {
+          effectiveHost = nextHost.replaceAll('%h', alias);
+          hasResolvedHostName = true;
+        }
       }
     }
-    const rawHost = first('hostname') ?? alias;
-    const host = rawHost.replaceAll('%h', alias);
-    const port = parsePort(first('port'));
-    const username = first('user') ?? fallbackUser;
+
+    const host = effectiveHost;
+    const port = parsePort(resolvedOptions.get('port'));
+    const username = resolvedOptions.get('user') ?? fallbackUser;
     const existingKey = identityFiles.find((file) => existsSync(file));
     const keyPath = existingKey ?? identityFiles[0] ?? '';
     const authKind = keyPath ? SshAuthKind.PrivateKey : hasAgent ? SshAuthKind.Agent : SshAuthKind.Password;
-    const hasProxyCommand = (() => {
-      const value = first('proxycommand');
-      return value !== undefined && value.toLowerCase() !== 'none';
-    })();
-    const jump = normalizeProxyJump(first('proxyjump'));
+    const proxyCommand = resolvedOptions.get('proxycommand');
+    const hasProxyCommand = proxyCommand !== undefined && proxyCommand.toLowerCase() !== 'none';
+    const jump = normalizeProxyJump(resolvedOptions.get('proxyjump'));
     const alreadySaved = savedKeys.has(`${username}@${host}:${port}`);
     return {
       alias,
@@ -237,9 +338,40 @@ export function discoverOpenSshConfig(
       keyPath: authKind === SshAuthKind.PrivateKey ? keyPath : '',
       proxyJump: jump.proxyJump,
       alreadySaved,
-      unsupportedReason: hasProxyCommand ? 'proxy_command' : jump.unsupportedReason,
+      unsupportedReason: hasProxyCommand
+        ? 'proxy_command'
+        : jump.unsupportedReason
+          ? jump.unsupportedReason
+          : hasUnsupportedMatch
+            ? 'match_directive'
+            : null,
     };
   });
+
+  const byAlias = new Map(items.map((item) => [item.alias, item]));
+  const hasInvalidJump = (alias: string, chain: Set<string>): boolean => {
+    const item = byAlias.get(alias);
+    if (!item) return false;
+    if (!item.proxyJump) return false;
+    if (item.proxyJump.includes('@') || item.proxyJump.includes(':')) return true;
+    if (chain.has(item.proxyJump)) return true;
+    const target = byAlias.get(item.proxyJump);
+    if (target) {
+      if (target.unsupportedReason !== null) return true;
+      return hasInvalidJump(target.alias, new Set([...chain, alias]));
+    }
+    return !savedNames.has(item.proxyJump);
+  };
+
+  for (const item of items) {
+    if (
+      item.unsupportedReason === null &&
+      item.proxyJump !== null &&
+      hasInvalidJump(item.alias, new Set([item.alias]))
+    ) {
+      item.unsupportedReason = 'unresolved_proxy_jump';
+    }
+  }
 
   return { configPath, exists: true, items };
 }

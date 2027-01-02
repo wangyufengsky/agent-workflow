@@ -319,8 +319,10 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
   }
 
   async function discoverConfig() {
-    const savedKeys = new Set(repo.list().map((s) => `${s.username}@${s.host}:${s.port}`));
-    return discoverOpenSshConfig(host.homeDir(env), env, savedKeys, await agentAvailable(socket()));
+    const existing = repo.list();
+    const savedKeys = new Set(existing.map((s) => `${s.username}@${s.host}:${s.port}`));
+    const savedNames = new Set(existing.map((s) => s.name));
+    return discoverOpenSshConfig(host.homeDir(env), env, savedKeys, await agentAvailable(socket()), savedNames);
   }
 
   async function importConfig({ aliases, environment, projectIds }: ImportSshConfig) {
@@ -373,17 +375,25 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
           createdIds.set(alias, existingId);
           continue;
         }
-        const jumpServerId = item.proxyJump
-          ? (createdIds.get(item.proxyJump) ??
+        let jumpServerId: string | null = null;
+        if (item.proxyJump) {
+          const resolvedJumpId =
+            createdIds.get(item.proxyJump) ??
             existingByName.get(item.proxyJump) ??
             (() => {
               const jumpCandidate = byAlias.get(item.proxyJump);
               return jumpCandidate
                 ? existingByKey.get(`${jumpCandidate.username}@${jumpCandidate.host}:${jumpCandidate.port}`)
                 : undefined;
-            })() ??
-            null)
-          : null;
+            })();
+          if (!resolvedJumpId) {
+            throw new AppError(ErrorCode.SshJumpInvalid, 'SSH config ProxyJump target could not be resolved', {
+              alias,
+              proxyJump: item.proxyJump,
+            });
+          }
+          jumpServerId = resolvedJumpId;
+        }
         const id = randomUUID();
         repo.save(
           {
