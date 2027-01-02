@@ -425,7 +425,11 @@ export function useWorkspaceInput(
             ) : results.length === 0 ? (
               <span>{discussion.length ? COL.nothingFound : C.suggestNone}</span>
             ) : null}
-            <div id={id} role="listbox" aria-label={hasFileSource ? C.suggest : COL.chooseWork}>
+            <div
+              id={id}
+              role="listbox"
+              aria-label={inWorkspace(c) || (hasFileSource && discussion.length === 0) ? C.suggest : COL.chooseWork}
+            >
               {results.map((item, i) => (
                 <Fragment
                   key={
