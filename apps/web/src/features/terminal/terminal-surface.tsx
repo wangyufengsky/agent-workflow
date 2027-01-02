@@ -16,7 +16,12 @@ import { ErrorState } from '../../components/error-state.tsx';
 import { toast } from '../../components/toast.tsx';
 import { TERMINAL_COPY as C } from '../../copy/terminal.ts';
 import s from './terminal.module.css';
+import { readRecentTerminalBuffer } from './terminal-output.ts';
 import '@xterm/xterm/css/xterm.css';
+
+function readRecentBufferText(term: Terminal | null, maxLines = 50): string {
+  return term ? readRecentTerminalBuffer(term.buffer.active, term.cols, maxLines) : '';
+}
 
 type TerminalActions = {
   refresh(): Promise<unknown>;
@@ -67,6 +72,7 @@ export function TerminalSurface({
   }, [readOnly]);
   const trackDirectory = onSendText !== undefined;
   const [selected, changeSelection] = useState(false);
+  const [hasOutput, setHasOutput] = useState(false);
   const [reportedDirectory, report] = useState<string>();
   const submission = useRef<'idle' | 'submitted' | 'line'>('idle');
   const [modal, show] = useState<'close' | 'rename' | 'command' | 'snippet'>();
@@ -164,6 +170,7 @@ export function TerminalSurface({
             if (submission.current === 'submitted') submission.current = 'line';
           });
         term.onWriteParsed(() => {
+          setHasOutput(readRecentBufferText(term, 5).length > 0);
           if (submission.current === 'line' && term.buffer.active.cursorX > 0) {
             submission.current = 'idle';
             void api.current.refresh();
@@ -201,6 +208,7 @@ export function TerminalSurface({
         const chunk = await reader.read();
         if (chunk.done) break;
         term.write(chunk.value);
+        setHasOutput(true);
       }
       if (!signal.aborted && t.running) void api.current.refresh();
     }
@@ -310,6 +318,16 @@ export function TerminalSurface({
         >
           {C.attach}
         </Button>
+        {!isShared && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!hasOutput}
+            onClick={() => open('snippet', readRecentBufferText(screen.current))}
+          >
+            {C.attachRecent}
+          </Button>
+        )}
         <Button size="sm" variant="ghost" disabled={!t.running || readOnly} onClick={() => send('\x03')}>
           {C.interrupt}
         </Button>

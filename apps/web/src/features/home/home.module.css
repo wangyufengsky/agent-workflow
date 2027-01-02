@@ -634,6 +634,11 @@
 .capsulePill {
   padding-inline: 7px;
 }
+.capsulePill[data-prod="true"] {
+  background: var(--warn-fill);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--warn-line);
+}
 .capsuleBtn:hover,
 .capsulePill:hover {
   background: var(--fill-3);

@@ -61,9 +61,23 @@ test('普通对话从更多和命令面板打开终端，取消保留草稿，�
   const first = await list(page.url());
   expect(first).toHaveLength(1);
   await terminal.getByRole('button', { name: '收起终端' }).click();
+  await page.route('**/terminals/*/output', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/octet-stream',
+      body: 'AW_RECENT_LINE\r\nerror: command failed\r\n',
+    }),
+  );
   await fromPalette();
   await expect(terminal.locator('.xterm-screen')).toBeVisible();
   expect(await list(page.url())).toEqual(first);
+  await expect(terminal.getByRole('button', { name: '引用最近输出' })).toBeEnabled();
+  await terminal.getByRole('button', { name: '引用最近输出' }).click();
+  const snippet = page.getByRole('dialog', { name: '预览终端片段' });
+  await expect(snippet.locator('textarea')).toHaveValue(/AW_RECENT_LINE\nerror: command failed/);
+  await snippet.getByRole('button', { name: '添加到草稿' }).click();
+  await expect(page.getByRole('button', { name: '查看 终端片段.txt' })).toBeVisible();
+  await page.unroute('**/terminals/*/output');
   await terminal.getByRole('button', { name: '关闭终端' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '确认关闭' }).click();
   await expect(page.getByRole('dialog')).toBeHidden();

@@ -40,3 +40,13 @@ export function sshInteractive(kind: SshActivityKind) {
 }
 export const SshWriter = { Assistant: 'assistant', User: 'user' } as const;
 export type SshWriter = (typeof SshWriter)[keyof typeof SshWriter];
+
+const NON_PROD_ENV_RE = /非生产|预生产|pre[-_\s]?prod|staging/iu;
+const PROD_ENV_RE = /^(?:prod|production|prd|live|online)(?:$|[-_\s0-9])/iu;
+
+/** Identifies production environment labels for visual warning badges only; does not alter permission modes. */
+export function isProductionSshEnvironment(environment: string): boolean {
+  const trimmed = environment.trim();
+  if (!trimmed || NON_PROD_ENV_RE.test(trimmed)) return false;
+  return PROD_ENV_RE.test(trimmed) || trimmed.includes('生产') || trimmed === '正式' || trimmed.startsWith('正式环境');
+}

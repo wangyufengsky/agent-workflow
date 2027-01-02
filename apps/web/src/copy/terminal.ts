@@ -32,6 +32,7 @@ export const TERMINAL_COPY = {
   running: '运行中',
   ended: (code: number | null) => (code === null ? '已断开' : '已结束 · 退出码 ' + code),
   attach: '添加选区',
+  attachRecent: '引用最近输出',
   snippet: '终端片段.txt',
   review: '预览终端片段',
   privacy: '仅下方内容会添加为消息附件。请先删去口令、密钥等敏感信息。',

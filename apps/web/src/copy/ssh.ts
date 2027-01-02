@@ -16,6 +16,8 @@ export const SSH_COPY = {
   chooseHint: '选入一次即可继续用自然语言操作。点击已选服务器可切换目标，移除不会删除配置。',
   select: '选入当前对话',
   attachToChat: '加入对话',
+  prodBadgeHint: '生产环境',
+  prodWarning: '生产环境目标：执行远程命令、修改或覆盖文件前请核对服务器与路径。',
   useServer: '连接并继续',
   joinNotice: '使用已保存的登录配置，后续操作沿用当前对话的权限。',
   removeFromChat: '从对话移除',
