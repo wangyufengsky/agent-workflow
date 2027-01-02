@@ -168,11 +168,12 @@ test('已信任项目草稿态可见本地命令，Mod+Enter 直发兼容命令�
   await queueAssistantTurn(request, [{ type: 'text', text: '已收到快速命令' }]);
   await page.goto(`/?assistant=true&assistantProjectId=${project.id}`);
   const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
-  await input.fill('/quickcmd');
+  await input.fill('/quickcmd README.md');
   await expect(page.getByRole('option', { name: /快速摘要/ })).toBeVisible();
   await input.press('ControlOrMeta+Enter');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('home-messages')).toContainText('已收到快速命令');
+  await expect(input).toHaveValue('');
 
   const created = await request.post(`${API_BASE}/assistant/development/conversations`, {
     headers: AUTH,

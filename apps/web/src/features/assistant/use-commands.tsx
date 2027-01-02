@@ -112,7 +112,7 @@ export function useCommands(
                 input.current?.focus();
               },
             });
-            return true;
+            return false;
           }
         }
         pick({ command: cmd, args, owner: c?.id });
