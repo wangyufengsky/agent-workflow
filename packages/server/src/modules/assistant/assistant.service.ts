@@ -1968,19 +1968,25 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       };
     },
     hostSkillsAt,
-    commandCatalog(id?: string) {
+    commandCatalog(id?: string, draftProjectId?: string) {
       const c = id ? get(id) : undefined;
       const workspace = c ? toDto(c).workspace : undefined;
       const project = !!workspace?.trusted && workspace.status === DevelopmentWorkspaceStatus.Ready;
       // 陌生或失效工作区只查询独立的用户目录，绝不触发该仓库的插件初始化。
       const root = c && (!c.workspaceId || project) ? runDirectory(c.id) : directory;
       if (!project) mkdirSync(root, { recursive: true });
+      const templateProjectId = !c?.workspaceId ? (c?.projectId ?? draftProjectId) : undefined;
+      const templateProjectDirectory =
+        templateProjectId && development.trusted(templateProjectId)
+          ? deps.projects.getRepository(templateProjectId).repoPath
+          : undefined;
       return commandCatalog(
         opencode,
         root,
         project,
         c ? selectModel(c, agentOf(c), settings.getAll()).model : settings.get('ai.defaultModel'),
         project || !c?.workspaceId ? c?.opencodeSessionId : undefined,
+        templateProjectDirectory,
       );
     },
     get: (id: string): AssistantConversationDTO => toDto(get(id)),
@@ -2504,6 +2510,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           if (command) {
             const root = runDirectory(id);
             if (!target.workspaceId) mkdirSync(root, { recursive: true });
+            const templateProjectDirectory =
+              !target.workspaceId && target.projectId && development.trusted(target.projectId)
+                ? deps.projects.getRepository(target.projectId).repoPath
+                : undefined;
             selectedCommand = await selectAssistantCommand(
               opencode,
               root,
@@ -2511,6 +2521,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
               agent?.role,
               target.permissionMode,
               () => conversationFiles.outputIdentity(id),
+              templateProjectDirectory,
             );
             assertPreparingInput(state);
           }

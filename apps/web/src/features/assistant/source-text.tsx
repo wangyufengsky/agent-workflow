@@ -147,7 +147,7 @@ export function SourceText({
               {C.all}
             </button>
           </div>
-          {full && <span role="status">{ATTACHMENTS_COPY.tooMany}</span>}
+          {full && <span role="status">{ATTACHMENTS_COPY.tooManyRefs}</span>}
           {invalid && lines.length > 0 && <span role="status">{C.invalid}</span>}
         </details>
       )}

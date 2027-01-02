@@ -229,6 +229,8 @@ export const BROWSER_FRAME_QUALITY = 60;
 export const PAGE_CHECK_SHOT_MAX_HEIGHT = 8000;
 /** Attachments (30): one input's count, one file's size, a display name, and how long an unsent one is kept. */
 export const ATTACHMENTS_PER_INPUT_MAX = 10;
+/** Lightweight `@path:line` workspace code references are capped independently from uploaded attachments. */
+export const WORKSPACE_REFERENCES_MAX = 30;
 export const ATTACHMENT_BYTES_MAX = 5 * 1024 * 1024;
 /** 内置 MCP 工具调用在 OpenCode 侧的默认超时上限与长耗时心跳间隔；具体超时由各工具自身定时器精确控制。 */
 export const MCP_TOOL_TIMEOUT_MS = 60 * 60 * 1000;

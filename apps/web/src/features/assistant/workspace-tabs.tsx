@@ -6,7 +6,10 @@ import { TABS_COPY as C } from '../../copy/workspace-tabs.ts';
 import { draggableFile } from './conversation-references.tsx';
 import {
   activateTab,
+  closeAllTabs,
+  closeOtherTabs,
   closeTab,
+  closeTabsToRight,
   moveTab,
   newWorkspaceTab,
   tabKey,
@@ -173,6 +176,43 @@ export function WorkspaceTabs({
             {tabKey(tab) === active && <Icon name="check" size="sm" />}
           </button>
         ))}
+        <hr className={s.separator} />
+        <button
+          className={s.option}
+          type="button"
+          role="menuitem"
+          disabled={tabs.length <= 1}
+          onClick={() => {
+            options.current?.hidePopover();
+            closeOtherTabs(id);
+          }}
+        >
+          {C.closeOthers}
+        </button>
+        <button
+          className={s.option}
+          type="button"
+          role="menuitem"
+          disabled={index < 0 || index >= tabs.length - 1}
+          onClick={() => {
+            options.current?.hidePopover();
+            closeTabsToRight(id);
+          }}
+        >
+          {C.closeRight}
+        </button>
+        <button
+          className={s.option}
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            options.current?.hidePopover();
+            close();
+            closeAllTabs(id);
+          }}
+        >
+          {C.closeAll}
+        </button>
       </div>
       {refresh && <IconButton icon="refresh" label={D.refresh} onClick={refresh} />}
       <IconButton

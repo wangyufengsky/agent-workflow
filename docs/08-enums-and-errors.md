@@ -720,6 +720,7 @@ class AppError extends Error {
 | 常量 | 值 |
 | --- | --- |
 | ATTACHMENTS_PER_INPUT_MAX | 10 |
+| WORKSPACE_REFERENCES_MAX | 30（`@path:line` 轻量工作区引用与上传附件独立计数） |
 | ATTACHMENT_BYTES_MAX | 5 MiB（文本附件） |
 | OFFICE_ATTACHMENT_BYTES_MAX / OFFICE_UNZIPPED_BYTES_MAX（OF-01 已实现，下同） | 20 MiB / 200 MiB（Word 与 Excel 附件，39 §10） |
 | OFFICE_CELLS_MAX | 500,000（Excel 的非空单元格） |

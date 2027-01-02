@@ -31,7 +31,7 @@ import {
 import { workbenchTodosQuery } from '../../features/workbench/workbench.queries.ts';
 import { localTodayDate } from '../../features/workbench/workbench-date.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { NAV_ITEMS } from '../navigation.ts';
+import { NAV_GROUP_ORDER, NAV_ITEMS } from '../navigation.ts';
 import { MOD_KEY, UI_PLATFORM } from '../platform.ts';
 import { ROUTES } from '../routes.ts';
 import { CredentialsBanner } from './credentials-banner.tsx';
@@ -80,6 +80,7 @@ export function AppShell() {
   const [expanded, setExpanded] = usePanelOpen('aw.sessions.open', true);
   const [drawer, setDrawer] = useState(false);
   const [more, setMore] = useState(false);
+  const [moreFilter, setMoreFilter] = useState('');
   const [panel, setPanel] = useState<'tasks' | 'inbox'>();
   const [capture, setCapture] = useState<CaptureRequest | null>(null);
   const open = wide ? expanded : drawer;
@@ -91,6 +92,7 @@ export function AppShell() {
   const visit = () => {
     setDrawer(false);
     setMore(false);
+    setMoreFilter('');
   };
   const toggle = () => (wide ? setExpanded(!expanded) : setDrawer(!drawer));
   const sessions = useSessionRail(visit);
@@ -274,32 +276,75 @@ export function AppShell() {
           <Icon name="server" />
           {C.servers}
         </Link>
-        <button type="button" className="nav-item" aria-expanded={more} onClick={() => setMore(!more)}>
+        <button
+          type="button"
+          className="nav-item"
+          aria-expanded={more}
+          onClick={() => {
+            if (more) setMoreFilter('');
+            setMore(!more);
+          }}
+        >
           <Icon name="more" />
           {C.more}
         </button>
-        {more && (
-          <div className="nav-more">
-            {NAV_ITEMS.filter((i) => i.more).map((i) => (
-              <NavLink key={i.id} item={i} onVisit={visit} />
-            ))}
-            <button type="button" className="nav-item" onClick={() => tool('terminal')}>
-              <Icon name="terminal" />
-              {C.terminal}
-            </button>
-            <button
-              type="button"
-              className="nav-item"
-              onClick={() => {
-                visit();
-                sessions.archive();
-              }}
-            >
-              <Icon name="archive" />
-              {C.archive}
-            </button>
-          </div>
-        )}
+        {more &&
+          (() => {
+            const q = moreFilter.trim().toLowerCase();
+            const match = (label: string) => !q || label.toLowerCase().includes(q);
+            const showTerminal = match(C.terminal);
+            const showArchive = match(C.archive);
+            const groups = NAV_GROUP_ORDER.map((group) => ({
+              group,
+              items: NAV_ITEMS.filter((i) => i.more && i.group === group && match(i.label)),
+            })).filter(
+              ({ group, items }) =>
+                items.length > 0 || (group === 'workspace' && showTerminal) || (group === 'insights' && showArchive),
+            );
+            return (
+              <div className="nav-more">
+                <input
+                  type="search"
+                  className="input nav-more-search"
+                  aria-label={C.filterMore}
+                  placeholder={C.filterMore}
+                  value={moreFilter}
+                  onChange={(e) => setMoreFilter(e.target.value)}
+                />
+                {groups.length === 0 ? (
+                  <span className="hint">{C.noMatchingFeatures}</span>
+                ) : (
+                  groups.map(({ group, items }) => (
+                    <div key={group}>
+                      <div className="nav-more-group">{C.moreGroups[group]}</div>
+                      {items.map((i) => (
+                        <NavLink key={i.id} item={i} onVisit={visit} />
+                      ))}
+                      {group === 'workspace' && showTerminal && (
+                        <button type="button" className="nav-item" onClick={() => tool('terminal')}>
+                          <Icon name="terminal" />
+                          {C.terminal}
+                        </button>
+                      )}
+                      {group === 'insights' && showArchive && (
+                        <button
+                          type="button"
+                          className="nav-item"
+                          onClick={() => {
+                            visit();
+                            sessions.archive();
+                          }}
+                        >
+                          <Icon name="archive" />
+                          {C.archive}
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })()}
         {sessions.rail}
       </div>
       <div className="nav-foot row">

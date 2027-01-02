@@ -81,6 +81,7 @@ import { PermissionPicker } from '../permissions/permission-picker.tsx';
 import { ProjectPicker } from '../projects/project-picker.tsx';
 import type { DraftRequirement } from '../requirements/checklist-editor.tsx';
 import { ChecklistField } from '../requirements/checklist-field.tsx';
+import { OpencodeRecoveryBanner } from '../runtime/opencode-recovery-banner.tsx';
 import { WorkflowSkillSummary } from '../skills/workflow-skill-summary.tsx';
 import { workflowsQuery } from '../tasks/tasks.queries.ts';
 import { ComparisonReplayFields, type ReplayChoice } from './comparison-replay-fields.tsx';
@@ -473,6 +474,7 @@ export function HomeComposer({
     model.ref,
     pickers.pickFile,
     development,
+    files.addProjectFile,
   );
   const welcome = !docked && mode === undefined && !transfer && knowledgeDraft === undefined;
   const suggest = welcome || (conversation && !conversation.busy && !conversation.usage.latest && mode === undefined);
@@ -519,6 +521,7 @@ export function HomeComposer({
         {...citations.drop}
       >
         {citations.feedback}
+        <OpencodeRecoveryBanner />
         {mode !== undefined && (
           <div className={styles.modeHead}>
             <div className={styles.modeRow}>

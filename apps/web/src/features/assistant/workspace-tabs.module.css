@@ -72,6 +72,12 @@
   padding: var(--s-2);
   overflow-wrap: anywhere;
 }
+.separator {
+  height: 1px;
+  border: 0;
+  margin: var(--s-1) 0;
+  background: var(--line);
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));

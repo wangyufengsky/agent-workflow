@@ -7,7 +7,7 @@ export const listAssistantCommandsOp = defineOperationContract({
   id: 'assistant.listCommands',
   title: 'op.assistant.listCommands',
   description: 'List effective OpenCode commands and local templates without evaluating them',
-  input: z.object({ id: z.string().min(1).optional() }),
+  input: z.object({ id: z.string().min(1).optional(), projectId: z.string().min(1).optional() }),
   output: z.object({
     items: z.array(commandDefinitionSchema),
     directory: z.string().optional(),
