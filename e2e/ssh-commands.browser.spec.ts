@@ -306,14 +306,15 @@ test('生产环境服务器在顶栏胶囊与面板显示警示，但不覆盖�
     await page.getByRole('option', { name: /交易主库/ }).click();
     const login = page.getByRole('dialog', { name: '连接「交易主库」' });
     await login.getByLabel('密码', { exact: true }).fill(remote.password);
-    await login.getByRole('button', { name: '连接并继续' }).click();
+    await login.getByRole('button', { name: '选入当前对话' }).click();
     await page.getByRole('dialog', { name: '首次连接此服务器' }).getByRole('button', { name: '信任并连接' }).click();
-    const panel = page.getByTestId('ssh-panel');
-    await expect(panel.getByRole('note')).toContainText('生产环境目标');
-    await page.getByRole('button', { name: '收起工作台', exact: true }).first().click();
     const pill = page.getByTestId('ssh-current');
     await expect(pill).toHaveAttribute('data-prod', 'true');
     await expect(pill).toContainText('PROD · 交易主库');
+    await pill.click();
+    const panel = page.getByTestId('ssh-panel');
+    await expect(panel.getByRole('note')).toContainText('生产环境目标');
+    await page.getByRole('button', { name: '收起工作台', exact: true }).first().click();
     await queueAssistantTurn(request, [
       deferredAppTool('ssh_exec', { serverId: prodId, command: 'echo prod-ok' }),
       { type: 'text', text: '已在完全访问下执行。' },
