@@ -991,7 +991,7 @@ Git 的仓库、工作树、索引、对象目录和仓库内临时配置覆盖�
 | GET C/todos | 只读查看会话待办 |
 | POST C/compact | `assistant.compact` 写操作。会话忙碌时报 `ASSISTANT_BUSY`。AW 或原生压缩完成后广播会话更新并返回 204。两者均失败时保留两段脱敏错误 |
 | GET C/compactions | `assistant.listCompactions` 只读，原生压缩成功后清除旧 AW 边界，原生摘要见会话上下文。AW 交接记录按最早到最新返回 `{ items }`，每条包含 `id, boundaryMessageId, summaryText, model, trigger, tokensBefore, tokensAfter, createdAt` |
-| GET /assistant/commands | 可选 id 取实际对话范围。返回 items、directory、model（若已知）与 failed（host、local、models）。每项标注来源、说明、提示和版本 ID，可带 native、model、modelUnavailable、changesRole。发送消息提交 command 对象，含 id、arguments、可选 confirmedShell 和 mode（native 或 template，省略按模板）。服务端复核有效定义和角色。内嵌脚本沿用权限档位、目录和分支检查 |
+| GET /assistant/commands | 可选 id 取实际对话范围；未建对话时可选 projectId，仅对已信任项目读取静态本地模板，不向 OpenCode 传入未进入工作区的仓库目录。返回 items、directory、model（若已知）与 failed（host、local、models）。每项标注来源、说明、提示和版本 ID，可带 native、model、modelUnavailable、changesRole。发送消息提交 command 对象，含 id、arguments、可选 confirmedShell 和 mode（native 或 template，省略按模板）。服务端复核有效定义和角色。内嵌脚本沿用权限档位、目录和分支检查 |
 | GET、POST C/terminals | 列出当前对话终端或新建一个。后端与 OpenCode 连接失败时等对应 PTY 清理后报告错误，运行中失联也会释放。分别为读与写 |
 | PATCH C/terminals/:terminalId | 改名或调整尺寸。写 |
 | POST C/terminals/:terminalId/input、DELETE C/terminals/:terminalId | 写入交互输入、结束终端。高风险 |
@@ -1101,7 +1101,7 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 
 ## SSH 服务器工作台（62）
 
-个人操作仅供经过认证的 UI 使用，参见 [SSH 契约](../packages/shared/src/operations/ssh.ts)。以下路径相对 `/api/v1`。
+个人操作仅供经过认证的 UI 使用，参见 [SSH 契约](../packages/shared/src/operations/ssh.ts)。以下路径相对 `/api/v1`。新增 `GET /ssh/config-candidates`（只读发现本机 `~/.ssh/config` 可导入条目，不执行 `ProxyCommand`）与 `POST /ssh/config-import`（按跳板机拓扑顺序写入配置）。`ssh_servers` 支持可选 `jumpServerId`（最多 `SSH_JUMP_MAX_HOPS = 4` 跳）。
 
 - `GET /ssh/servers` 返回配置、凭据是否存在、Agent 可用性、连接与使用情况。`POST /ssh/servers` 接收 `{id?,config,secret?,forgetSaved?}`，保存时才传需保留的秘密，`DELETE /ssh/servers/:id` 删除配置。
 - `POST /ssh/test` 接收 `{id?,config,secret?,trustedHost?}`，检查 Shell 和 SFTP 后释放。`POST /ssh/servers/:id/connect` 接收 `{secret?,remember?,trustedHost?,expectedUpdatedAt?}`。登录表单带配置更新时间，变更后拒绝继续。优先核对应用已保存或用户本次确认的指纹，无记录时自动比对本机 `~/.ssh/known_hosts` 对应主机和端口的公钥。命中撤销记录拒绝连接。缺少可信记录或指纹变化均在认证前中止，用户核实后带上算法和指纹重试。`POST /ssh/servers/:id/disconnect` 结束整条连接。

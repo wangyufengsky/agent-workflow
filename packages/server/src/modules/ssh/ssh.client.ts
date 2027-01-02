@@ -6,7 +6,14 @@ import { hostKey, knownHosts, matchesHost } from './ssh.host.ts';
 
 // 由 SSH 库检测没有产生 close 的断网，避免工作台一直把失联连接显示为可用。
 const KEEPALIVE_MS = 15_000;
-export type SshConnection = { client: Client; id: string; sftp: boolean; safeReplace: boolean | null; active: boolean };
+export type SshConnection = {
+  client: Client;
+  id: string;
+  sftp: boolean;
+  safeReplace: boolean | null;
+  active: boolean;
+  jumpClients?: Client[];
+};
 export const disconnected = () => new AppError(ErrorCode.SshDisconnected, 'SSH connection is no longer active');
 const authFailed = () => new AppError(ErrorCode.SshAuthenticationFailed, 'Check SSH credentials or key file');
 const unreachable = () => new AppError(ErrorCode.SshConnectionFailed, 'Could not establish the SSH connection');
@@ -41,6 +48,15 @@ async function authentication(
   }
 }
 
+export function forwardTunnel(jumpClient: Client, host: string, port: number): Promise<ClientChannel> {
+  return new Promise((resolve, reject) => {
+    jumpClient.forwardOut('127.0.0.1', 0, host, port, (error, stream) => {
+      if (error) reject(unreachable());
+      else resolve(stream);
+    });
+  });
+}
+
 /** 库在认证前调用 hostVerifier。未核实或变更直接拒绝握手，用户核对后用同一指纹重新连接。 */
 export async function login(
   config: SshConfig,
@@ -48,6 +64,7 @@ export async function login(
   socket: string | undefined,
   known: SshHostKey | null,
   home: string | undefined,
+  sock?: ClientChannel,
 ) {
   const auth = await authentication(config, secret, socket);
   const { host, port, username } = config;
@@ -73,6 +90,7 @@ export async function login(
         port,
         username,
         ...auth,
+        ...(sock && { sock }),
         keepaliveInterval: KEEPALIVE_MS,
         hostVerifier: (raw: Buffer) => {
           const actual = hostKey(raw);

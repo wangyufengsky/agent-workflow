@@ -159,8 +159,34 @@ function ConnectionForm({ value }: { value: OpencodeConnectionInfo }) {
         )}
       </fieldset>
       {issue && (
-        <div className="banner warn" id={`${id}-issue`} role="alert">
-          {C.issues[issue]}
+        <div className="banner warn row wrap" id={`${id}-issue`} role="alert">
+          <span className="grow">{C.issues[issue]}</span>
+          {value.mode !== OpencodeMode.Managed && (
+            <Button
+              size="sm"
+              pending={save.isPending}
+              disabled={runtime?.status === RuntimeStatus.Starting}
+              onClick={() =>
+                save.mutate(
+                  {
+                    mode: OpencodeMode.Managed,
+                    port: value.port,
+                    username: value.username,
+                    autoLaunch: value.autoLaunch,
+                  },
+                  {
+                    onSuccess: () => {
+                      setMode(OpencodeMode.Managed);
+                      setSaved(true);
+                      save.reset();
+                    },
+                  },
+                )
+              }
+            >
+              {C.switchToManaged}
+            </Button>
+          )}
         </div>
       )}
       {!parsed.success && <p className="error-text">{C.validation}</p>}

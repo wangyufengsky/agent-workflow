@@ -1,6 +1,7 @@
 import {
   changeHostSelectionOp,
   changeWorkspaceMcpOp,
+  DevelopmentRole,
   ExternalMcpStatus,
   type HostSelection,
   HostSelectionKind as Kind,
@@ -18,8 +19,10 @@ import { Button } from '../../components/button.tsx';
 import { ErrorState } from '../../components/error-state.tsx';
 import { ASSISTANT_SETTINGS_COPY } from '../../copy/assistant.ts';
 import { COLLABORATION_COPY as C } from '../../copy/collaboration.ts';
+import { COMMAND_COPY } from '../../copy/commands.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { PERMISSIONS_COPY } from '../../copy/permissions.ts';
+import { useUpdateConversation } from './assistant.queries.ts';
 import s from './development.module.css';
 import { HostReason, HostTools } from './host-tools.tsx';
 import panel from './workspace.module.css';
@@ -170,6 +173,7 @@ function Diagnostics({ c }: { c: DevelopmentConversation }) {
 export function WorkspaceToolsPane({ conversation: c }: { conversation: DevelopmentConversation }) {
   const client = useQueryClient();
   const scroll = useTabScroll(c.id);
+  const switchAgent = useUpdateConversation();
   const queryKey = [
     ...workspaceKey(c),
     'tools',
@@ -224,7 +228,20 @@ export function WorkspaceToolsPane({ conversation: c }: { conversation: Developm
               </span>
             )}
             {servers.some((server) => !server.dynamic) && <span className="hint">{C.inspectHelp}</span>}
-            {!canEnable && <span>{C.readOnly}</span>}
+            {!canEnable && (
+              <div className={s.row}>
+                <span>{C.readOnly}</span>
+                {!c.delegationParentId && (
+                  <Button
+                    size="sm"
+                    pending={switchAgent.isPending}
+                    onClick={() => switchAgent.mutate({ id: c.id, agentId: DevelopmentRole.Build })}
+                  >
+                    {COMMAND_COPY.switchToBuild}
+                  </Button>
+                )}
+              </div>
+            )}
           </>
         ) : (
           !state.data.failed.includes('mcp') && <span className="hint">{C.noMcp}</span>

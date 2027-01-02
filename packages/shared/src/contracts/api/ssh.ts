@@ -18,12 +18,14 @@ export const sshConfigSchema = z
     initialDirectory: sshDirectorySchema,
     projectIds: z.array(z.string().min(1)),
     notes: z.string().trim(),
+    jumpServerId: z.string().min(1).nullable().optional(),
   })
   .refine((v) => v.authKind !== SshAuthKind.PrivateKey || v.keyPath.trim().length > 0, { path: ['keyPath'] });
 export type SshConfig = z.infer<typeof sshConfigSchema>;
 
 export const sshServerSchema = sshConfigSchema.safeExtend({
   id: z.string(),
+  jumpServerId: z.string().min(1).nullable(),
   hasCredential: z.boolean(),
   hostKey: sshHostKeySchema.nullable(),
   connectionId: z.string().nullable(),
@@ -38,6 +40,33 @@ export const sshServerSchema = sshConfigSchema.safeExtend({
 export type SshServerDTO = z.infer<typeof sshServerSchema>;
 
 export const sshAuthSchema = z.object({ secret: z.string().optional(), trustedHost: sshHostKeySchema.optional() });
+
+export const sshConfigCandidateSchema = z.object({
+  alias: z.string().min(1),
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().min(1),
+  authKind: z.enum(SshAuthKind),
+  keyPath: z.string(),
+  proxyJump: z.string().nullable(),
+  alreadySaved: z.boolean(),
+  unsupportedReason: z.enum(['proxy_command', 'multi_jump_raw', 'unresolved_proxy_jump', 'match_directive']).nullable(),
+});
+export type SshConfigCandidate = z.infer<typeof sshConfigCandidateSchema>;
+
+export const sshConfigDiscoverySchema = z.object({
+  configPath: z.string(),
+  exists: z.boolean(),
+  items: z.array(sshConfigCandidateSchema),
+});
+export type SshConfigDiscovery = z.infer<typeof sshConfigDiscoverySchema>;
+
+export const importSshConfigSchema = z.object({
+  aliases: z.array(z.string().min(1)).min(1),
+  environment: z.string().trim().default(''),
+  projectIds: z.array(z.string().min(1)).default([]),
+});
+export type ImportSshConfig = z.infer<typeof importSshConfigSchema>;
 export const saveSshServerSchema = z.object({
   id: z.string().optional(),
   config: sshConfigSchema,

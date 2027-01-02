@@ -5,6 +5,7 @@ import {
   hostSkillId,
   hostSkillName,
   listHostSkillsOp,
+  Platform,
   previewHostSkillOp,
   SKILL_SELECTION_MAX,
 } from '@aw/shared';
@@ -12,6 +13,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { callOperation } from '../../api/client.ts';
+import { UI_PLATFORM } from '../../app/platform.ts';
 import { ErrorState } from '../../components/error-state.tsx';
 import { COMMAND_COPY as CMD } from '../../copy/commands.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
@@ -28,7 +30,7 @@ type Choice = {
   description: string;
   group: string;
   host?: boolean;
-  run?: (remaining: string) => boolean;
+  run?: (remaining: string, quick?: boolean) => boolean;
 };
 type Commands = {
   items: Choice[];
@@ -90,7 +92,7 @@ export function useSlashSkills(
     queryKey: ['skills', 'host', id, conversation?.workspace?.id, conversation?.workspace?.trusted],
     queryFn: async () => (await callOperation(listHostSkillsOp, id ? { id } : {})).items,
     enabled: open,
-    staleTime: 0,
+    staleTime: 15_000,
   });
   const preview = useMutation({
     gcTime: 0,
@@ -188,7 +190,7 @@ export function useSlashSkills(
   useLayoutEffect(() => {
     if (open) document.getElementById(listId + '-' + index)?.scrollIntoView({ block: 'nearest' });
   }, [open, listId, index]);
-  function choose(i: number) {
+  function choose(i: number, quick = false) {
     const item = results[i];
     if (!item || cursor === null || fragment === undefined) return;
     const end = full?.length ?? cursor;
@@ -202,7 +204,7 @@ export function useSlashSkills(
       select([...different, item.id]);
       restore.current = start;
     }
-    if (!item.run || item.run(remaining)) setText(remaining);
+    if (!item.run || item.run(remaining, quick)) setText(remaining);
     close();
     setActive(0);
   }
@@ -241,6 +243,12 @@ export function useSlashSkills(
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (results.length) setActive((index + (e.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length);
+      e.preventDefault();
+      return true;
+    }
+    const mod = UI_PLATFORM === Platform.Darwin ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (e.key === 'Enter' && mod && !e.shiftKey && !e.altKey && results.length) {
+      choose(index, true);
       e.preventDefault();
       return true;
     }

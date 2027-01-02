@@ -15,6 +15,7 @@ import {
   listWorkspaceFilesOp,
   readWorkspaceFileOp,
   type SendAssistantMessageRequest,
+  WORKSPACE_REFERENCES_MAX,
   type WorkspaceDiffSide,
   type WorkspaceFile,
   type WorkspaceReference,
@@ -126,10 +127,15 @@ export async function prepareAssistantMessage<
   }
   const first = workspaceFiles?.[0];
   if (!workspaceFiles || !first) return message;
-  if (ids.length + workspaceFiles.length > ATTACHMENTS_PER_INPUT_MAX)
+  if (ids.length > ATTACHMENTS_PER_INPUT_MAX)
     throw new AppError(ErrorCode.AttachmentTooLarge, 'Too many attachments', {
       reason: AttachmentLimit.Count,
       limit: ATTACHMENTS_PER_INPUT_MAX,
+    });
+  if (workspaceFiles.length > WORKSPACE_REFERENCES_MAX)
+    throw new AppError(ErrorCode.AttachmentTooLarge, 'Too many workspace references', {
+      reason: AttachmentLimit.Count,
+      limit: WORKSPACE_REFERENCES_MAX,
     });
   const workspace = conversations.workspaceOf(input.id, first.workspaceId);
   if (workspaceFiles.some((ref) => ref.workspaceId !== workspace.id)) throw invalid(first.path, 'outside');

@@ -39,6 +39,7 @@ import {
   type ReadSheetOutput,
   type SheetPreviewDTO,
   type SnapshotProjectFileRequest,
+  WORKSPACE_REFERENCES_MAX,
   type WorkspaceReference,
 } from '@aw/shared';
 import type { Clock } from '../../core/clock.ts';
@@ -700,15 +701,32 @@ export function createAttachmentsService({
     /** 准备输入或委派前先核对项目范围，按用户选择的顺序返回已检查的材料。 */
     assertBindable(attachmentIds: readonly string[], projectId: string | null): AttachmentDTO[] {
       if (attachmentIds.length === 0) return [];
-      if (attachmentIds.length > ATTACHMENTS_PER_INPUT_MAX) {
+      const uniqueIds = new Set(attachmentIds);
+      const attachments = repo.findMany([...uniqueIds]);
+      const byId = new Map(attachments.map((a) => [a.id, a]));
+      // Lightweight `@path:line` workspace references are saved with `workspaceId` and `version`; cap them separately.
+      const isWorkspaceRef = (id: string) => {
+        const a = byId.get(id);
+        return (
+          a !== undefined &&
+          a.origin !== null &&
+          'workspaceId' in a.origin &&
+          a.origin.workspaceId !== undefined &&
+          a.origin.version !== undefined
+        );
+      };
+      const refCount = attachmentIds.filter(isWorkspaceRef).length;
+      const fileCount = attachmentIds.length - refCount;
+      if (fileCount > ATTACHMENTS_PER_INPUT_MAX) {
         throw tooLarge(AttachmentLimit.Count, ATTACHMENTS_PER_INPUT_MAX);
       }
-      if (new Set(attachmentIds).size !== attachmentIds.length) {
+      if (refCount > WORKSPACE_REFERENCES_MAX) {
+        throw tooLarge(AttachmentLimit.Count, WORKSPACE_REFERENCES_MAX);
+      }
+      if (uniqueIds.size !== attachmentIds.length) {
         throw new AppError(ErrorCode.ValidationFailed, 'An attachment is listed twice', { attachmentIds });
       }
-      const attachments = repo.findMany(attachmentIds);
-      const found = new Set(attachments.map((a) => a.id));
-      const missing = attachmentIds.filter((id) => !found.has(id));
+      const missing = attachmentIds.filter((id) => !byId.has(id));
       if (missing.length > 0) {
         throw new AppError(ErrorCode.AttachmentNotFound, 'Attachments not found', { ids: missing });
       }

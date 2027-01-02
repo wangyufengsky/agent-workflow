@@ -11,7 +11,7 @@
 [下载安装](https://github.com/wangyufengsky/agent-workflow/releases/latest) · [快速上手](#使用指南) · [查看截图](#界面导览) · [参与开发](#从源码运行与参与开发)
 
 [![Release](https://img.shields.io/github/v/release/wangyufengsky/agent-workflow?label=%E4%B8%8B%E8%BD%BD)](https://github.com/wangyufengsky/agent-workflow/releases/latest)
-![Platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%20arm64%20%7C%20Linux%20x64%20%2F%20arm64-informational)
+![Platform](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%20arm64%20%7C%20Linux%20x64%20%2F%20arm64%20%7C%20Windows%20x64-informational)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 </div>
@@ -277,7 +277,7 @@ Agent Workflow 把「让 AI 写代码」变成一条看得见、停得住、由�
 
 [Excel 批量处理](docs/39-office-files.md#18-excel-批量脚本)支持让助手按需求写脚本、关联多个文件、逐行比对或展开数据。上传 `.xlsx` 后可选「仅表结构」或「表结构和首行表头」。要调用自己的程序，可选用[声明了 Excel 动作的 Skill](docs/41-skills.md#excel-动作与脚本模板)。结果另存并回读核验，打开运行记录可以把脚本保存为 Skill，供下一份表复用。
 
-应用内置一组 skill（AI 的操作经验，按需加载）：助手在建任务与需求计划、排查失败的任务、安排定时任务、处理 Word / Excel、画图、预览页面和查数据库时用；任务里的 AI 在查数据库、内网环境、解决合并冲突和检查页面时用。你自己或项目里装的 skill（如 `~/.claude/skills`、项目的 `.claude/skills`）在应用里不会加载。
+应用内置一组 skill（AI 的操作经验，按需加载）：助手在建任务与需求计划、排查失败的任务、安排定时任务、处理 Word / Excel、画图、预览页面和查数据库时用；任务里的 AI 在查数据库、内网环境、解决合并冲突和检查页面时用。在对话中，也可以从「我的 Skill → 来自 OpenCode」直接选用本机或已信任项目里的 OpenCode Skill（需要固定版本时另存到个人库）；工作流节点仍只加载已明确授权给对应角色的 Skill。
 
 ### 工作流、角色和工具
 

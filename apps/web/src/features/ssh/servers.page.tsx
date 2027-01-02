@@ -14,6 +14,7 @@ import { projectsQuery } from '../projects/projects.queries.ts';
 import { PersonalTools } from './command-panel.tsx';
 import { ConnectionDialog, ConnectServer } from './connection-dialog.tsx';
 import { ServerIdentity } from './identity.tsx';
+import { ImportSshConfigDialog } from './import-config-dialog.tsx';
 import { AttachSnippet } from './personal-terminal.tsx';
 import s from './servers.module.css';
 import { serversQuery } from './servers.queries.ts';
@@ -27,7 +28,17 @@ function Usage({ server }: { server: SshServerDTO }) {
     </span>
   );
 }
-function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () => void; removed: () => void }) {
+function ServerDetails({
+  item,
+  allServers,
+  edit,
+  removed,
+}: {
+  item: SshServerDTO;
+  allServers: readonly SshServerDTO[];
+  edit: () => void;
+  removed: () => void;
+}) {
   const client = useQueryClient();
   const [attach, choose] = useState(false);
   const projects = useQuery(projectsQuery);
@@ -42,6 +53,7 @@ function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () =
     },
   });
   const names = projects.data?.filter((p) => item.projectIds.includes(p.id)).map((p) => p.name);
+  const jumpHost = item.jumpServerId ? allServers.find((s) => s.id === item.jumpServerId) : undefined;
   return (
     <div className={s.detail}>
       <div className={s.summary}>
@@ -88,6 +100,14 @@ function ServerDetails({ item, edit, removed }: { item: SshServerDTO; edit: () =
               <>
                 <dt>{C.keyPath}</dt>
                 <dd className="mono">{item.keyPath}</dd>
+              </>
+            )}
+            {jumpHost && (
+              <>
+                <dt>{C.jumpServer}</dt>
+                <dd>
+                  {jumpHost.name} · <span className="mono">{C.account(jumpHost)}</span>
+                </dd>
               </>
             )}
             <dt>{C.initialDirectory}</dt>
@@ -160,6 +180,7 @@ export function ServersPage() {
   const servers = useQuery(serversQuery);
   const projects = useQuery(projectsQuery);
   const [edit, open] = useState<SshServerDTO | 'new'>();
+  const [importing, setImporting] = useState(false);
   const [project, choose] = useState('');
   const [env, filter] = useState('');
   const [state, show] = useState('');
@@ -202,9 +223,12 @@ export function ServersPage() {
             <option value="idle">{C.offline}</option>
           </select>
         </div>
-        <Button variant="primary" icon="plus" onClick={() => open('new')}>
-          {C.add}
-        </Button>
+        <div className={s.line}>
+          <Button onClick={() => setImporting(true)}>{C.importConfig}</Button>
+          <Button variant="primary" icon="plus" onClick={() => open('new')}>
+            {C.add}
+          </Button>
+        </div>
       </div>
       {servers.error && <ErrorState error={servers.error} onRetry={() => void servers.refetch()} />}
       {projects.error && <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />}
@@ -226,7 +250,13 @@ export function ServersPage() {
                 </button>
               ))}
             </div>
-            <ServerDetails key={current.id} item={current} edit={() => open(current)} removed={() => select()} />
+            <ServerDetails
+              key={current.id}
+              item={current}
+              allServers={items}
+              edit={() => open(current)}
+              removed={() => select()}
+            />
           </div>
         ) : (
           <div className={s.empty}>
@@ -235,6 +265,16 @@ export function ServersPage() {
             {items.length ? <Button onClick={reset}>{C.clear}</Button> : <p>{C.intro}</p>}
           </div>
         ))}
+      {importing && (
+        <ImportSshConfigDialog
+          close={() => setImporting(false)}
+          imported={(added) => {
+            setImporting(false);
+            reset();
+            if (added[0]) select(added[0].id);
+          }}
+        />
+      )}
       {edit && (
         <ConnectionDialog
           server={edit === 'new' ? undefined : edit}

@@ -146,3 +146,38 @@ it('T16 相同正文但模型或角色有差异时仍能选择本地模板，完
   native.mockResolvedValue([{ ...host, template: 'LOCAL $ARGUMENTS' }]);
   expect(await list()).toEqual([expect.objectContaining({ name: 'shortcut', source: 'user', native: true })]);
 });
+
+it('草稿与非工作区对话传入 projectId 时仅对已信任项目读取本地模板，不触发仓库宿主命令探测', async () => {
+  const { project, repo } = await addProject(t, { files: { '.opencode/commands/draft-cmd.md': 'DRAFT_BODY' } });
+  const native = vi.mocked(t.fake.nativeCommands);
+  const before = (await t.call(listAssistantCommandsOp, { projectId: project.id })).body;
+  expect(native).not.toHaveBeenCalledWith(repo.path);
+  expect(before.items.map((c) => c.name)).not.toContain('draft-cmd');
+
+  await t.call(trustDevelopmentProjectOp, { projectId: project.id, trusted: true });
+  const after = (await t.call(listAssistantCommandsOp, { projectId: project.id })).body;
+  expect(native).not.toHaveBeenCalledWith(repo.path);
+  expect(after.items).toContainEqual(
+    expect.objectContaining({ name: 'draft-cmd', source: 'project', template: 'DRAFT_BODY' }),
+  );
+  const projectCmd = after.items.find((c) => c.name === 'draft-cmd');
+  expect(projectCmd?.native).toBeUndefined();
+
+  const { id } = (await t.call(createConversationOp, { projectId: project.id })).body;
+  const inChat = (await t.call(listAssistantCommandsOp, { id })).body;
+  expect(native).not.toHaveBeenCalledWith(repo.path);
+  const chatCmd = inChat.items.find((c) => c.name === 'draft-cmd');
+  expect(chatCmd).toMatchObject({ source: 'project', template: 'DRAFT_BODY' });
+  expect(chatCmd?.native).toBeUndefined();
+  if (!chatCmd) throw new Error('Expected project template command');
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === id && !c.busy);
+  const sent = await t.call(sendAssistantMessageOp, {
+    id,
+    text: '/draft-cmd arg1',
+    context,
+    command: { id: chatCmd.id, arguments: 'arg1', mode: 'template' },
+  });
+  expect(sent.status).toBe(200);
+  await idle;
+  expect(t.fake.prompts.at(-1)?.command).toBe('DRAFT_BODY\n\narg1');
+});

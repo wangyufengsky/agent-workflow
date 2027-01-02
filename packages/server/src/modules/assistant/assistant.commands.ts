@@ -153,11 +153,13 @@ export async function commandCatalog(
   project: boolean,
   preferred: string | null,
   sessionId?: string | null,
+  templateProjectDirectory?: string,
 ) {
   const failed: Array<'local' | 'host' | 'models'> = [];
   let local: ReturnType<typeof listAssistantCommands> = [];
   try {
-    local = listAssistantCommands(project ? directory : undefined);
+    // Only read disk templates for a trusted project when outside a workspace; never pass repoPath to OpenCode here.
+    local = listAssistantCommands(project ? directory : templateProjectDirectory);
   } catch {
     failed.push('local');
   }
@@ -179,8 +181,8 @@ export async function commandCatalog(
       null;
   }
   const items = host.map((cmd) => {
-    const matches = local.filter((item) => item.effectiveId === cmd.id);
-    local = local.filter((item) => item.effectiveId !== cmd.id);
+    const matches = local.filter((item) => item.effectiveId === cmd.id && (project || item.source !== 'project'));
+    local = local.filter((item) => !(item.effectiveId === cmd.id && (project || item.source !== 'project')));
     const file = matches.length === 1 ? matches[0] : undefined;
     return {
       ...cmd,
@@ -199,8 +201,15 @@ export async function commandCatalog(
 }
 
 const changed = () => new AppError(ErrorCode.AssistantCommandChanged, 'Command definition changed');
-function findCommand(directory: string, role: DevelopmentRole | undefined, id: string) {
-  const definition = listAssistantCommands(role === undefined ? undefined : directory).find((c) => c.id === id);
+function findCommand(
+  directory: string,
+  role: DevelopmentRole | undefined,
+  id: string,
+  templateProjectDirectory?: string,
+) {
+  const definition = listAssistantCommands(role === undefined ? templateProjectDirectory : directory).find(
+    (c) => c.id === id,
+  );
   if (!definition) throw changed();
   return definition;
 }
@@ -266,9 +275,10 @@ export async function selectAssistantCommand(
   role: DevelopmentRole | undefined,
   mode: PermissionMode,
   prepareOutputs: () => string,
+  templateProjectDirectory?: string,
 ) {
   async function effective() {
-    if (!command.id.startsWith('host:')) return findCommand(directory, role, command.id);
+    if (!command.id.startsWith('host:')) return findCommand(directory, role, command.id, templateProjectDirectory);
     const definition = (
       await hostCommands(opencode, directory).catch(() => {
         throw new AppError(ErrorCode.OpencodeRequestFailed, 'Could not load host commands');
