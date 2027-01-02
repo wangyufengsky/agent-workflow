@@ -146,3 +146,102 @@ test('T13 仅用键盘即可刷新或另存宿主 Skill，不选入本轮或丢�
   await expect(input).toHaveValue(draft);
   await expect(page.getByRole('button', { name: /移除 keyboard-guide/ })).toHaveCount(0);
 });
+
+test('T16/T18/T19/T21 同名模板与原命令可选，重试保留草稿，失效时不会改走模板', async ({
+  page,
+  request,
+  ownConversation,
+}) => {
+  const created = await request.post(API_BASE + '/assistant/conversations', {
+    headers: AUTH,
+    data: { title: '命令预览', modelPreference: { model: 'local/chat', variant: null } },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  ownConversation(id);
+  const source = '**/assistant/commands?id=' + id;
+  const cmd = {
+    id: 'host:preview',
+    name: 'plugincheck',
+    native: true,
+    template: '核对 $ARGUMENTS',
+    source: 'opencode',
+    description: '检查团队发布',
+    hints: ['$ARGUMENTS'],
+    path: '',
+    model: 'team/check',
+  };
+  const local = { ...cmd, id: 'local', native: false, source: 'user', description: '本机发布', template: '本地正文' };
+  await page.route(source, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          cmd,
+          local,
+          { ...cmd, id: 'host:role', name: 'routed', changesRole: true },
+          { ...cmd, id: 'host:missing', name: 'unavailable', modelUnavailable: true },
+        ],
+        directory: '/workspace/notes',
+        failed: [],
+      },
+    }),
+  );
+  await page.route(source, (route) => route.fulfill({ json: { items: [local], failed: ['host'] } }), { times: 1 });
+  await page.goto('/?conversation=' + id);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('/plugincheck');
+  await expect(page.getByText(/OpenCode 命令加载失败/)).toBeVisible();
+  const retry = page.getByRole('button', { name: '重新加载命令' });
+  await input.press('Shift+Tab');
+  await expect(retry).toBeFocused();
+  await retry.press('Enter');
+  await expect(input).toHaveValue('/plugincheck');
+  await expect(input).toBeFocused();
+  const items = page.getByRole('option', { name: /plugincheck/ });
+  await expect(items).toHaveCount(2);
+  await expect(items.first()).toContainText('检查团队发布');
+  await expect(items.last()).toContainText('本地模板');
+  await input.press('Enter');
+  const dialog = page.getByRole('dialog');
+  const original = dialog.getByRole('button', { name: '按原名运行' });
+  const template = dialog.getByRole('button', { name: '在当前角色按模板运行' });
+  const run = dialog.getByRole('button', { name: '执行命令' });
+  await expect(original).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog).toContainText('team/check · 仅本次使用');
+  await expect(dialog).toContainText('/workspace/notes');
+  await dialog.getByLabel(/命令参数/).fill('@README.md 本周变更');
+  await template.click();
+  await expect(dialog).toContainText('local/chat');
+  await expect(dialog).toContainText('文件引用只作为文字发送');
+  await original.click();
+  await run.click();
+  await expect(dialog).toContainText('命令定义已更改');
+  await expect(original).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByLabel(/命令参数/)).toHaveValue('@README.md 本周变更');
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveValue('/plugincheck');
+  for (const [name, reason] of [
+    ['routed', '启动子任务'],
+    ['unavailable', 'team/check 不可用'],
+  ] as const) {
+    await input.fill('/' + name);
+    await page.getByRole('option', { name: new RegExp(name) }).click();
+    await expect(dialog).toContainText(reason);
+    await expect(original).toBeDisabled();
+    await expect(template).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(input).toBeFocused();
+  }
+  const pasted = '/plugincheck @README.md 本周变更';
+  await input.fill(pasted);
+  await expect(items).toHaveCount(2);
+  await input.press('Enter');
+  await expect(original).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByLabel(/命令参数/)).toHaveValue('@README.md 本周变更');
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveValue(pasted);
+  await input.fill('普通文字 /plugincheck');
+  await expect(items).toHaveCount(0);
+  await input.fill('```\n/plugincheck');
+  await expect(items).toHaveCount(0);
+});

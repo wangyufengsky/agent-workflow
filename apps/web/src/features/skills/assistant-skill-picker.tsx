@@ -30,7 +30,14 @@ type Choice = {
   host?: boolean;
   run?: (remaining: string) => boolean;
 };
-type Commands = { items: Choice[]; pending: boolean; error: unknown };
+type Commands = {
+  items: Choice[];
+  pending: boolean;
+  error: unknown;
+  failure: string | undefined;
+  refresh: () => void;
+  refreshing: boolean;
+};
 function matches(value: string, search: string) {
   const lower = value.toLowerCase();
   let i = 0;
@@ -62,14 +69,21 @@ export function useSlashSkills(
   const popup = useRef<HTMLDivElement>(null);
   const save = useRef<HTMLButtonElement>(null);
   const refresh = useRef<HTMLButtonElement>(null);
+  const reload = useRef<HTMLButtonElement>(null);
   const before = text.slice(0, cursor ?? 0);
   const inCode =
     before.split(/```|~~~/u).length % 2 === 0 || before.slice(before.lastIndexOf('\n') + 1).split('`').length % 2 === 0;
-  const fragment = manual
+  const token = manual
     ? ''
     : enabled && !inCode && cursor !== null && !/\S/u.test(text[cursor] ?? '')
       ? text.slice(0, cursor).match(/(?:^|\s)(\/[^/\s]*)$/u)?.[1]
       : undefined;
+  // 整行粘贴时只匹配行首完整的自定义命令。保留后面的原始参数，仍由用户在预览中发送。
+  const prefix =
+    enabled && !inCode && !manual && cursor === text.length ? text.match(/^(\/[^\s/]+)[ \t][^\n]*$/u)?.[1] : undefined;
+  const full =
+    prefix && commands?.items.some((i) => i.group !== CMD.builtin && i.title === prefix) ? prefix : undefined;
+  const fragment = full ?? token;
   const open = fragment !== undefined;
   const id = conversation?.id;
   const host = useQuery({
@@ -128,16 +142,16 @@ export function useSlashSkills(
   };
   const search = fragment?.slice(1).toLowerCase() ?? '';
   const atLimit = selected.length >= SKILL_SELECTION_MAX;
-  const leading = !manual && commands && before.trimStart() === fragment ? commands : undefined;
+  const leading = !manual && commands && (full || before.trimStart() === fragment) ? commands : undefined;
   const skills: Choice[] = atLimit ? [] : all.filter((s) => !selected.includes(s.id));
   const items = leading?.items ?? [];
-  const results = [
-    ...items.filter((i) => i.group === CMD.builtin),
-    ...skills,
-    ...items.filter((i) => i.group !== CMD.builtin),
-  ]
-    .filter((s) => matches(s.name, search) || matches(s.title, search) || s.description.toLowerCase().includes(search))
-    .sort((a, b) => Number(b.name.toLowerCase() === search) - Number(a.name.toLowerCase() === search));
+  const results = full
+    ? items.filter((i) => i.group !== CMD.builtin && i.title === full)
+    : [...items.filter((i) => i.group === CMD.builtin), ...skills, ...items.filter((i) => i.group !== CMD.builtin)]
+        .filter(
+          (s) => matches(s.name, search) || matches(s.title, search) || s.description.toLowerCase().includes(search),
+        )
+        .sort((a, b) => Number(b.name.toLowerCase() === search) - Number(a.name.toLowerCase() === search));
   const index = Math.min(active, Math.max(0, results.length - 1));
   const [position, setPosition] = useState<React.CSSProperties>();
   useLayoutEffect(() => {
@@ -177,8 +191,9 @@ export function useSlashSkills(
   function choose(i: number) {
     const item = results[i];
     if (!item || cursor === null || fragment === undefined) return;
-    const start = cursor - fragment.length;
-    const remaining = text.slice(0, start) + text.slice(cursor);
+    const end = full?.length ?? cursor;
+    const start = end - fragment.length;
+    const remaining = text.slice(0, start) + text.slice(end);
     if (!item.run) {
       // 工具按名称取正文。明确改选同名项时只保留刚选的来源。
       const different = selected.filter(
@@ -202,7 +217,7 @@ export function useSlashSkills(
     close();
   }
   function actionKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
-    const backToInput = e.currentTarget === refresh.current ? !e.shiftKey : e.shiftKey;
+    const backToInput = e.currentTarget === save.current ? e.shiftKey : !e.shiftKey;
     if (e.key === 'Escape') close();
     else if (e.key !== 'Tab' || !backToInput) return;
     e.preventDefault();
@@ -212,7 +227,7 @@ export function useSlashSkills(
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
     if (!open) return false;
     if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey) {
-      const action = e.shiftKey ? refresh.current : save.current;
+      const action = e.shiftKey ? (reload.current ?? refresh.current) : save.current;
       if (action && !action.disabled) {
         e.preventDefault();
         action.focus();
@@ -273,6 +288,25 @@ export function useSlashSkills(
             ) : null}
             {preview.isError && <PackageError error={preview.error} />}
             {leading?.error ? <ErrorState error={leading.error} /> : null}
+            {leading && (leading.failure || !!leading.error) && (
+              <div className={styles.hostStatus}>
+                <span>{leading.failure}</span>
+                <button
+                  type="button"
+                  ref={reload}
+                  onBlur={onBlur}
+                  onKeyDown={actionKeyDown}
+                  disabled={leading.refreshing}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    input.current?.focus();
+                    leading.refresh();
+                  }}
+                >
+                  {CMD.refresh}
+                </button>
+              </div>
+            )}
             <div id={listId} role="listbox" aria-label={leading ? CMD.title : C.pick}>
               {results.map((s, i) => (
                 <div key={s.id}>
@@ -360,6 +394,7 @@ export function useSlashSkills(
   );
   return {
     panel,
+    commandWithArguments: !!full,
     openSkills() {
       const el = input.current;
       if (!el) return;

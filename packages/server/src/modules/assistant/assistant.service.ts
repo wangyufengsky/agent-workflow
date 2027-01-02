@@ -114,7 +114,12 @@ import {
   jobFor,
   preserveDelegationScope,
 } from './assistant.collaboration-scope.ts';
-import { expandAssistantCommand, selectAssistantCommand } from './assistant.commands.ts';
+import {
+  commandCatalog,
+  expandAssistantCommand,
+  type SelectedCommand,
+  selectAssistantCommand,
+} from './assistant.commands.ts';
 import { createConditionWaits } from './assistant.condition-waits.ts';
 import { type ContextRenderer, localTime } from './assistant.context.ts';
 import { continuationContext } from './assistant.continuation-context.ts';
@@ -223,7 +228,7 @@ type AcceptedTurn = TurnOrigin &
     | { source: 'app' }
   );
 
-type TurnSelection = { model: string | null; efforts: ModelEffort[] };
+type TurnSelection = { model: string | null; efforts: ModelEffort[]; commandModel?: string };
 export type PeerTurn = {
   firstSeq: number;
   autoHop: number;
@@ -242,6 +247,7 @@ type Turn = PeerTurn &
   PermissionTurn & {
     appCalls?: Map<string, TurnAppCall>;
     selectedModel?: OpencodeModel;
+    restoreModel?: string;
     hostChoices?: Choice[];
     efforts: ModelEffort[];
     source: 'user' | 'app';
@@ -670,7 +676,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
 
   async function previousRules(c: Conversation, session: { sessionId: string; directory: string }) {
     try {
-      return await opencode.sessionPolicy(session);
+      return await opencode.sessionPolicy({ ...session, resume: true });
     } catch (error) {
       if (
         !(
@@ -713,6 +719,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 先读取物理权限，再核对仍然有效的工作区授权，避免读取期间撤销的连接进入本轮。
     const session = previousSessionId === null ? undefined : { sessionId: previousSessionId, directory: root };
     const previous = session ? await previousRules(current, session) : undefined;
+    if (turn.restoreModel && previous?.model) turn.restoreModel = previous.model;
     assertActive();
     let external = agent
       ? await deps.workspaceRules(
@@ -782,7 +789,8 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     const { source } = input;
     // 模型与档位在入队时固定。开始时仍要按现有授权重查角色、工作区与连接。
     const agent = agentOf(c);
-    const selection = selectModel(c, agent, settings.getAll());
+    const selection: TurnSelection = selectModel(c, agent, settings.getAll());
+    if (input.source === 'user' && input.command?.native?.model) selection.commandModel = input.command.native.model;
     const initial = agent?.role === DevelopmentRole.Build ? choicesFor(db, c.id) : undefined;
     const grant = () => {
       state.queued = false;
@@ -831,12 +839,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     state.sending = true;
     state.busy = true;
     const messageId = createMessageId(clock.now());
-    const variant = selection.efforts.find((e) => e.model === selection.model)?.variant ?? null;
+    const currentModel = selection.commandModel ?? selection.model;
+    const variant = selection.efforts.find((e) => e.model === currentModel)?.variant ?? null;
     const started = usage.start(
       c.id,
       source,
       messageId,
-      selection.model,
+      currentModel,
       variant,
       agent,
       agent ? c.permissionMode : undefined,
@@ -883,6 +892,10 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           );
         }
         turn.selectedModel = model;
+        if (selection.commandModel) {
+          const restore = selection.model ?? catalog.defaultModel ?? (await opencode.defaultToolModel(turn.directory));
+          if (restore) turn.restoreModel = restore;
+        }
       }
       await submitTurn(get(c.id), input, started.model, turn);
       accepted = true;
@@ -1082,7 +1095,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
     // 准备失败不能添加未发送的消息或截断上一轮的恢复链。排队时已展示的消息沿用原序号。
     const startExecution = () => {
       verifyReferences();
-      selected?.checkVersion();
+      selected?.verifyNative();
       turn.outputs = { attached: new Set(), watch: conversationFiles.watchOutputs(id) };
       const startSeq = unit.transact(() => {
         const seq = input.source === 'user' ? input.show() : turn.firstSeq;
@@ -1104,6 +1117,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       selected.verify(directory, agentOf(latest)?.role, latest.permissionMode, turn.filesIdentity);
     };
     if (selected?.shell) {
+      await selected.checkVersion(runDirectory(id), agentOf(get(id))?.role);
       await verifyCheckout();
       verify();
       const finish = await history.watchCommand(id);
@@ -1145,12 +1159,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       section,
       images,
       command,
-      message: input.source === 'user' ? input.text : undefined,
+      message: input.source === 'user' ? (selected ? selected.extra(input.text) : input.text) : undefined,
       handoff: continuation?.consumedAt === null ? continuation.handoffText : undefined,
     });
     assertActive();
     // 第一个副作用前完成所有异步准备。连接可能等很久，之后还要核对当下的分支和提交。
     if (turn.external) await turn.external.refresh();
+    if (selected && !selected.shell) await selected.checkVersion(runDirectory(id), agentOf(get(id))?.role);
     await verifyCheckout();
     assertActive();
     turn.external?.assertCurrent();
@@ -1195,6 +1210,13 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       turn,
       {
         ...request,
+        ...(selected?.native && {
+          command: {
+            name: selected.native.name,
+            arguments: selected.native.arguments,
+            ...(turn.restoreModel && turn.restoreModel !== model && { restoreModel: parseModelRef(turn.restoreModel) }),
+          },
+        }),
         efforts: turn.efforts,
         ...(model === null ? {} : { model: parseModelRef(model) }),
       },
@@ -1946,6 +1968,21 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       };
     },
     hostSkillsAt,
+    commandCatalog(id?: string) {
+      const c = id ? get(id) : undefined;
+      const workspace = c ? toDto(c).workspace : undefined;
+      const project = !!workspace?.trusted && workspace.status === DevelopmentWorkspaceStatus.Ready;
+      // 陌生或失效工作区只查询独立的用户目录，绝不触发该仓库的插件初始化。
+      const root = c && (!c.workspaceId || project) ? runDirectory(c.id) : directory;
+      if (!project) mkdirSync(root, { recursive: true });
+      return commandCatalog(
+        opencode,
+        root,
+        project,
+        c ? selectModel(c, agentOf(c), settings.getAll()).model : settings.get('ai.defaultModel'),
+        project || !c?.workspaceId ? c?.opencodeSessionId : undefined,
+      );
+    },
     get: (id: string): AssistantConversationDTO => toDto(get(id)),
     permissionMode: (id: string): PermissionMode => get(id).permissionMode,
     /** The MCP servers the user added to opencode themself (28 §4); the app's own two are not theirs to manage. */
@@ -2433,12 +2470,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
         ? { ...original, projectId: plan.proposal.projectId, agentId: DevelopmentRole.Build }
         : original;
       const agent = agentOf(target);
-      const selectedCommand = command
-        ? selectAssistantCommand(runDirectory(id), command, agent?.role, target.permissionMode, () => {
-            mkdirSync(filesDir(id), { recursive: true });
-            return conversationFiles.outputIdentity(id);
-          })
-        : undefined;
+      let selectedCommand: SelectedCommand | undefined;
       const { selected: skills, available } = selectUserSkills(
         deps.skills,
         target.projectId,
@@ -2459,7 +2491,7 @@ export function createAssistantService(deps: AssistantServiceDeps) {
       let c = original;
       let deliveryAtStart: Awaited<ReturnType<typeof prepareDelivery>> | undefined;
       let hostSkills: HostSnapshot[] = [];
-      if (delivery || hostSkillNames.length) {
+      if (delivery || hostSkillNames.length || command) {
         const done = Promise.withResolvers<void>();
         let preparedInput = false;
         state.sending = true;
@@ -2469,6 +2501,19 @@ export function createAssistantService(deps: AssistantServiceDeps) {
           publish(id);
           if (plan) c = await startDevelopment(original, plan.proposal);
           // 在占用模型和接收草稿前重新按名称查询。此处只保留本轮正文与资源位置。
+          if (command) {
+            const root = runDirectory(id);
+            if (!target.workspaceId) mkdirSync(root, { recursive: true });
+            selectedCommand = await selectAssistantCommand(
+              opencode,
+              root,
+              command,
+              agent?.role,
+              target.permissionMode,
+              () => conversationFiles.outputIdentity(id),
+            );
+            assertPreparingInput(state);
+          }
           if (hostSkillNames.length) {
             hostSkills = (await hostSkillsAt(id)).select(hostSkillNames);
             assertPreparingInput(state);

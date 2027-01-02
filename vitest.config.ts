@@ -61,7 +61,7 @@ export default defineConfig({
           // 仅复跑使用本地脚本模型的用例。新加入常规 oc 的在线测试不会自动进入此处。
           include: [
             'packages/server/src/modules/opencode/opencode.{compaction,compaction-recovery,continuity,delegation,execution-inventory,permissions,skills,external}.oc.test.ts',
-            'packages/server/src/modules/assistant/assistant.{delegated-skills,inventory,review-guide,role-permissions,host-tools,host-skills}.oc.test.ts',
+            'packages/server/src/modules/assistant/assistant.{delegated-skills,inventory,review-guide,role-permissions,host-tools,host-skills,host-commands}.oc.test.ts',
             'packages/server/src/modules/browser/browser.screenshot.oc.test.ts',
             'packages/server/src/modules/mcp-servers/mcp-servers.external.oc.test.ts',
           ],

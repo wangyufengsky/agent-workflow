@@ -122,7 +122,23 @@ export function useWorkspaceInput(
       .filter((item) => family.has(item.conversationId))
       .flatMap((item) => (item.kind === 'specialist' ? [] : [workSelection(item)]));
   }, [all, c?.id]);
-  const mention = enabled && cursor !== null ? text.slice(0, cursor).match(/(?:^|\s)(@[^@\n]*)$/u)?.[1] : undefined;
+  const slash = useCommands(
+    input,
+    text,
+    setText,
+    skillIds,
+    setSkillIds,
+    enabled,
+    c,
+    projectId,
+    action,
+    submission,
+    pickFile,
+  );
+  const mention =
+    enabled && !slash.commandWithArguments && cursor !== null
+      ? text.slice(0, cursor).match(/(?:^|\s)(@[^@\n]*)$/u)?.[1]
+      : undefined;
   const query = mention?.slice(1) ?? '';
   const range = query.match(/:(\d+)(?:-(\d+))?$/);
   const needle = range ? query.slice(0, range.index) : query;
@@ -259,7 +275,6 @@ export function useWorkspaceInput(
     else openPanel(c.id, 'changes');
     home();
   }
-  const slash = useCommands(input, text, setText, skillIds, setSkillIds, enabled, c, projectId, action, submission);
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
     if (mention === undefined || (!inWorkspace(c) && !discussion.length && !servers.suggestions.length))

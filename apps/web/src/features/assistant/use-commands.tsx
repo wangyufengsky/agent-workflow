@@ -1,15 +1,17 @@
 import {
   type AssistantConversationDTO,
   type CommandDefinition,
+  commandReferences,
   commandShell,
   DevelopmentRole,
+  ErrorCode,
   listAssistantCommandsOp,
   PermissionMode,
   renderCommand,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type RefObject, useState } from 'react';
-import { callOperation } from '../../api/client.ts';
+import { ApiError, callOperation } from '../../api/client.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
@@ -17,7 +19,7 @@ import { COMMAND_COPY as C } from '../../copy/commands.ts';
 import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
 import styles from './commands.module.css';
 import { SendError } from './conversation-fork.tsx';
-import { type ComposerSubmission, useAsk, useDraftPermission } from './use-ask.ts';
+import { type ComposerSubmission, useAsk, useDraftPermission, useDraftPreference } from './use-ask.ts';
 
 export type CommandAction = keyof typeof C.actions;
 const actions = Object.keys(C.actions) as CommandAction[];
@@ -33,14 +35,31 @@ export function useCommands(
   projectId: string | null,
   onAction: (action: CommandAction) => void,
   submission: ComposerSubmission,
+  pickFile: () => void,
 ) {
-  const [choice, pick] = useState<{ command: CommandDefinition; args: string; owner: string | undefined }>();
+  const [choice, pick] = useState<{
+    command: CommandDefinition;
+    args: string;
+    template?: boolean;
+    owner: string | undefined;
+  }>();
   const send = useAsk(c, projectId, enabled);
+  const [preference] = useDraftPreference(projectId);
   const [permission] = useDraftPermission(projectId);
   const custom = useQuery({
-    queryKey: ['assistant', 'commands', c?.id, c?.workspace?.trusted],
+    queryKey: [
+      'assistant',
+      'commands',
+      c?.id,
+      c?.workspace?.id,
+      c?.workspace?.trusted,
+      c?.workspace?.status,
+      c?.agent?.id,
+      c?.modelPreference?.model,
+    ],
     enabled: enabled && text.trimStart().startsWith('/'),
-    queryFn: async () => (await callOperation(listAssistantCommandsOp, c ? { id: c.id } : {})).items,
+    staleTime: 0,
+    queryFn: () => callOperation(listAssistantCommandsOp, c ? { id: c.id } : {}),
   });
   const items = [
     ...actions.map((name) => ({
@@ -54,13 +73,16 @@ export function useCommands(
         return true;
       },
     })),
-    ...(custom.data ?? []).map((cmd) => ({
+    ...(custom.data?.items ?? []).map((cmd) => ({
       id: cmd.id,
       name: cmd.name,
       title: '/' + cmd.name,
-      description: [cmd.description, cmd.hints.join(' '), cmd.path].filter(Boolean).join(' · '),
+      description: [cmd.native ? undefined : C.local, cmd.description, cmd.hints.join(' '), cmd.path]
+        .filter(Boolean)
+        .join(' · '),
       group: C[cmd.source],
       run(remaining: string) {
+        send.reset();
         pick({ command: cmd, args: remaining.trimStart(), owner: c?.id });
         return false;
       },
@@ -78,6 +100,11 @@ export function useCommands(
       items,
       error: custom.error,
       pending: custom.isPending,
+      failure: custom.data?.failed.map((item) => (item === 'local' ? C.localFailed : C[item])).join(' '),
+      refresh: () => {
+        void custom.refetch();
+      },
+      refreshing: custom.isFetching,
     },
     c,
   );
@@ -85,8 +112,29 @@ export function useCommands(
   const { command, args } = choice;
   const rendered = renderCommand(command.template, args);
   const shell = commandShell(rendered);
-  const blocked =
-    shell.length > 0 && (c?.agent?.role === DevelopmentRole.Plan || c?.agent?.role === DevelopmentRole.Readonly);
+  const readonly = c?.agent?.role === DevelopmentRole.Plan || c?.agent?.role === DevelopmentRole.Readonly;
+  const blocked = shell.length > 0 && readonly;
+  const paths = commandReferences(rendered).filter((path) => !/^\w+$/u.test(path));
+  const reference =
+    send.error instanceof ApiError && send.error.code === ErrorCode.AssistantCommandDenied
+      ? send.error.details?.reference
+      : undefined;
+  const reason = command.changesRole
+    ? C.changesRole
+    : readonly
+      ? C.readonly
+      : command.modelUnavailable && command.model
+        ? C.missingModel(command.model)
+        : shell.length
+          ? C.needsApproval
+          : undefined;
+  const canRun = command.native && !reason;
+  const native = canRun && !choice.template;
+  const current =
+    (c ? (c.modelPreference?.model ?? c.agent?.modelPreference?.model) : preference?.model) ??
+    custom.data?.model ??
+    C.modelDefault;
+  const model = native && command.model ? command.model : current;
   const mode = c?.permissionMode ?? permission;
   const confirm = shell.length > 0 && mode !== PermissionMode.Full;
   const close = () => {
@@ -100,7 +148,12 @@ export function useCommands(
         submission.onAccepted(newId);
         close();
       },
-      command: { id: command.id, arguments: args, ...(confirm ? { confirmedShell: true } : {}) },
+      command: {
+        id: command.id,
+        arguments: args,
+        mode: native ? 'native' : 'template',
+        ...(confirm ? { confirmedShell: true } : {}),
+      },
     });
   }
   return {
@@ -111,6 +164,10 @@ export function useCommands(
         <Dialog
           open
           title={C.preview(command.name)}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            input.current?.focus();
+          }}
           onOpenChange={(open) => {
             if (!open && !send.isPending) close();
           }}
@@ -122,7 +179,13 @@ export function useCommands(
               <Button
                 variant="primary"
                 pending={send.isPending}
-                disabled={blocked || c?.busy || submission.attachmentsBlocked || !rendered.trim()}
+                disabled={
+                  blocked ||
+                  (native && typeof reference === 'string') ||
+                  c?.busy ||
+                  submission.attachmentsBlocked ||
+                  !rendered.trim()
+                }
                 onClick={run}
               >
                 {confirm ? C.approve : C.run}
@@ -130,40 +193,102 @@ export function useCommands(
             </>
           }
         >
-          <small>
-            {C[command.source]} · {command.path}
-          </small>
-          <p>{command.description}</p>
-          <label>
-            {C.arguments} {command.hints.join(' ')}
-            <textarea
-              className="input"
-              rows={2}
-              placeholder={C.placeholder}
-              readOnly={send.isPending}
-              value={args}
-              onChange={(e) => pick({ ...choice, args: e.target.value })}
-            />
-          </label>
-          <strong>{C.rendered}</strong>
-          <pre className={styles.preview}>{rendered}</pre>
-          <p>
-            {c?.agent?.name ?? C.general} ·{' '}
-            {c?.modelPreference?.model ?? c?.agent?.modelPreference?.model ?? C.modelDefault}
-          </p>
-          <small>{c?.workspace?.directory ?? C.directory}</small>
-          <p>{C.impact}</p>
-          {shell.length > 0 && (
-            <>
-              <strong>{C.shell}</strong>
-              <pre className={styles.preview}>{shell.map((part) => part.script).join('\n')}</pre>
-              {mode === PermissionMode.Full && <p>{C.full}</p>}
-            </>
-          )}
-          {blocked && <p role="alert">{C.blocked}</p>}
-          {submission.attachmentsBlocked && <p role="status">{ATTACHMENTS_COPY.notReady}</p>}
-          {c?.busy && <p role="alert">{C.busy}</p>}
-          {send.error && <SendError error={send.error} conversation={c} />}
+          <div className={styles.form}>
+            <div>
+              <small>{[C[command.source], command.path].filter(Boolean).join(' · ')}</small>
+              {command.description && <p>{command.description}</p>}
+            </div>
+            <label>
+              {C.arguments} {command.hints.join(' ')}
+              <textarea
+                className="input"
+                rows={2}
+                placeholder={C.placeholder}
+                readOnly={send.isPending}
+                value={args}
+                onChange={(e) => {
+                  send.reset();
+                  pick({ ...choice, args: e.target.value });
+                }}
+              />
+            </label>
+
+            {command.native ? (
+              <fieldset className="seg" disabled={send.isPending}>
+                <legend className="sr">{C.mode}</legend>
+                <button
+                  type="button"
+                  aria-pressed={!!native}
+                  disabled={!canRun || typeof reference === 'string'}
+                  onClick={() => pick({ ...choice, template: false })}
+                >
+                  {C.native}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!native}
+                  onClick={() => {
+                    send.reset();
+                    pick({ ...choice, template: true });
+                  }}
+                >
+                  {C.template}
+                </button>
+              </fieldset>
+            ) : (
+              <strong>{C.template}</strong>
+            )}
+            {reason && <p className="hint">{reason}</p>}
+            <div>
+              <p>
+                {[c?.agent?.name ?? C.general, model, native && command.model && C.once].filter(Boolean).join(' · ')}
+              </p>
+              <div className={styles.directory}>
+                <small>{C.location}</small>
+                <small>{c?.workspace?.directory ?? (c ? custom.data?.directory : undefined) ?? C.directory}</small>
+              </div>
+            </div>
+            <p className="hint">{native ? C.hook : C.templateHint}</p>
+            <div>
+              <strong>{C.rendered}</strong>
+              <pre className={styles.preview}>{rendered}</pre>
+            </div>
+            {(paths.length > 0 || typeof reference === 'string') && (
+              <>
+                {typeof reference === 'string' && <p role="alert">{C.referenceError(reference)}</p>}
+                <div className={styles.files}>
+                  {paths.length > 0 && (
+                    <small>
+                      {C.references} · {paths.map((p) => '@' + p).join(' · ')}
+                    </small>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={send.isPending}
+                    onClick={() => {
+                      send.reset();
+                      if (typeof reference === 'string') pick({ ...choice, template: true });
+                      pickFile();
+                    }}
+                  >
+                    {typeof reference === 'string' ? C.templateAttachment : C.addFile}
+                  </Button>
+                  {submission.attachmentIds.length > 0 && <small>{C.attached(submission.attachmentIds.length)}</small>}
+                </div>
+              </>
+            )}
+            {shell.length > 0 && (
+              <>
+                <strong>{C.shell}</strong>
+                <pre className={styles.preview}>{shell.map((part) => part.script).join('\n')}</pre>
+                {mode === PermissionMode.Full && <p>{C.full}</p>}
+              </>
+            )}
+            {blocked && <p role="alert">{C.blocked}</p>}
+            {submission.attachmentsBlocked && <p role="status">{ATTACHMENTS_COPY.notReady}</p>}
+            {c?.busy && <p role="alert">{C.busy}</p>}
+            {send.error && typeof reference !== 'string' && <SendError error={send.error} conversation={c} />}
+          </div>
         </Dialog>
       </>
     ),

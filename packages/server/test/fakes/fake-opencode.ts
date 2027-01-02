@@ -712,6 +712,9 @@ export function createFakeOpencode(clock = systemClock) {
       const first = (await fake.listModels(directory)).available[0];
       return first && first.providerId + '/' + first.modelId;
     },
+    async nativeCommands(): ReturnType<OpencodeClient['nativeCommands']> {
+      return [];
+    },
     async nativeSkills() {
       return [];
     },

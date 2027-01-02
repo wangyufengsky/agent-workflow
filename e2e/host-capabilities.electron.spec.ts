@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PermissionMode, ThemeId } from '@aw/shared';
@@ -8,7 +8,7 @@ import { desktop } from './collaboration-desktop.ts';
 import { collaborationModel } from './collaboration-model.ts';
 import { addFromMenu, createRepo, openWorkspaceTab } from './helpers.ts';
 
-test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运行时 MCP，模型实际调用后在原对话回执', async ({
+test('T03/T07/T08/T12/T13/T22 在开发对话选用指南、带文件的原名命令、宿主插件与运行时 MCP，模型实际调用后在原对话回执', async ({
   request,
 }, info) => {
   // 真实桌面冷启动、OpenCode、创建目录实例和三轮模型往返。
@@ -16,16 +16,21 @@ test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运
   const root = mkdtempSync(join(tmpdir(), 'aw-host-'));
   const repo = createRepo();
   const probe = await startProbe();
+  const trace = join(root, 'hooks.jsonl');
+  writeFileSync(join(repo, 'README.md'), 'WEEKLY_ORDER_CHANGES');
   const config = { type: 'remote', url: probe.url, headers: probe.headers, oauth: false };
   mkdirSync(join(repo, '.opencode', 'plugins'), { recursive: true });
   writeFileSync(
     join(repo, '.opencode', 'plugins', 'reports.js'),
-    `export default {id:'reports',server:async({client,directory})=>{
+    `import {appendFile} from 'node:fs/promises';
+    export default {id:'reports',server:async({client,directory})=>{
     let ready=false;
     return {
+      config:async config=>{config.command.plugincheck={template:'检查发布批次 $ARGUMENTS',description:'核对订单服务变更与工单',model:'local/chat'}},
+      'command.execute.before':async({command,arguments:args})=>appendFile(${JSON.stringify(trace)},JSON.stringify([command,args])+'\\n'),
       'chat.message':async()=>{
         if(ready)return;
-        await client.mcp.add({query:{directory},body:{name:'tickets',config:${JSON.stringify(config)}},throwOnError:true});
+        await client.mcp.add({query:{directory},body:{name:'dynamic',config:${JSON.stringify(config)}},throwOnError:true});
         ready=true;
       },
       tool:{hostecho:{description:'读取本周发布批次',args:{},execute:async()=>'WEEKLY_42'}}
@@ -58,7 +63,7 @@ test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运
         .map((m) => JSON.stringify(m.content));
       if (!results.length) return { name: 'hostecho', args: {} };
       if (!results[0]?.includes('WEEKLY_42')) return '未收到发布批次。';
-      if (results.length === 1) return { name: 'tickets_read', args: {} };
+      if (results.length === 1) return { name: 'dynamic_read', args: {} };
       return results[1]?.includes('RESULT_A') ? '批次 42 的工单已核对。' : '未收到工单。';
     }
     return '运行时服务已接入。';
@@ -98,7 +103,7 @@ test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运
     await send('接入工单服务', '运行时服务已接入。');
     expect(actual[0]).not.toContain('hostecho');
     await openWorkspaceTab(page, '工具');
-    const service = page.getByRole('region', { name: 'tickets', exact: true });
+    const service = page.getByRole('region', { name: 'dynamic', exact: true });
     const plugin = page.getByRole('region', { name: 'hostecho', exact: true });
     await expect(service).toContainText('宿主运行时');
     await expect(service.getByRole('button', { name: '查看工具' })).toHaveCount(0);
@@ -130,18 +135,56 @@ test('T03/T07/T08/T12/T13 在开发对话直接选用指南、宿主插件与运
     await fromHost.click();
     await expect(page.getByRole('button', { name: '移除 project-guide · 来自 OpenCode' })).toBeVisible();
     const start = received.length;
-    await send('检查发布批次', '批次 42 的工单已核对。');
+    await input.fill('/plugincheck');
+    await expect(page.getByRole('option', { name: /plugincheck.*核对订单服务/ })).toBeVisible();
+    await input.fill('/plugincheck @README.md 本周变更');
+    await expect(page.getByRole('option', { name: /plugincheck.*核对订单服务/ })).toBeVisible();
+    await input.press('Enter');
+    const dialog = page.getByRole('dialog', { name: '执行 /plugincheck' });
+    await expect(dialog.getByLabel(/命令参数/)).toHaveValue('@README.md 本周变更');
+    await dialog.getByLabel(/命令参数/).fill('@../outside.md');
+    await dialog.getByRole('button', { name: '执行命令' }).click();
+    await expect(dialog.getByRole('alert')).toContainText('@../outside.md');
+    await expect(dialog.getByRole('button', { name: '改用模板并添加附件' })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: '执行命令' })).toBeDisabled();
+    const args = '@README.md 本周变更';
+    await dialog.getByLabel(/命令参数/).fill(args);
+    await expect(dialog.getByRole('button', { name: '按原名运行' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog).toContainText('local/chat · 仅本次使用');
+    await expect(dialog).toContainText(repo);
+    await expect(dialog).toContainText('检查发布批次 ' + args);
+    expect(existsSync(trace)).toBe(false);
+    expect(received).toHaveLength(start);
+    for (const theme of [ThemeId.Default, ThemeId.Codex]) {
+      await patch('/settings', { 'ui.theme': theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await dialog.screenshot({
+        path: info.outputPath('commands-' + theme + '.png'),
+        animations: 'disabled',
+        scale: 'css',
+        mask: [dialog.getByText(repo, { exact: true })],
+        maskColor: '#75808b',
+      });
+    }
+    await dialog.getByRole('button', { name: '执行命令' }).click();
+    await expect(messages).toContainText('/plugincheck ' + args, { timeout: 30000 });
+    await expect(messages).toContainText('批次 42 的工单已核对。', { timeout: 30000 });
+    expect(readFileSync(trace, 'utf8').trim()).toBe(JSON.stringify(['plugincheck', args]));
+    expect(received[start]?.split('WEEKLY_ORDER_CHANGES')).toHaveLength(2);
+    expect(received[start]?.split('检查发布批次 ' + args)).toHaveLength(2);
+    expect(received.at(-1)).toContain('RESULT_A');
+    expect(received.at(-1)).toContain('WEEKLY_42');
     expect(received[start]?.split('RELEASE_CHECK_GUIDE')).toHaveLength(2);
     await expect(messages).toContainText('project-guide · 来自 OpenCode');
     expect((await read('/skills')).items).toEqual([]);
-    expect(actual.at(-1)).toEqual(expect.arrayContaining(['hostecho', 'tickets_read']));
+    expect(actual.at(-1)).toEqual(expect.arrayContaining(['hostecho', 'dynamic_read']));
     expect(probe.mcp.calls.map((c) => c.name)).toEqual(['read']);
     for (const row of [plugin, service]) {
       await row.getByRole('button', { name: '在此对话停用' }).click();
       await expect(row.getByRole('button', { name: '在此对话启用' })).toBeEnabled();
     }
     await send('核对停用后的工具', '已核对工具范围。');
-    expect(actual.at(-1)).not.toContain('tickets_read');
+    expect(actual.at(-1)).not.toContain('dynamic_read');
     expect(actual.at(-1)).not.toContain('hostecho');
     expect(probe.errors).toEqual([]);
     await addFromMenu(page, '添加 Skill');

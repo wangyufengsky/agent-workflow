@@ -2,7 +2,7 @@
 
 [总设计](README.md) · [工具与权限](tools.md) · [Skill 与命令](skills-commands.md)
 
-**进度**　PR 1、PR 2 已实现。T01–T15、T21 的代码证据见下文。PR 3 待实施。
+**进度**　PR 1、PR 2、PR 3 均已实现。T01–T22 的代码证据见各节末尾。
 
 ## 1. 交付顺序
 
@@ -68,6 +68,12 @@
 | T20 | 排队时修改定义、接收后断线，再运行工作流开始与结束命令 | 失效有提示，命令和脚本不重放。原工作流执行时点与次数不变 |
 | T21 | 在每个 PR 中回归宿主不可用、独立托管、局部加载失败 | 已有静态授权、个人库、本地模板和普通对话保持可用。失败项可刷新，日志无敏感配置 |
 | T22 | 按总设计的发版示例，在同一条消息选 Skill、带文件的原命令和已启用工具 | 模型收到正确的指南、工作区文件和可用工具。钩子触发一次，实际工单结果出现在原对话 |
+
+### PR 3 验收证据
+
+- [真实服务](../../packages/server/src/modules/assistant/assistant.host-commands.oc.test.ts)在独立托管和复用服务各运行五项。T16–T17 对照原始钩子、用户消息、模型请求和图片。T18 用工作区标记、产物文件和外部链接验证引用范围，记录脚本写入次数。T19 检查原生消息中的 Build 角色、模型、工具、下一轮自动选模与角色限制。T20 在排队时更新命令，在模型接收后重启服务，分别核对原名和模板没有重放，下一轮使用原会话与原模型。
+- [参数与引用](../../packages/shared/src/contracts/api/assistant-commands.test.ts)固定实测分隔和参数替换顺序。[集成测试](../../packages/server/src/modules/assistant/assistant.host-commands.int.test.ts)核对重名定义、完整访问的目录边界、未信任项目、局部失效、旧模板和日志。T20 的工作流原名、时点和次数继续由[原生权限套件](../../packages/server/src/modules/opencode/opencode.permissions.oc.test.ts)验证。
+- [浏览器](../../e2e/host-capabilities.browser.spec.ts)核对 T16、T18、T19、T21 的来源、预览、重查和草稿，[首尾命令设置](../../e2e/settings-session-commands.browser.spec.ts)核对适用节点和现有设置的保存。T22 的[真实桌面](../../e2e/host-capabilities.electron.spec.ts)选用 `project-guide`，整行粘贴后在预览中尝试目录外引用并确认被拒，改回原参数执行 `/plugincheck @README.md 本周变更`。核对文件正文、技能、一次原名钩子、两项可用工具、`hostecho` 与 `dynamic_read` 的实际结果和原对话回执。
 
 ## 3. 提交与验证
 

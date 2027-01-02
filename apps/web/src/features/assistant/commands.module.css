@@ -1,3 +1,35 @@
+.form {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.form label {
+  display: grid;
+  gap: 5px;
+}
+.form fieldset {
+  justify-self: start;
+  flex-wrap: wrap;
+}
+.form small {
+  color: var(--muted);
+}
+.directory,
+.files {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.directory small:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+.files {
+  justify-content: space-between;
+}
 .preview {
   max-height: 25vh;
   overflow: auto;
