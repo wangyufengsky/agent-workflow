@@ -7,7 +7,7 @@
 [简体中文](README.md) · **English**
 
 [![Release](https://img.shields.io/github/v/release/wangyufengsky/agent-workflow?label=download)](https://github.com/wangyufengsky/agent-workflow/releases/latest)
-![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Linux%20x64%20%2F%20arm64-informational)
+![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Linux%20x64%20%2F%20arm64%20%7C%20Windows%20x64-informational)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 [Download](https://github.com/wangyufengsky/agent-workflow/releases/latest) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Development](#development)

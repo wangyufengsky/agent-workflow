@@ -114,8 +114,7 @@ function TerminalWorkspace({ conversation: c }: Props) {
 }
 
 function Terminal({ conversation: c, list }: { list: ReturnType<typeof useTerminals> } & Props) {
-  const reserved = useWorkbench(c.id).refs?.length ?? 0;
-  const files = useAttachmentDraft(reserved, c.id);
+  const files = useAttachmentDraft(0, c.id);
   const [draft, setDraft] = useTextDraft(`assistant:${c.id}`);
   return (
     <TerminalPanel
@@ -126,8 +125,7 @@ function Terminal({ conversation: c, list }: { list: ReturnType<typeof useTermin
         useUiStore.getState().focusHomeInput();
       }}
       onAttach={(file) => {
-        if (files.items.length + reserved >= ATTACHMENTS_PER_INPUT_MAX)
-          toast(ATTACHMENTS_COPY.tooMany, StatusTone.Danger);
+        if (files.items.length >= ATTACHMENTS_PER_INPUT_MAX) toast(ATTACHMENTS_COPY.tooMany, StatusTone.Danger);
         else files.addFiles([file]);
         useUiStore.getState().focusHomeInput();
       }}

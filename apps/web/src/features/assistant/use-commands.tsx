@@ -7,16 +7,19 @@ import {
   ErrorCode,
   listAssistantCommandsOp,
   PermissionMode,
+  Platform,
   renderCommand,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type RefObject, useState } from 'react';
 import { ApiError, callOperation } from '../../api/client.ts';
+import { UI_PLATFORM } from '../../app/platform.ts';
 import { Button } from '../../components/button.tsx';
 import { Dialog } from '../../components/dialog.tsx';
 import { ATTACHMENTS_COPY } from '../../copy/attachments.ts';
 import { COMMAND_COPY as C } from '../../copy/commands.ts';
 import { useSlashSkills } from '../skills/assistant-skill-picker.tsx';
+import { useUpdateConversation } from './assistant.queries.ts';
 import styles from './commands.module.css';
 import { SendError } from './conversation-fork.tsx';
 import { type ComposerSubmission, useAsk, useDraftPermission, useDraftPreference } from './use-ask.ts';
@@ -36,6 +39,7 @@ export function useCommands(
   onAction: (action: CommandAction) => void,
   submission: ComposerSubmission,
   pickFile: () => void,
+  onEnterDevelopment?: () => void,
 ) {
   const [choice, pick] = useState<{
     command: CommandDefinition;
@@ -44,6 +48,7 @@ export function useCommands(
     owner: string | undefined;
   }>();
   const send = useAsk(c, projectId, enabled);
+  const switchAgent = useUpdateConversation();
   const [preference] = useDraftPreference(projectId);
   const [permission] = useDraftPermission(projectId);
   const custom = useQuery({
@@ -51,6 +56,7 @@ export function useCommands(
       'assistant',
       'commands',
       c?.id,
+      projectId,
       c?.workspace?.id,
       c?.workspace?.trusted,
       c?.workspace?.status,
@@ -58,8 +64,8 @@ export function useCommands(
       c?.modelPreference?.model,
     ],
     enabled: enabled && text.trimStart().startsWith('/'),
-    staleTime: 0,
-    queryFn: () => callOperation(listAssistantCommandsOp, c ? { id: c.id } : {}),
+    staleTime: 15_000,
+    queryFn: () => callOperation(listAssistantCommandsOp, c ? { id: c.id } : projectId ? { projectId } : {}),
   });
   const items = [
     ...actions.map((name) => ({
@@ -81,9 +87,35 @@ export function useCommands(
         .filter(Boolean)
         .join(' · '),
       group: C[cmd.source],
-      run(remaining: string) {
+      run(remaining: string, quick = false) {
+        const args = remaining.trimStart();
         send.reset();
-        pick({ command: cmd, args: remaining.trimStart(), owner: c?.id });
+        if (quick) {
+          const rendered = renderCommand(cmd.template, args);
+          const readonly = c?.agent?.role === DevelopmentRole.Plan || c?.agent?.role === DevelopmentRole.Readonly;
+          const safeQuick =
+            commandShell(rendered).length === 0 &&
+            !cmd.changesRole &&
+            !cmd.modelUnavailable &&
+            !cmd.model &&
+            !readonly &&
+            commandReferences(rendered).every((path) => /^\w+$/u.test(path)) &&
+            rendered.trim().length > 0 &&
+            !c?.busy &&
+            !submission.attachmentsBlocked;
+          if (safeQuick) {
+            send.ask(('/' + cmd.name + ' ' + args).trim(), {
+              ...submission,
+              command: { id: cmd.id, arguments: args, mode: cmd.native ? 'native' : 'template' },
+              onAccepted: (newId) => {
+                submission.onAccepted(newId);
+                input.current?.focus();
+              },
+            });
+            return true;
+          }
+        }
+        pick({ command: cmd, args, owner: c?.id });
         return false;
       },
     })),
@@ -108,7 +140,16 @@ export function useCommands(
     },
     c,
   );
-  if (!choice || choice.owner !== c?.id) return slash;
+  if (!choice || choice.owner !== c?.id)
+    return {
+      ...slash,
+      panel: (
+        <>
+          {slash.panel}
+          {send.error && <SendError error={send.error} conversation={c} />}
+        </>
+      ),
+    };
   const { command, args } = choice;
   const rendered = renderCommand(command.template, args);
   const shell = commandShell(rendered);
@@ -130,6 +171,12 @@ export function useCommands(
           : undefined;
   const canRun = command.native && !reason;
   const native = canRun && !choice.template;
+  const disabled =
+    blocked ||
+    (native && typeof reference === 'string') ||
+    !!c?.busy ||
+    submission.attachmentsBlocked ||
+    !rendered.trim();
   const current =
     (c ? (c.modelPreference?.model ?? c.agent?.modelPreference?.model) : preference?.model) ??
     custom.data?.model ??
@@ -140,6 +187,13 @@ export function useCommands(
   const close = () => {
     pick(undefined);
     input.current?.focus();
+  };
+  const switchToBuild = () => {
+    if (c?.workspace && !c.delegationParentId) switchAgent.mutate({ id: c.id, agentId: DevelopmentRole.Build });
+  };
+  const enterDevelopment = () => {
+    close();
+    onEnterDevelopment?.();
   };
   function run() {
     send.ask(('/' + command.name + ' ' + args).trim(), {
@@ -176,18 +230,7 @@ export function useCommands(
               <Button disabled={send.isPending} onClick={close}>
                 {C.cancel}
               </Button>
-              <Button
-                variant="primary"
-                pending={send.isPending}
-                disabled={
-                  blocked ||
-                  (native && typeof reference === 'string') ||
-                  c?.busy ||
-                  submission.attachmentsBlocked ||
-                  !rendered.trim()
-                }
-                onClick={run}
-              >
+              <Button variant="primary" pending={send.isPending} disabled={disabled} onClick={run}>
                 {confirm ? C.approve : C.run}
               </Button>
             </>
@@ -209,6 +252,13 @@ export function useCommands(
                 onChange={(e) => {
                   send.reset();
                   pick({ ...choice, args: e.target.value });
+                }}
+                onKeyDown={(e) => {
+                  const mod = UI_PLATFORM === Platform.Darwin ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+                  if (e.key === 'Enter' && mod && !e.shiftKey && !e.altKey && !disabled && !send.isPending) {
+                    e.preventDefault();
+                    run();
+                  }
                 }}
               />
             </label>
@@ -284,7 +334,29 @@ export function useCommands(
                 {mode === PermissionMode.Full && <p>{C.full}</p>}
               </>
             )}
-            {blocked && <p role="alert">{C.blocked}</p>}
+            {blocked && (
+              <div className={styles.files}>
+                <p role="alert">{C.blocked}</p>
+                {c?.workspace && !c.delegationParentId ? (
+                  <Button size="sm" pending={switchAgent.isPending} disabled={send.isPending} onClick={switchToBuild}>
+                    {C.switchToBuild}
+                  </Button>
+                ) : (
+                  onEnterDevelopment && (
+                    <Button size="sm" disabled={send.isPending} onClick={enterDevelopment}>
+                      {C.enterDevelopment}
+                    </Button>
+                  )
+                )}
+              </div>
+            )}
+            {!c?.workspace && shell.length > 0 && !blocked && onEnterDevelopment && (
+              <div className={styles.files}>
+                <Button size="sm" disabled={send.isPending} onClick={enterDevelopment}>
+                  {C.enterDevelopment}
+                </Button>
+              </div>
+            )}
             {submission.attachmentsBlocked && <p role="status">{ATTACHMENTS_COPY.notReady}</p>}
             {c?.busy && <p role="alert">{C.busy}</p>}
             {send.error && typeof reference !== 'string' && <SendError error={send.error} conversation={c} />}

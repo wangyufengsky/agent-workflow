@@ -1,8 +1,8 @@
 import {
   type AssistantConversationDTO,
   ATTACHMENT_BYTES_MAX,
-  ATTACHMENTS_PER_INPUT_MAX,
   ErrorCode,
+  WORKSPACE_REFERENCES_MAX,
   type WorkspaceFile,
 } from '@aw/shared';
 import { useQuery } from '@tanstack/react-query';
@@ -14,7 +14,6 @@ import { ASSISTANT_COPY } from '../../copy/assistant.ts';
 import { DEV_COPY as C } from '../../copy/assistant-workbench.ts';
 import { COMMON_COPY } from '../../copy/common.ts';
 import { useUiStore } from '../../state/ui.store.ts';
-import { useAttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import { projectsQuery } from '../projects/projects.queries.ts';
 import { assistantFilesQuery, assistantFileUrl } from './assistant.queries.ts';
 import { isMarkdownFile } from './code-highlight.ts';
@@ -46,7 +45,7 @@ function Code({
   file,
 }: { workspaceId?: string | undefined; path: string; file: Extract<WorkspaceFile, { kind: 'text' }> } & Props) {
   const refs = useWorkbench(c.id).refs ?? [];
-  const full = useAttachmentDraft(refs.length, c.id).items.length + refs.length >= ATTACHMENTS_PER_INPUT_MAX;
+  const full = refs.length >= WORKSPACE_REFERENCES_MAX;
   return (
     <SourceText
       id={c.id}

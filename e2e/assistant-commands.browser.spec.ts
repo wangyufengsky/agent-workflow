@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { test } from './assistant-fixtures.ts';
 import { API_BASE, AUTH } from './env.ts';
-import { createProject } from './helpers.ts';
+import { createProject, queueAssistantTurn } from './helpers.ts';
 
 test('斜线命令按来源选择，终端不自动发言，确认脚本后才在项目执行', async ({ page, request }) => {
   const project = await createProject(request, null);
@@ -151,4 +151,46 @@ test('直达已删除会话时，列表失败可重试，确认删除后只能�
   await expect(page).toHaveURL('/?assistant=true');
   await input.fill('明确新建的草稿');
   await expect(input).toHaveValue('明确新建的草稿');
+});
+
+test('已信任项目草稿态可见本地命令，Mod+Enter 直发兼容命令，Plan 下可一键切换到 Build', async ({ page, request }) => {
+  const project = await createProject(request, null);
+  const root = join(project.repoPath, '.opencode', 'commands');
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, 'quickcmd.md'), '---\ndescription: 快速摘要\n---\n总结 $ARGUMENTS');
+  await writeFile(join(root, 'scriptcmd.md'), '---\ndescription: 带脚本命令\n---\n检查 !`printf ok`');
+  const trusted = await request.put(`${API_BASE}/assistant/development/trust`, {
+    headers: AUTH,
+    data: { projectId: project.id, trusted: true },
+  });
+  expect(trusted.ok()).toBe(true);
+
+  await queueAssistantTurn(request, [{ type: 'text', text: '已收到快速命令' }]);
+  await page.goto(`/?assistant=true&assistantProjectId=${project.id}`);
+  const input = page.getByLabel('告诉助手，或开始任务', { exact: true });
+  await input.fill('/quickcmd');
+  await expect(page.getByRole('option', { name: /快速摘要/ })).toBeVisible();
+  await input.press('ControlOrMeta+Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('home-messages')).toContainText('已收到快速命令');
+
+  const created = await request.post(`${API_BASE}/assistant/development/conversations`, {
+    headers: AUTH,
+    data: { projectId: project.id, kind: 'direct', agentId: 'plan', permissionMode: 'ask' },
+  });
+  expect(created.ok()).toBe(true);
+  const { id }: { id: string } = await created.json();
+  try {
+    await page.goto(`/?conversation=${id}`);
+    await input.fill('/scriptcmd');
+    await expect(page.getByRole('option', { name: /带脚本命令/ })).toBeVisible();
+    await input.press('Enter');
+    const dialog = page.getByRole('dialog', { name: '执行 /scriptcmd' });
+    await expect(dialog.getByText(/Build 角色/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '允许脚本并执行' })).toBeDisabled();
+    await dialog.getByRole('button', { name: '切换到 Build' }).click();
+    await expect(dialog.getByRole('button', { name: '允许脚本并执行' })).toBeEnabled();
+  } finally {
+    await request.delete(`${API_BASE}/assistant/conversations/${id}`, { headers: AUTH });
+  }
 });
