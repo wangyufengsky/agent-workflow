@@ -903,6 +903,7 @@ class AppError extends Error {
 | `SSH_AUTHENTICATION_FAILED` | 403 | 核对账号、密码、私钥路径及口令 |
 | `SSH_AGENT_UNAVAILABLE` | 409 | 加载密钥、刷新或换认证方式 |
 | `SSH_CONNECTION_FAILED` | 502 | 核对服务器地址和网络 |
+| `SSH_JUMP_INVALID` | 409 | 跳板机配置无效、存在环路/超跳数（`SSH_JUMP_MAX_HOPS = 4`）、仍被引用或跳板机尚未核实身份与凭据 |
 | `SSH_DISCONNECTED` | 409 | 重新连接 |
 | `SSH_TERMINAL_FAILED` | 409 | 检查服务器能否分配交互终端 |
 | `SSH_SFTP_UNAVAILABLE` | 409 | SFTP 不可用，可独立使用终端 |

@@ -50,3 +50,58 @@ test('命令面板与左栏共用服务器页，配置可独立于对话增删�
     for (const id of ids) await request.delete(`${API_BASE}/ssh/servers/${id}`, { headers: AUTH });
   }
 });
+
+test('服务器页支持从 SSH 配置导入并配置跳板机', async ({ page, request }) => {
+  await page.route(`${API_BASE}/ssh/config-candidates`, (route) =>
+    route.fulfill({
+      json: {
+        configPath: '/home/dev/.ssh/config',
+        exists: true,
+        items: [
+          {
+            alias: 'jump-box',
+            host: 'jump.example.com',
+            port: 22,
+            username: 'ops',
+            authKind: 'password',
+            keyPath: '',
+            proxyJump: null,
+            alreadySaved: false,
+            unsupportedReason: null,
+          },
+          {
+            alias: 'internal-app',
+            host: '10.1.0.5',
+            port: 22,
+            username: 'app',
+            authKind: 'password',
+            keyPath: '',
+            proxyJump: 'jump-box',
+            alreadySaved: false,
+            unsupportedReason: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route(`${API_BASE}/ssh/config-import`, (route) =>
+    route.fulfill({
+      status: 201,
+      json: { items: [] },
+    }),
+  );
+  await page.goto('/servers');
+  await page.getByRole('button', { name: '从 SSH 配置导入', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '从本机 SSH 配置导入' });
+  await dialog.getByLabel(/internal-app/).check();
+  await expect(dialog.getByRole('checkbox', { name: /^jump-box/ })).toBeChecked();
+  await expect(dialog.getByRole('button', { name: '导入所选（2）' })).toBeEnabled();
+  await dialog.getByRole('button', { name: '导入所选（2）' }).click();
+  await expect(dialog).toHaveCount(0);
+  // 顺便核对手动添加对话框中的跳板机选项存在。
+  await page.getByRole('button', { name: '添加服务器', exact: true }).click();
+  await expect(page.getByRole('dialog').getByLabel('跳板机')).toBeVisible();
+  await page.unroute(`${API_BASE}/ssh/config-candidates`);
+  await page.unroute(`${API_BASE}/ssh/config-import`);
+  expect(request).toBeDefined();
+});

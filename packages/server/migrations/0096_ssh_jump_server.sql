@@ -1,0 +1,1 @@
+ALTER TABLE `ssh_servers` ADD `jump_server_id` text;

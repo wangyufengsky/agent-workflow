@@ -29,7 +29,7 @@ export function sshRepo(db: Db) {
       credentialId: string | null,
       hostKey: SshHostKey | null,
     ) {
-      const row = { ...config, credentialId, hostKey, updatedAt };
+      const row = { ...config, jumpServerId: config.jumpServerId ?? null, credentialId, hostKey, updatedAt };
       db.insert(servers)
         .values({ ...row, id, createdAt })
         .onConflictDoUpdate({ target: servers.id, set: row })

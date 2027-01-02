@@ -4,8 +4,10 @@ import {
   type ConnectSshServer,
   CredentialKind,
   ErrorCode,
+  type ImportSshConfig,
   type SaveSshServer,
   ServerEventType,
+  SSH_JUMP_MAX_HOPS,
   SshAuthKind,
   type SshConfig,
   SshDisconnect,
@@ -13,15 +15,25 @@ import {
   type SshServerDTO,
   type TestSshServer,
 } from '@aw/shared';
+import type { Client } from 'ssh2';
 import type { Clock } from '../../core/clock.ts';
 import type { Db } from '../../core/db/database.ts';
 import type { UnitOfWork } from '../../core/db/unit-of-work.ts';
 import { host } from '../../core/platform.ts';
 import type { CredentialsService } from '../credentials/index.ts';
-import { agentAvailable, checkSftp, disconnected, login, openPty, type SshConnection } from './ssh.client.ts';
+import {
+  agentAvailable,
+  checkSftp,
+  disconnected,
+  forwardTunnel,
+  login,
+  openPty,
+  type SshConnection,
+} from './ssh.client.ts';
 import { sshConversations } from './ssh.conversations.ts';
 import { personalFiles, type SshFileAccess } from './ssh.files.ts';
 import { matchesHost } from './ssh.host.ts';
+import { discoverOpenSshConfig } from './ssh.openssh-config.ts';
 import { type StoredServer, sshRepo } from './ssh.repo.ts';
 import { createSshTerminals } from './ssh.terminals.ts';
 
@@ -39,9 +51,13 @@ function sameIdentity(a: StoredServer, b: Omit<SshConfig, 'projectIds'>) {
     a.port === b.port &&
     a.username === b.username &&
     a.authKind === b.authKind &&
-    a.keyPath === b.keyPath
+    a.keyPath === b.keyPath &&
+    (a.jumpServerId ?? null) === (b.jumpServerId ?? null)
   );
 }
+const closeClients = (clients: readonly Client[]) => {
+  for (const client of clients) client.end();
+};
 export function createSshService({ db, clock, credentials, unit, env, files }: SshDeps) {
   const repo = sshRepo(db);
   const connections = new Map<string, SshConnection>();
@@ -84,6 +100,7 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
       current.active = false;
       terminals.disconnect(id);
       current.client.end();
+      if (current.jumpClients) closeClients(current.jumpClients);
     }
     changed(id);
   }
@@ -115,9 +132,44 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
       if (previous && next !== previous) credentials.remove(previous, db);
     });
   }
+  function resolveJumpChain(jumpServerId: string | null | undefined, selfId?: string): StoredServer[] {
+    if (!jumpServerId) return [];
+    const byId = new Map(repo.list().map((s) => [s.id, s]));
+    const visited = new Set<string>(selfId ? [selfId] : []);
+    const reversed: StoredServer[] = [];
+    let currentId: string | null = jumpServerId;
+    while (currentId) {
+      if (visited.has(currentId)) {
+        throw new AppError(ErrorCode.SshJumpInvalid, 'SSH jump server configuration contains a cycle', {
+          jumpServerId: currentId,
+        });
+      }
+      const hop = byId.get(currentId);
+      if (!hop) {
+        throw new AppError(ErrorCode.SshJumpInvalid, 'Referenced SSH jump server was not found', {
+          jumpServerId: currentId,
+        });
+      }
+      visited.add(currentId);
+      reversed.push(hop);
+      if (reversed.length > SSH_JUMP_MAX_HOPS) {
+        throw new AppError(ErrorCode.SshJumpInvalid, 'SSH jump chain exceeds maximum hops', {
+          maxHops: SSH_JUMP_MAX_HOPS,
+        });
+      }
+      currentId = hop.jumpServerId;
+    }
+    return reversed.reverse();
+  }
+
   async function save({ id: existing, config, secret, forgetSaved }: SaveSshServer) {
     const id = existing ?? randomUUID();
-    const values = { ...config, keyPath: config.authKind === SshAuthKind.PrivateKey ? config.keyPath : '' };
+    resolveJumpChain(config.jumpServerId, existing);
+    const values = {
+      ...config,
+      jumpServerId: config.jumpServerId ?? null,
+      keyPath: config.authKind === SshAuthKind.PrivateKey ? config.keyPath : '',
+    };
     const prepared =
       secret && config.authKind !== SshAuthKind.Agent
         ? await credentials.prepare(CredentialKind.SshSecret, secret)
@@ -138,13 +190,49 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
     secret?: string,
     trustedHost?: SshHostKey,
   ) {
+    const hops = resolveJumpChain(config.jumpServerId, previous?.id);
     const stored = previous && sameIdentity(previous, config) ? previous : undefined;
     const value = secret ?? (stored?.credentialId ? await credentials.reveal(stored.credentialId) : undefined);
-    return login(config, value, socket(), trustedHost ?? stored?.hostKey ?? null, host.homeDir(env));
+    const agentSocket = socket();
+    const home = host.homeDir(env);
+    const jumpClients: Client[] = [];
+    try {
+      let stream: Awaited<ReturnType<typeof forwardTunnel>> | undefined;
+      for (const hop of hops) {
+        const hopSecret = hop.credentialId ? await credentials.reveal(hop.credentialId) : undefined;
+        try {
+          const hopLogin = await login({ ...hop, projectIds: [] }, hopSecret, agentSocket, hop.hostKey, home, stream);
+          jumpClients.push(hopLogin.client);
+          stream = undefined;
+        } catch (error) {
+          if (
+            error instanceof AppError &&
+            (error.code === ErrorCode.SshHostUnverified || error.code === ErrorCode.SshAuthenticationFailed)
+          ) {
+            throw new AppError(ErrorCode.SshJumpInvalid, 'Jump server requires verification or saved credentials', {
+              jumpServerId: hop.id,
+              jumpName: hop.name,
+              cause: error.code,
+            });
+          }
+          throw error;
+        }
+        const nextHop = hops[jumpClients.length];
+        const nextHost = nextHop ? nextHop.host : config.host;
+        const nextPort = nextHop ? nextHop.port : config.port;
+        const lastClient = jumpClients.at(-1);
+        if (lastClient) stream = await forwardTunnel(lastClient, nextHost, nextPort);
+      }
+      const target = await login(config, value, agentSocket, trustedHost ?? stored?.hostKey ?? null, home, stream);
+      return { ...target, jumpClients };
+    } catch (error) {
+      closeClients(jumpClients);
+      throw error;
+    }
   }
   async function test({ config, id, secret, trustedHost }: TestSshServer) {
     const previous = id ? repo.get(id) : undefined;
-    const { client, hostKey } = await authenticate(config, previous, secret, trustedHost);
+    const { client, hostKey, jumpClients } = await authenticate(config, previous, secret, trustedHost);
     try {
       const shell = await openPty(client, '').then(
         (channel) => {
@@ -156,6 +244,7 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
       return { shell, sftp: (await checkSftp(client)).sftp, hostKey };
     } finally {
       client.end();
+      closeClients(jumpClients);
     }
   }
 
@@ -191,12 +280,14 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
   ) {
     const { id } = previous;
     const config = { ...previous, projectIds: repo.projects(id) };
-    const { client, hostKey } = await authenticate(config, previous, secret, trustedHost);
-    const current: SshConnection = { client, id: attempt, active: true, sftp: false, safeReplace: null };
-    client.once('close', () => {
+    const { client, hostKey, jumpClients } = await authenticate(config, previous, secret, trustedHost);
+    const current: SshConnection = { client, id: attempt, active: true, sftp: false, safeReplace: null, jumpClients };
+    const onLost = () => {
       current.active = false;
       if (connections.get(id) === current) disconnect(id, SshDisconnect.Lost);
-    });
+    };
+    client.once('close', onLost);
+    for (const jump of jumpClients) jump.once('close', onLost);
     try {
       Object.assign(current, await checkSftp(client));
       const prepared =
@@ -222,14 +313,114 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
       return describe(repo.get(id));
     } catch (error) {
       client.end();
+      closeClients(jumpClients);
       throw error;
     }
+  }
+
+  async function discoverConfig() {
+    const savedKeys = new Set(repo.list().map((s) => `${s.username}@${s.host}:${s.port}`));
+    return discoverOpenSshConfig(host.homeDir(env), env, savedKeys, await agentAvailable(socket()));
+  }
+
+  async function importConfig({ aliases, environment, projectIds }: ImportSshConfig) {
+    const discovery = await discoverConfig();
+    const byAlias = new Map(discovery.items.map((item) => [item.alias, item]));
+    const selected = new Set(aliases);
+    for (const alias of aliases) {
+      const candidate = byAlias.get(alias);
+      if (!candidate) {
+        throw new AppError(ErrorCode.ValidationFailed, 'SSH config alias not found', { alias });
+      }
+      if (candidate.unsupportedReason) {
+        throw new AppError(ErrorCode.SshJumpInvalid, 'SSH config alias uses unsupported proxy configuration', {
+          alias,
+          reason: candidate.unsupportedReason,
+        });
+      }
+    }
+    const existing = repo.list();
+    const existingByKey = new Map(existing.map((s) => [`${s.username}@${s.host}:${s.port}`, s.id]));
+    const existingByName = new Map(existing.map((s) => [s.name, s.id]));
+    const createdIds = new Map<string, string>();
+    const ordered: string[] = [];
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+
+    const visit = (alias: string) => {
+      if (visited.has(alias)) return;
+      if (visiting.has(alias)) {
+        throw new AppError(ErrorCode.SshJumpInvalid, 'SSH config ProxyJump cycle detected', { alias });
+      }
+      visiting.add(alias);
+      const item = byAlias.get(alias);
+      if (item?.proxyJump && selected.has(item.proxyJump)) visit(item.proxyJump);
+      visiting.delete(alias);
+      visited.add(alias);
+      ordered.push(alias);
+    };
+    for (const alias of selected) visit(alias);
+
+    const savedIds: string[] = [];
+    const now = clock.now();
+    unit.transact(() => {
+      for (const alias of ordered) {
+        const item = byAlias.get(alias);
+        if (!item) continue;
+        const key = `${item.username}@${item.host}:${item.port}`;
+        const existingId = existingByKey.get(key);
+        if (existingId) {
+          createdIds.set(alias, existingId);
+          continue;
+        }
+        const jumpServerId = item.proxyJump
+          ? (createdIds.get(item.proxyJump) ??
+            existingByName.get(item.proxyJump) ??
+            (() => {
+              const jumpCandidate = byAlias.get(item.proxyJump);
+              return jumpCandidate
+                ? existingByKey.get(`${jumpCandidate.username}@${jumpCandidate.host}:${jumpCandidate.port}`)
+                : undefined;
+            })() ??
+            null)
+          : null;
+        const id = randomUUID();
+        repo.save(
+          {
+            name: item.alias,
+            environment,
+            host: item.host,
+            port: item.port,
+            username: item.username,
+            authKind: item.authKind,
+            keyPath: item.keyPath,
+            initialDirectory: '',
+            projectIds,
+            notes: '',
+            jumpServerId,
+          },
+          id,
+          now,
+          now,
+          null,
+          null,
+        );
+        createdIds.set(alias, id);
+        existingByKey.set(key, id);
+        existingByName.set(item.alias, id);
+        savedIds.push(id);
+      }
+    });
+    for (const id of savedIds) changed(id);
+    return { items: savedIds.map((id) => describe(repo.get(id))) };
   }
 
   return {
     async list() {
       return { items: repo.list().map(describe), agentAvailable: await agentAvailable(socket()) };
     },
+    discoverConfig,
+    importConfig,
     save,
     test,
     connect,
@@ -242,6 +433,9 @@ export function createSshService({ db, clock, credentials, unit, env, files }: S
     conversations,
     remove(id: string) {
       const server = repo.get(id);
+      if (repo.list().some((other) => other.jumpServerId === id)) {
+        throw new AppError(ErrorCode.SshJumpInvalid, 'SSH jump server is still referenced by another server', { id });
+      }
       unit.transact(() => {
         repo.remove(id);
         if (server.credentialId) credentials.remove(server.credentialId, db);

@@ -38,6 +38,7 @@ const blank: SshConfig = {
   initialDirectory: '',
   projectIds: [],
   notes: '',
+  jumpServerId: null,
 };
 function challenge(error: unknown, intent: Intent) {
   if (!(error instanceof ApiError) || error.code !== ErrorCode.SshHostUnverified) return;
@@ -83,7 +84,8 @@ export function ConnectionDialog({
     saved.port === config.port &&
     saved.username === config.username &&
     saved.authKind === config.authKind &&
-    saved.keyPath === config.keyPath;
+    saved.keyPath === config.keyPath &&
+    (saved.jumpServerId ?? null) === (config.jumpServerId ?? null);
   const agent = config.authKind === SshAuthKind.Agent;
   const environment = useQuery({ ...environmentQuery, enabled: !agent && (remember || stored) });
   const vault = environment.data?.credentials;
@@ -386,6 +388,35 @@ export function ConnectionDialog({
         )}
         {!loginOnly && (
           <>
+            <label className="field">
+              <span className="label">{C.jumpServer}</span>
+              <select
+                className="select"
+                value={config.jumpServerId ?? ''}
+                onChange={(e) => update({ jumpServerId: e.target.value || null })}
+              >
+                <option value="">{C.noJumpServer}</option>
+                {(servers.data?.items ?? [])
+                  .filter((candidate) => {
+                    if (!server) return true;
+                    if (candidate.id === server.id) return false;
+                    // Hide candidates whose own jump chain leads back to the server being edited.
+                    const seen = new Set<string>([server.id]);
+                    let cursor: string | null = candidate.jumpServerId;
+                    while (cursor) {
+                      if (seen.has(cursor)) return false;
+                      seen.add(cursor);
+                      cursor = servers.data?.items.find((s) => s.id === cursor)?.jumpServerId ?? null;
+                    }
+                    return true;
+                  })
+                  .map((candidate) => (
+                    <option key={candidate.id} value={candidate.id}>
+                      {[candidate.environment, candidate.name].filter(Boolean).join(' · ')} ({C.account(candidate)})
+                    </option>
+                  ))}
+              </select>
+            </label>
             {input('initialDirectory', C.directoryHint)}
             {!!projects.data?.length && (
               <fieldset className={s.projects}>

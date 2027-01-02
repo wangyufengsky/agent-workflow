@@ -15,6 +15,7 @@ export const sshServersTable = sqliteTable('ssh_servers', {
   credentialId: text('credential_id').references(() => credentialsTable.id),
   initialDirectory: text('initial_directory').notNull(),
   notes: text('notes').notNull(),
+  jumpServerId: text('jump_server_id'),
   hostKey: text('host_key', { mode: 'json' }).$type<SshHostKey>(),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),

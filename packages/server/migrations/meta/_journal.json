@@ -673,6 +673,13 @@
       "when": 1798771210906,
       "tag": "0095_assistant_host_selections",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1798889295220,
+      "tag": "0096_ssh_jump_server",
+      "breakpoints": true
     }
   ]
 }

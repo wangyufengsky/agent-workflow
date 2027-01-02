@@ -243,4 +243,18 @@ export const SSH_COPY = {
   savedKey: '已核实的主机公钥',
   details: '连接详情',
   changeNotice: '更改连接身份或凭据会断开现有连接。',
+  jumpServer: '跳板机',
+  noJumpServer: '直连（不使用跳板机）',
+  importConfig: '从 SSH 配置导入',
+  importTitle: '从本机 SSH 配置导入',
+  importButton: (count: number) => `导入所选（${count}）`,
+  importMissing: (path: string) => (path ? `未找到本机 SSH 配置文件：${path}` : '未能确定用户主目录。'),
+  importEmpty: 'SSH 配置中没有可导入的主机条目。',
+  importSaved: '已保存',
+  importJumpHint: (alias: string) => `经由 ${alias}`,
+  importUnsupported: {
+    proxy_command: '暂不支持 ProxyCommand',
+    multi_jump_raw: '暂不支持多级内联 ProxyJump',
+  },
+  importEnvHint: '统一环境标签（可选）',
 } as const;

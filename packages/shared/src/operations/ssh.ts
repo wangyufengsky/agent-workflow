@@ -3,10 +3,12 @@ import { DIFF_FILE_MAX_BYTES } from '../constants/limits.ts';
 import { terminalRefSchema, terminalUpdateSchema } from '../contracts/api/assistant-terminals.ts';
 import {
   connectSshServerSchema,
+  importSshConfigSchema,
   saveSshServerSchema,
   sshAvailableServerSchema,
   sshBrowseSchema,
   sshCapabilitiesSchema,
+  sshConfigDiscoverySchema,
   sshControlSchema,
   sshDownloadSchema,
   sshEditFileSchema,
@@ -51,6 +53,28 @@ export const listSshServersOp = defineOperationContract({
   output: z.object({ items: z.array(sshServerSchema), agentAvailable: z.boolean() }),
   risk: OperationRisk.Read,
   http: { method: 'GET', path: '/ssh/servers' },
+});
+
+export const discoverSshConfigOp = defineOperationContract({
+  ...common,
+  id: 'ssh.discoverConfig',
+  title: 'op.ssh.discoverConfig',
+  description: 'Discover importable hosts from the local OpenSSH config file',
+  input: z.object({}),
+  output: sshConfigDiscoverySchema,
+  risk: OperationRisk.Read,
+  http: { method: 'GET', path: '/ssh/config-candidates' },
+});
+
+export const importSshConfigOp = defineOperationContract({
+  ...common,
+  id: 'ssh.importConfig',
+  title: 'op.ssh.importConfig',
+  description: 'Import selected hosts from the local OpenSSH config file',
+  input: importSshConfigSchema,
+  output: z.object({ items: z.array(sshServerSchema) }),
+  risk: OperationRisk.Write,
+  http: { method: 'POST', path: '/ssh/config-import', status: 201 },
 });
 
 export const saveSshServerOp = defineOperationContract({
@@ -481,6 +505,8 @@ export const sshOperationsContracts = [
   selectSshServerOp,
   stopSshActivityOp,
   listSshServersOp,
+  discoverSshConfigOp,
+  importSshConfigOp,
   saveSshServerOp,
   testSshServerOp,
   connectSshServerOp,
