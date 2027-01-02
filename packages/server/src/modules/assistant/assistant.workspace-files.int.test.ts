@@ -2,6 +2,7 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   ATTACHMENT_BYTES_MAX,
+  ATTACHMENTS_PER_INPUT_MAX,
   compactAssistantOp,
   createConversationOp,
   ErrorCode,
@@ -296,4 +297,67 @@ it('无项目时仅预览本对话目录内的文件，不跨对话跟随链接'
   for (const path of ['外部/二.md', join(second, '二.md'), '不存在.md']) {
     expect((await preview(path)).body).toMatchObject({ error: { code: ErrorCode.ValidationFailed } });
   }
+});
+
+it('轻量工作区引用与上传附件独立计数，12 处引用可与 2 份上传附件同发', async () => {
+  const files = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`src/f${i}.ts`, `export const n = ${i};\n`]));
+  const { project } = await addProject(t, { files });
+  const { scope } = await open(project.id);
+  const refs = await Promise.all(
+    Object.keys(files).map(async (path) => {
+      const preview = (await t.call(readWorkspaceFileOp, { ...scope, path })).body;
+      if (preview.kind !== 'text') throw new Error('Expected text');
+      return { workspaceId: scope.workspaceId, path, version: preview.version, lines: { from: 1, to: 1 } };
+    }),
+  );
+  const upload = async (name: string) => {
+    const res = await t.request({
+      method: 'POST',
+      url: '/attachments',
+      headers: { 'x-attachment-name': encodeURIComponent(name), 'content-type': 'text/plain' },
+      payload: `body of ${name}`,
+    });
+    expect(res.statusCode).toBe(201);
+    return (JSON.parse(res.body) as { id: string }).id;
+  };
+  const uploads = [await upload('a.txt'), await upload('b.txt')];
+  const idle = waitForEvent(t.app.events, ServerEventType.AssistantUpdated, (c) => c.id === scope.id && !c.busy);
+  const sent = await t.call(sendAssistantMessageOp, {
+    id: scope.id,
+    text: '批量分析',
+    context: { page: 'home' as const, params: {} },
+    attachmentIds: uploads,
+    workspaceFiles: refs,
+  });
+  expect(sent.status).toBe(200);
+  await idle;
+  expect((await t.call(listAssistantAttachmentsOp, { id: scope.id })).body.items).toHaveLength(
+    uploads.length + refs.length,
+  );
+  const tooManyUploads = await Promise.all(
+    Array.from({ length: ATTACHMENTS_PER_INPUT_MAX + 1 }, (_, i) => upload(`u${i}.txt`)),
+  );
+  expect(
+    (
+      await t.call(sendAssistantMessageOp, {
+        id: scope.id,
+        text: '超限上传',
+        context: { page: 'home' as const, params: {} },
+        attachmentIds: tooManyUploads,
+      })
+    ).status,
+  ).toBe(400);
+  const firstRef = refs[0];
+  if (!firstRef) throw new Error('Expected at least one ref');
+  const tooManyRefs = Array.from({ length: 31 }, (_, i) => ({ ...firstRef, path: `src/f${i % 12}.ts` }));
+  expect(
+    (
+      await t.call(sendAssistantMessageOp, {
+        id: scope.id,
+        text: '超限引用',
+        context: { page: 'home' as const, params: {} },
+        workspaceFiles: tooManyRefs,
+      })
+    ).status,
+  ).toBe(400);
 });

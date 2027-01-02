@@ -1,3 +1,5 @@
+import { MOD_KEY } from '../app/platform.ts';
+
 export const COMMAND_COPY = {
   actions: {
     new: '新建对话',
@@ -50,7 +52,7 @@ export const COMMAND_COPY = {
   sessionFile: '需要核对节点目录下的文件引用。',
   sessionEmpty: '未找到可选命令。',
   user: '个人命令',
-  keys: '↑ ↓ 选择 · Enter 确定 · Esc 取消',
+  keys: `↑ ↓ 选择 · Enter 预览/确定 · ${MOD_KEY}↵ 兼容命令直发 · Esc 取消`,
   preview: (name: string) => '执行 /' + name,
   arguments: '命令参数',
   placeholder: '用空格分隔，带空格的参数请加引号',
@@ -60,6 +62,8 @@ export const COMMAND_COPY = {
   modelDefault: '当前默认模型',
   shell: '将先在当前目录执行以下脚本，输出会发送给模型。脚本修改的文件不会随消息撤销。',
   blocked: '脚本需要项目开发对话的 Build 角色。请先进入项目开发并切换角色。',
+  switchToBuild: '切换到 Build',
+  enterDevelopment: '进入项目开发',
   busy: '助手正在工作，请等待当前回复结束。',
   cancel: '取消',
   run: '执行命令',

@@ -4,6 +4,7 @@ import {
   ASSISTANT_MESSAGE_MAX_CHARS,
   ASSISTANT_TITLE_MAX_CHARS,
   SKILL_SELECTION_MAX,
+  WORKSPACE_REFERENCES_MAX,
 } from '../../constants/limits.ts';
 import { modelEffortSchema } from '../../constants/settings.ts';
 import {
@@ -208,7 +209,7 @@ export const sendAssistantMessageRequestSchema = z
       .optional(),
     delegationId: z.string().min(1).optional(),
     workRefs: z.array(workReferenceSchema).optional(),
-    workspaceFiles: z.array(workspaceReferenceSchema).optional(),
+    workspaceFiles: z.array(workspaceReferenceSchema).max(WORKSPACE_REFERENCES_MAX).optional(),
     command: assistantCommandSchema.optional(),
     skillIds: assistantSkillIdsSchema.optional(),
     hostSkillNames: z.array(z.string().min(1)).max(SKILL_SELECTION_MAX).optional(),

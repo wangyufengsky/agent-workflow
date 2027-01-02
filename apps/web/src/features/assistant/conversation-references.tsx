@@ -6,6 +6,7 @@ import {
   looksLikeOffice,
   StatusTone,
   snapshotAssistantContextOp,
+  WORKSPACE_REFERENCES_MAX,
 } from '@aw/shared';
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -105,17 +106,17 @@ export function draggableFile(id: string, root: FileRoot, path: string) {
 
 const readingKey = (id?: string) => ['quote-file', id];
 
-/** 文件版本尚未读回时也占用一个位置，并阻止主页或侧栏抢先发送不完整的草稿。 */
+/** 文件版本尚未读回时也占用一个引用位置，并阻止主页或侧栏抢先发送不完整的草稿。 */
 export function useComposerFiles(id: string | undefined, reserved = 0) {
   const view = useWorkbench(id ?? '');
   const reading = useIsMutating({ mutationKey: readingKey(id) });
-  const used = reserved + (view.refs?.length ?? 0) + reading;
-  const draft = useAttachmentDraft(used, id);
+  const draft = useAttachmentDraft(reserved, id);
   return {
     ...draft,
     reading: reading > 0,
     blocked: draft.blocked || reading > 0,
-    full: used + draft.items.length >= ATTACHMENTS_PER_INPUT_MAX,
+    full: reserved + draft.items.length >= ATTACHMENTS_PER_INPUT_MAX,
+    refsFull: (view.refs?.length ?? 0) + reading >= WORKSPACE_REFERENCES_MAX,
   };
 }
 
@@ -160,8 +161,8 @@ export function useComposerReferences(
       if (/\.(pdf|webp|gif|avif|pptx?)$/i.test(name)) {
         files.addSnapshot(name, () => location(root, path));
       } else if ('workspaceId' in root && !isImageAttachment({ name }) && !looksLikeOffice(name)) {
-        if (files.full && !refs.some((ref) => ref.path === path && !ref.lines))
-          return toast(ATTACHMENTS_COPY.tooMany, StatusTone.Danger);
+        if (files.refsFull && !refs.some((ref) => ref.path === path && !ref.lines))
+          return toast(ATTACHMENTS_COPY.tooManyRefs, StatusTone.Danger);
         read.mutate(path);
       } else {
         files.addSnapshot(name, async () => {

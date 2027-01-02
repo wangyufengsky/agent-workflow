@@ -473,6 +473,7 @@ export function HomeComposer({
     model.ref,
     pickers.pickFile,
     development,
+    files.addProjectFile,
   );
   const welcome = !docked && mode === undefined && !transfer && knowledgeDraft === undefined;
   const suggest = welcome || (conversation && !conversation.busy && !conversation.usage.latest && mode === undefined);
