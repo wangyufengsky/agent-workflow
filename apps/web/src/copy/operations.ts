@@ -125,6 +125,8 @@ export const OPERATION_TITLE: Readonly<Record<string, string>> = {
   'op.ssh.connect': '连接服务器',
   'op.ssh.disconnect': '断开连接',
   'op.ssh.remove': '删除服务器',
+  'op.ssh.discoverConfig': '扫描本机 SSH 配置',
+  'op.ssh.importConfig': '从本机 SSH 配置导入服务器',
   'op.ssh.terminals': '个人终端',
   'op.ssh.openTerminal': '新建个人终端',
   'op.ssh.updateTerminal': '调整个人终端',

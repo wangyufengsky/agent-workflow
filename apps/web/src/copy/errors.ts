@@ -132,6 +132,7 @@ export const ERROR_COPY: Record<ErrorCode, string> = {
   [ErrorCode.SshAuthenticationFailed]: '认证失败，请核对账号、密码或私钥口令。',
   [ErrorCode.SshAgentUnavailable]: '本机 SSH Agent 不可用或没有可用密钥。请启动 Agent 或改用其他认证方式。',
   [ErrorCode.SshConnectionFailed]: '无法连接服务器，请检查地址、端口和网络。',
+  [ErrorCode.SshJumpInvalid]: '跳板机配置无效、仍在被其他服务器引用，或跳板机尚未完成身份与凭据准备。',
   [ErrorCode.SshDisconnected]: '连接已断开，请重新连接。',
   [ErrorCode.SshTerminalFailed]: '无法打开远程终端，请核对 Shell 权限和初始目录。',
   [ErrorCode.AssistantTerminalClosed]: '这个终端已退出，请新建终端。',

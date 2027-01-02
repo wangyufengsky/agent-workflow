@@ -1101,7 +1101,7 @@ HTTP 工作台继续使用原身份和范围。委派的项目与统计条件由
 
 ## SSH 服务器工作台（62）
 
-个人操作仅供经过认证的 UI 使用，参见 [SSH 契约](../packages/shared/src/operations/ssh.ts)。以下路径相对 `/api/v1`。
+个人操作仅供经过认证的 UI 使用，参见 [SSH 契约](../packages/shared/src/operations/ssh.ts)。以下路径相对 `/api/v1`。新增 `GET /ssh/config-candidates`（只读发现本机 `~/.ssh/config` 可导入条目，不执行 `ProxyCommand`）与 `POST /ssh/config-import`（按跳板机拓扑顺序写入配置）。`ssh_servers` 支持可选 `jumpServerId`（最多 `SSH_JUMP_MAX_HOPS = 4` 跳）。
 
 - `GET /ssh/servers` 返回配置、凭据是否存在、Agent 可用性、连接与使用情况。`POST /ssh/servers` 接收 `{id?,config,secret?,forgetSaved?}`，保存时才传需保留的秘密，`DELETE /ssh/servers/:id` 删除配置。
 - `POST /ssh/test` 接收 `{id?,config,secret?,trustedHost?}`，检查 Shell 和 SFTP 后释放。`POST /ssh/servers/:id/connect` 接收 `{secret?,remember?,trustedHost?,expectedUpdatedAt?}`。登录表单带配置更新时间，变更后拒绝继续。优先核对应用已保存或用户本次确认的指纹，无记录时自动比对本机 `~/.ssh/known_hosts` 对应主机和端口的公钥。命中撤销记录拒绝连接。缺少可信记录或指纹变化均在认证前中止，用户核实后带上算法和指纹重试。`POST /ssh/servers/:id/disconnect` 结束整条连接。

@@ -330,3 +330,5 @@ export const DESIGN_IMPACT_MAX_DEPTH = 3;
 export const DESIGN_IMPACT_MAX_ITEMS = GIT_REVIEW_IMPACTS_MAX;
 export const DESIGN_IMPACT_PROMPT_MAX_BYTES = 16 * 1024;
 export const PROJECT_DESIGN_CONTEXT_MAX_BYTES = 16 * 1024;
+/** Maximum chained SSH ProxyJump hops allowed when tunneling to a target server. */
+export const SSH_JUMP_MAX_HOPS = 4;
