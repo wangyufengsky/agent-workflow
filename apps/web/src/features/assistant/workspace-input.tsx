@@ -1,4 +1,11 @@
-import { type AssistantConversationDTO, ATTACHMENTS_PER_INPUT_MAX, DevelopmentRole } from '@aw/shared';
+import {
+  type AssistantConversationDTO,
+  ATTACHMENTS_PER_INPUT_MAX,
+  DevelopmentRole,
+  GitTreeEntryType,
+  type SnapshotProjectFileRequest,
+  WORKSPACE_REFERENCES_MAX,
+} from '@aw/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -21,6 +28,7 @@ import { COMMON_COPY } from '../../copy/common.ts';
 import { SESSION_COPY } from '../../copy/sessions.ts';
 import { SSH_COPY } from '../../copy/ssh.ts';
 import { useUiStore } from '../../state/ui.store.ts';
+import { gitTreeQuery } from '../git/git.queries.ts';
 import { useServerChoice } from '../ssh/server-choice.tsx';
 import type { AddMenuItem } from './add-menu.tsx';
 import { useUpdateConversation } from './assistant.queries.ts';
@@ -37,6 +45,7 @@ import { useCompact } from './workspace-context.tsx';
 import {
   addReference,
   addWorkReference,
+  directoryQuery,
   fileQuery,
   filesQuery,
   inWorkspace,
@@ -58,6 +67,7 @@ export function useWorkspaceInput(
   model: RefObject<HTMLSelectElement | null>,
   pickFile: () => void,
   header?: RefObject<DevelopmentHandle | null>,
+  addProjectFile?: (input: SnapshotProjectFileRequest) => void,
 ) {
   const navigate = useNavigate();
   const changeAgent = useUpdateConversation();
@@ -134,6 +144,7 @@ export function useWorkspaceInput(
     action,
     submission,
     pickFile,
+    () => controls.current?.openWorkspace(),
   );
   const mention =
     enabled && !slash.commandWithArguments && cursor !== null
@@ -142,13 +153,27 @@ export function useWorkspaceInput(
   const query = mention?.slice(1) ?? '';
   const range = query.match(/:(\d+)(?:-(\d+))?$/);
   const needle = range ? query.slice(0, range.index) : query;
+  const fileProjectId = !inWorkspace(c) ? (c?.projectId ?? projectId) : null;
+  const hasFileSource = inWorkspace(c) || fileProjectId !== null;
+  const draftSlash = needle.lastIndexOf('/');
+  const draftDir = draftSlash >= 0 ? needle.slice(0, draftSlash) : '';
+  const draftLeaf = (draftSlash >= 0 ? needle.slice(draftSlash + 1) : needle).toLowerCase();
   const search = useQuery({
-    queryKey: ['workspace', c?.id, c?.workspace?.id, 'mention', needle],
-    enabled: mention !== undefined && inWorkspace(c),
+    queryKey: inWorkspace(c)
+      ? ['workspace', c.id, c.workspace.id, 'mention', needle]
+      : c?.projectId
+        ? ['workspace', c.id, 'project', c.projectId, 'mention', needle]
+        : ['project-tree-mention', fileProjectId, draftDir, draftLeaf],
+    enabled: mention !== undefined && hasFileSource,
     queryFn: async () => {
-      if (!inWorkspace(c)) return [];
-      const data = await client.fetchQuery(filesQuery(c, '', needle || ' '));
-      return data.items;
+      if (inWorkspace(c)) return (await client.fetchQuery(filesQuery(c, '', needle || ' '))).items;
+      if (c?.projectId)
+        return (await client.fetchQuery(directoryQuery(c.id, { projectId: c.projectId }, '', needle || ' '))).items;
+      if (!fileProjectId) return [];
+      const entries = await client.fetchQuery(gitTreeQuery(fileProjectId, 'HEAD', draftDir));
+      return entries
+        .filter((entry) => entry.type !== GitTreeEntryType.Commit && entry.name.toLowerCase().includes(draftLeaf))
+        .map((entry) => ({ path: entry.path, directory: entry.type === GitTreeEntryType.Tree }));
     },
   });
   const related =
@@ -177,25 +202,39 @@ export function useWorkspaceInput(
   }
   const attach = useMutation({
     mutationFn: async (path: string) => {
-      if (!inWorkspace(c) || cursor === null || !mention) return;
-      if (submission.attachmentIds.length + refs.length >= ATTACHMENTS_PER_INPUT_MAX) {
+      if (cursor === null || !mention) return;
+      const lines = range ? { from: Number(range[1]), to: Number(range[2] ?? range[1]) } : undefined;
+      if (inWorkspace(c)) {
+        if (refs.length >= WORKSPACE_REFERENCES_MAX) {
+          say(ATTACHMENTS_COPY.tooManyRefs);
+          return;
+        }
+        const file = await client.fetchQuery(fileQuery(c, path));
+        if (file.kind !== 'text') {
+          say(file.kind === 'large' ? C.large(file.size) : C.binary);
+          return;
+        }
+        if (
+          lines &&
+          (lines.from < 1 || lines.to < lines.from || lines.to > file.content.replace(/\r?\n$/, '').split('\n').length)
+        ) {
+          say(C.invalid);
+          return;
+        }
+        addReference(c.id, { workspaceId: c.workspace.id, path, version: file.version, ...(lines ? { lines } : {}) });
+        finishMention(cursor, mention);
+        return;
+      }
+      if (!fileProjectId || !addProjectFile) return;
+      if (submission.attachmentIds.length >= ATTACHMENTS_PER_INPUT_MAX) {
         say(ATTACHMENTS_COPY.tooMany);
         return;
       }
-      const file = await client.fetchQuery(fileQuery(c, path));
-      if (file.kind !== 'text') {
-        say(file.kind === 'large' ? C.large(file.size) : C.binary);
-        return;
-      }
-      const lines = range ? { from: Number(range[1]), to: Number(range[2] ?? range[1]) } : undefined;
-      if (
-        lines &&
-        (lines.from < 1 || lines.to < lines.from || lines.to > file.content.replace(/\r?\n$/, '').split('\n').length)
-      ) {
+      if (lines && lines.to < lines.from) {
         say(C.invalid);
         return;
       }
-      addReference(c.id, { workspaceId: c.workspace.id, path, version: file.version, ...(lines ? { lines } : {}) });
+      addProjectFile({ projectId: fileProjectId, path, ...(lines ? { lines } : {}) });
       finishMention(cursor, mention);
     },
   });
@@ -277,7 +316,7 @@ export function useWorkspaceInput(
   }
   function keyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return true;
-    if (mention === undefined || (!inWorkspace(c) && !discussion.length && !servers.suggestions.length))
+    if (mention === undefined || (!hasFileSource && !discussion.length && !servers.suggestions.length))
       return slash.keyDown(e);
 
     if (e.key === 'Escape') at(null);
@@ -376,17 +415,21 @@ export function useWorkspaceInput(
             })}
           </fieldset>
         )}
-        {mention !== undefined && (inWorkspace(c) || discussion.length > 0 || servers.suggestions.length > 0) && (
+        {mention !== undefined && (hasFileSource || discussion.length > 0 || servers.suggestions.length > 0) && (
           <div className={s.suggestions}>
-            {inWorkspace(c) && <small>{C.choose}</small>}
-            {inWorkspace(c) && search.isPending ? (
+            {hasFileSource && <small>{C.choose}</small>}
+            {hasFileSource && search.isPending ? (
               <span>{COMMON_COPY.loading}</span>
             ) : search.isError ? (
               <ErrorState error={search.error} />
             ) : results.length === 0 ? (
               <span>{discussion.length ? COL.nothingFound : C.suggestNone}</span>
             ) : null}
-            <div id={id} role="listbox" aria-label={inWorkspace(c) ? C.suggest : COL.chooseWork}>
+            <div
+              id={id}
+              role="listbox"
+              aria-label={inWorkspace(c) || (hasFileSource && discussion.length === 0) ? C.suggest : COL.chooseWork}
+            >
               {results.map((item, i) => (
                 <Fragment
                   key={

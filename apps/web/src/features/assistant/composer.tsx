@@ -82,6 +82,8 @@ export function Composer({
     submission,
     model.ref,
     pickers.pickFile,
+    undefined,
+    files.addProjectFile,
   );
   const abort = useAbortAssistant();
   const busy = conversation?.busy === true;

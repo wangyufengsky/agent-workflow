@@ -20,7 +20,7 @@ export function workbenchOperations(assistant: AssistantService) {
   return [
     implement(listHostSkillsOp, async ({ id }) => ({ items: (await assistant.hostSkillsAt(id)).list() })),
     implement(previewHostSkillOp, async ({ id, name }) => (await assistant.hostSkillsAt(id)).preview(name)),
-    implement(listAssistantCommandsOp, ({ id }) => assistant.commandCatalog(id)),
+    implement(listAssistantCommandsOp, ({ id, projectId }) => assistant.commandCatalog(id, projectId)),
     implement(listAssistantTerminalsOp, async ({ id, activeId }) => {
       assistant.get(id);
       return { items: await terminals.inspect(id, activeId) };
